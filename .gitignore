@@ -1,0 +1,14 @@
+/runtime_security_state.json
+/runtime_security_state.lock
+/config.local.json
+.env
+.env.*
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.bak
+*.pfx
+*.pem
+*.key
+.session-*
