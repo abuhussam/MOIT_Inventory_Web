@@ -18,3 +18,6 @@
 
 ## متابعة RC2 — NO-GO
 المصدر المرشح 6366a2b47f4642193666459c27503499125af47d؛ SQL الحقيقي على f42ba43ae998df6349e987432d073a4718fb6fd6 PASS (run 46693154892)، محلي 333 PASS و1 SKIP؛ متصفح 780/800، فشل عنوان Dashboard فقط وصُحح على المرشح، التشغيل الكامل 46694076298 queued عند الرصد. راجع followup/STATUS_AR.md وRESULTS.json. لا اعتماد شامل ولا دمج إلى main.
+
+## المراجعة النهائية الحالية — NO-GO
+المصدر d5ce64312f1339622fd409296d548c451614dca9؛ SQL2022 وregression PASS في run 46700131653، 334/335 مع SKIP SQL2014، browser قيد التنفيذ عند الرصد. السيناريو الجديد للأرشيف والصلاحيات PASS في Demo وSQL2022. اقرأ final/LAST_REVIEW_AR.md وfinal/LAST_RESULTS.json. لا دمج ولا Stable حتى إغلاق باقي البوابات.

@@ -1,83 +1,65 @@
 {
-  "source_sha": "6366a2b47f4642193666459c27503499125af47d",
+  "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
   "decision": "NO-GO",
   "gates": {
     "G01": {
       "status": "BLOCKED",
-      "source_sha": "6366a2b47f4642193666459c27503499125af47d",
+      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
       "evidence": []
     },
     "G02": {
       "status": "BLOCKED",
-      "source_sha": "6366a2b47f4642193666459c27503499125af47d",
+      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
       "evidence": []
     },
     "G03": {
       "status": "BLOCKED",
-      "source_sha": "6366a2b47f4642193666459c27503499125af47d",
-      "evidence": [
-        "followup/RESULTS.json",
-        "followup/STATUS_AR.md"
-      ]
+      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "evidence": []
     },
     "G04": {
       "status": "BLOCKED",
-      "source_sha": "6366a2b47f4642193666459c27503499125af47d",
+      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
       "evidence": []
     },
     "G05": {
       "status": "BLOCKED",
-      "source_sha": "6366a2b47f4642193666459c27503499125af47d",
-      "evidence": [
-        "followup/RESULTS.json",
-        "followup/STATUS_AR.md"
-      ]
+      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "evidence": []
     },
     "G06": {
       "status": "BLOCKED",
-      "source_sha": "6366a2b47f4642193666459c27503499125af47d",
-      "evidence": [
-        "followup/RESULTS.json",
-        "followup/STATUS_AR.md"
-      ]
+      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "evidence": []
     },
     "G07": {
       "status": "BLOCKED",
-      "source_sha": "6366a2b47f4642193666459c27503499125af47d",
-      "evidence": [
-        "followup/RESULTS.json",
-        "followup/STATUS_AR.md"
-      ]
+      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "evidence": []
     },
     "G08": {
       "status": "BLOCKED",
-      "source_sha": "6366a2b47f4642193666459c27503499125af47d",
-      "evidence": [
-        "followup/RESULTS.json",
-        "followup/STATUS_AR.md"
-      ]
+      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "evidence": []
     },
     "G09": {
       "status": "NOT_RUN",
-      "source_sha": "6366a2b47f4642193666459c27503499125af47d",
+      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
       "evidence": []
     },
     "G10": {
       "status": "BLOCKED",
-      "source_sha": "6366a2b47f4642193666459c27503499125af47d",
-      "evidence": [
-        "followup/RESULTS.json",
-        "followup/STATUS_AR.md"
-      ]
+      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "evidence": []
     },
     "G11": {
       "status": "BLOCKED",
-      "source_sha": "6366a2b47f4642193666459c27503499125af47d",
+      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
       "evidence": []
     },
     "G12": {
       "status": "BLOCKED",
-      "source_sha": "6366a2b47f4642193666459c27503499125af47d",
+      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
       "evidence": []
     }
   }

@@ -1,12 +1,12 @@
 id,severity,status,scope,residual
-DMS-01,P0,BLOCKED,ACL implemented and targeted Demo PASS,SQL parity migration and concurrency unverified
-DMS-02,P0,BLOCKED,SQL conditional delete and atomic audit implemented,real SQL required
-SEARCH-01,P0,BLOCKED,previous demo contract preserved,SQL authorization parity pending
+DMS-01,P0,BLOCKED,Real SQL2022 and Demo inherited group denial and membership refresh PASS,full parity migration and concurrency unverified
+DMS-02,P0,BLOCKED,Real SQL2022 secret deletion denial and authorized soft delete audit PASS,SQL2014 and concurrency pending
+SEARCH-01,P0,BLOCKED,Real SQL2022 and Demo denied archive search PASS,full scope and SQL2014 parity pending
 AUTH-01,P0,BLOCKED,SQL2022 HTTP login and fiscal fixture PASS; prior PBKDF2 provisioning preserved,legacy client compatibility and first-login rotation unverified
 AUTH-02,P1,BLOCKED,revocation tests pass; fresh permission reads,production worker/session verification pending
 AUTH-03,P1,BLOCKED,"SQLite atomic bounded account/IP guard, spoof and concurrent admission tests PASS",real SQL multi-worker and trusted deployment verification pending
 AUDIT-01,P1,BLOCKED,ODBC result draining; transactional purchase rollback/replay PASS on SQL2022,all sensitive routes and fault injection pending
-AUDIT-02,P1,BLOCKED,"independent AuditLog view/print permissions, demo allow/deny tests",actual SQL migration and UI test pending
+AUDIT-02,P1,BLOCKED,Real SQL2022 AuditLog view and export separation PASS,legacy migration rights and UI pending
 DMS-04,P1,BLOCKED,"bounded ASGI request body, attachment MIME and cache protections","streaming, real scanner and quarantine not completed"
 API-01,P2,BLOCKED,"untrusted forwarded headers ignored, null origin rejected, sensitive response protections",full route matrix and production TLS/proxy pending
 UI-01,P2,BLOCKED,real browser 780/800 navigation/layout PASS; theme interaction 4/4 PASS; title corrected,candidate rerun and all CRUD/control tests pending

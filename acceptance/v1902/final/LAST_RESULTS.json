@@ -1,0 +1,65 @@
+{
+  "decision": "NO-GO",
+  "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+  "source_tree": "0dbb7cb88d6267491ebd51cd3aa9b502190ff14f",
+  "previous_verified_run": {
+    "sha": "6366a2b47f4642193666459c27503499125af47d",
+    "run": 46694076298,
+    "regression": {
+      "total": 334,
+      "pass": 333,
+      "skip": 1,
+      "fail": 0
+    },
+    "browser": {
+      "pass": 800,
+      "fail": 0,
+      "scope": "navigation/layout only"
+    },
+    "sql2022": "PASS tested scenarios"
+  },
+  "current_run": {
+    "id": 46700131653,
+    "regression": {
+      "job": 142831024478,
+      "status": "success",
+      "total": 335,
+      "pass": 334,
+      "fail": 0,
+      "skip": 1,
+      "seconds": 106.961,
+      "artifact": 15516715782
+    },
+    "sql2022": {
+      "job": 142831023601,
+      "status": "success",
+      "artifact": 15516775783,
+      "engine": "16.0.4325.4",
+      "compatibility": 120,
+      "install_upgrade_restore": "PASS",
+      "purchase_rollback_replay_WAC_AP_GL": "PASS",
+      "sessions": 20,
+      "invoices": 20,
+      "journals": 20,
+      "p50_s": 0.511,
+      "p95_s": 0.811,
+      "throughput_per_s": 23.442,
+      "archive_acl": "PASS tested inherited deny, membership refresh, pagination visibility, search, attachment bytes, secret deletion and audit RBAC"
+    },
+    "browser": {
+      "job": 142831024785,
+      "status": "in_progress at observation"
+    }
+  },
+  "local": {
+    "source_tree_verified": true,
+    "tracked_files": 274,
+    "archive_contract": "PASS",
+    "syntax_and_contracts": "PASS",
+    "full_secret_scan": "NOT_RUN"
+  },
+  "sql2014": "NOT_RUN",
+  "full_controls_e2e": "NOT_RUN",
+  "full_financial_reconciliation": "NOT_RUN",
+  "performance_baseline": "NOT_RUN"
+}
