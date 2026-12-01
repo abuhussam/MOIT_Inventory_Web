@@ -161,7 +161,7 @@ class TurboSearchService:
 
         def _can(screen: str) -> bool:
             if not perms:
-                return True
+                return False
             for k, v in perms.items():
                 if k.lower() == screen.lower():
                     return bool(v.get("can_view", False))
