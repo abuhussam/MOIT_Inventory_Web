@@ -1,20 +1,20 @@
 id,severity,status,scope,residual
 DMS-01,P0,BLOCKED,ACL implemented and targeted Demo PASS,SQL parity migration and concurrency unverified
 DMS-02,P0,BLOCKED,SQL conditional delete and atomic audit implemented,real SQL required
-SEARCH-01,P0,PASS,empty permission denied in Demo and scoped archive search,SQL ACL parity separate
-AUTH-01,P0,NOT_RUN,not changed,secure provisioning and modern hashing required
-AUTH-02,P1,PASS,current session revocation and restart tested,distributed production test required
-AUTH-03,P1,NOT_RUN,not changed,shared rate limiter and trusted proxy required
-AUDIT-01,P1,BLOCKED,delete audit in SQL transaction,other sensitive writes remain
-AUDIT-02,P1,NOT_RUN,not changed,independent audit permissions required
-DMS-04,P1,BLOCKED,Base64 bound before decoding,ASGI body limit scanner and streaming remain
-API-01,P2,BLOCKED,health database metadata minimized,other exception routes and privileged diagnostics remain
-UI-01,P2,PASS,Demo hint corrected and HTTP contract tested,browser blocked
+SEARCH-01,P0,BLOCKED,previous demo contract preserved,SQL authorization parity pending
+AUTH-01,P0,BLOCKED,"PBKDF2, disabled default seed, explicit provisioning, demo tests passed",SQL migration and legacy client compatibility unverified; no first-login rotation workflow
+AUTH-02,P1,BLOCKED,revocation tests pass; fresh permission reads,production worker/session verification pending
+AUTH-03,P1,BLOCKED,"SQLite atomic bounded account/IP guard, spoof and concurrent admission tests PASS",real SQL multi-worker and trusted deployment verification pending
+AUDIT-01,P1,BLOCKED,selected SQL mutations now audit within transaction,all sensitive operations and fault injection not verified on SQL
+AUDIT-02,P1,BLOCKED,"independent AuditLog view/print permissions, demo allow/deny tests",actual SQL migration and UI test pending
+DMS-04,P1,BLOCKED,"bounded ASGI request body, attachment MIME and cache protections","streaming, real scanner and quarantine not completed"
+API-01,P2,BLOCKED,"untrusted forwarded headers ignored, null origin rejected, sensitive response protections",full route matrix and production TLS/proxy pending
+UI-01,P2,BLOCKED,previous HTTP contracts retained,real browser test pending
 FIN-01,P1,BLOCKED,transaction and replay safeguards targeted PASS,remaining posting routes and real SQL
 FIN-02,P1,BLOCKED,GL Decimal and precision boundary targeted PASS,all module reconciliation and real SQL
 DMS-03,P1,NOT_RUN,phase 2,not started
-DB-01,P1,BLOCKED,isolated SQL 2014 runner prepared,live engine and migration checksums pending
-BACKUP-01,P1,BLOCKED,backup validation and restore guard contracts PASS,live backup restore and RPO RTO pending
+DB-01,P1,BLOCKED,SQL 2022 actual clean install PASS; 025 migration and explicit lab configuration,"upgrade path, repeated and checksum verification pending; 2014 untested"
+BACKUP-01,P1,BLOCKED,engine major compatibility guard and actual backup test started,actual restore FAIL 208 missing marker; root cause unproven; RPO/RTO pending
 PERF-01,P1,NOT_RUN,phase 2,not started
 UI-02,P2,BLOCKED,version and cache contracts PASS,browser upgrade and multi-tab unverified
-BUILD-01,P2,BLOCKED,source fingerprint and browser workflow added,dependency lock SBOM Windows and CI unverified
+BUILD-01,P2,BLOCKED,runtime multipart dependency declared; pinned Actions and real CI triggered,CI retry pending; dependency lock/SBOM/Windows/secret scan not done

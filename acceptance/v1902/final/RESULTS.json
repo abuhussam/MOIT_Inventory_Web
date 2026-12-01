@@ -1,0 +1,33 @@
+{
+  "decision": "NO-GO",
+  "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+  "source_tree": "b46bb2c2129b42e76b07377ae65fa3a94f6e4670",
+  "regression_tested_sha": "8a9e6b402c99624de004f08cef1b61db0afbea1f",
+  "local_regression": {
+    "total": 328,
+    "pass": 327,
+    "fail": 0,
+    "skip": 1,
+    "seconds": 156.562,
+    "exit_code": 0,
+    "skipped": "real SQL Server 2014 lab"
+  },
+  "post_dependency_change_smoke": "PASS import and create_app startup in Demo; no full regression rerun on new SHA",
+  "syntax": "PASS on tested SHA",
+  "pos": "PASS on tested SHA",
+  "service_worker_contract": "PASS on tested SHA",
+  "real_sql2022_first_run": {
+    "engine": "16.0.4325.4",
+    "edition": "Developer Edition",
+    "compatibility": 120,
+    "fresh_install": "PASS",
+    "schema_verification": "PASS",
+    "restore": "FAIL: Invalid object name dbo.PhaseOneLabMarker (208)",
+    "upgrade": "NOT_RUN",
+    "financial": "NOT_RUN"
+  },
+  "real_sql2014": "NOT_RUN",
+  "full_browser_controls": "NOT_RUN",
+  "performance": "NOT_RUN",
+  "observed_at_utc": "2026-12-01T16:11:35.743330+00:00"
+}

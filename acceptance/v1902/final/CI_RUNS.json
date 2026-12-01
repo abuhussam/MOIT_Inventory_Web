@@ -1,0 +1,38 @@
+{
+  "observed_at_utc": "2026-12-01T16:11:35.743330+00:00",
+  "first_run": {
+    "id": 46687183802,
+    "source_sha": "8a9e6b402c99624de004f08cef1b61db0afbea1f",
+    "regression": {
+      "job_id": 142784274188,
+      "status": "failure",
+      "cause": "python-multipart absent in requirements; 67 errors, 1 skipped; 110 reported cases due to import failures",
+      "artifact_id": 15509471208
+    },
+    "sql2022": {
+      "job_id": 142784274226,
+      "status": "failure",
+      "engine": "16.0.4325.4",
+      "fresh_install": "PASS",
+      "compatibility": 120,
+      "failure": "restore marker missing; root cause not established",
+      "artifact_id": 15509686832,
+      "image_digest": "sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f"
+    },
+    "browser": {
+      "job_id": 142784273973,
+      "last_observed": "in_progress (dependency installation)"
+    }
+  },
+  "second_run": {
+    "id": 46687869114,
+    "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+    "jobs": {
+      "regression": 142786768575,
+      "sql2022": 142786769043,
+      "browser": 142786768913
+    },
+    "last_observed": "queued; outcomes unverified"
+  },
+  "billing": "not verified"
+}

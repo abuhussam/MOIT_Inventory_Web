@@ -1,0 +1,66 @@
+{
+  "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+  "decision": "NO-GO",
+  "gates": {
+    "G01": {
+      "status": "BLOCKED",
+      "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+      "evidence": []
+    },
+    "G02": {
+      "status": "BLOCKED",
+      "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+      "evidence": []
+    },
+    "G03": {
+      "status": "BLOCKED",
+      "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+      "evidence": []
+    },
+    "G04": {
+      "status": "BLOCKED",
+      "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+      "evidence": []
+    },
+    "G05": {
+      "status": "BLOCKED",
+      "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+      "evidence": []
+    },
+    "G06": {
+      "status": "FAIL",
+      "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+      "evidence": []
+    },
+    "G07": {
+      "status": "BLOCKED",
+      "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+      "evidence": []
+    },
+    "G08": {
+      "status": "NOT_RUN",
+      "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+      "evidence": []
+    },
+    "G09": {
+      "status": "NOT_RUN",
+      "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+      "evidence": []
+    },
+    "G10": {
+      "status": "BLOCKED",
+      "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+      "evidence": []
+    },
+    "G11": {
+      "status": "BLOCKED",
+      "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+      "evidence": []
+    },
+    "G12": {
+      "status": "BLOCKED",
+      "source_sha": "895dc56085a675e81d53a95af1444096e9ca1cd5",
+      "evidence": []
+    }
+  }
+}
