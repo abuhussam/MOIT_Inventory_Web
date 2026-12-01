@@ -10,11 +10,11 @@ AUDIT-02,P1,NOT_RUN,not changed,independent audit permissions required
 DMS-04,P1,BLOCKED,Base64 bound before decoding,ASGI body limit scanner and streaming remain
 API-01,P2,BLOCKED,health database metadata minimized,other exception routes and privileged diagnostics remain
 UI-01,P2,PASS,Demo hint corrected and HTTP contract tested,browser blocked
-FIN-01,P1,NOT_RUN,phase 2,not started
-FIN-02,P1,NOT_RUN,phase 2,not started
+FIN-01,P1,BLOCKED,transaction and replay safeguards targeted PASS,remaining posting routes and real SQL
+FIN-02,P1,BLOCKED,GL Decimal and precision boundary targeted PASS,all module reconciliation and real SQL
 DMS-03,P1,NOT_RUN,phase 2,not started
-DB-01,P1,NOT_RUN,phase 2,not started
-BACKUP-01,P1,NOT_RUN,phase 2,not started
+DB-01,P1,BLOCKED,isolated SQL 2014 runner prepared,live engine and migration checksums pending
+BACKUP-01,P1,BLOCKED,backup validation and restore guard contracts PASS,live backup restore and RPO RTO pending
 PERF-01,P1,NOT_RUN,phase 2,not started
 UI-02,P2,NOT_RUN,phase 3,not started
 BUILD-01,P2,NOT_RUN,phase 3,not started
