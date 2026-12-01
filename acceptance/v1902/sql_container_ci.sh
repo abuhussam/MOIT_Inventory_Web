@@ -48,3 +48,5 @@ for cycle in 1 2; do
 done
 
 python acceptance/sql_vat_report_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/vat-report.log
+
+python acceptance/sql_browser_operations.py --server tcp:127.0.0.1,14333 --output sql-evidence/browser-operations.json 2>&1 | tee sql-evidence/browser-operations.log

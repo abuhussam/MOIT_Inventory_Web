@@ -1,0 +1,195 @@
+"""Focused real browser -> SQL acceptance. Isolated synthetic lab only."""
+import argparse
+import json
+import secrets
+import sys
+import tempfile
+import threading
+import time
+from contextlib import closing
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from urllib.request import urlopen
+from uuid import uuid4
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from acceptance.lab_settings import lab_config, verify_engine
+from app.config import SecurityStateStore
+from app.db_bootstrap import ensure_database_initialized
+from app.provision_admin import provision
+
+
+def run(server, output):
+    import pyodbc
+    import uvicorn
+    from fastapi.testclient import TestClient
+    from playwright.sync_api import sync_playwright, expect
+    from app.main import create_app
+    cfg=lab_config(server,"ERP_P23_LAB_"+uuid4().hex[:12])
+    with closing(pyodbc.connect(replace(cfg.sql,database="master").build_connection_string(),autocommit=True)) as db:
+        verify_engine(db)
+    ensure_database_initialized(cfg,install=True)
+    admin_password=secrets.token_urlsafe(24)
+    provision(cfg,admin_password)
+    rows=[]
+    with tempfile.TemporaryDirectory() as td:
+        app=create_app(settings=cfg,security_state=SecurityStateStore(Path(td)/"state.json"))
+        assert app.state.schema_ready
+        with app.state.store._connect() as db:
+            verify_engine(db,database=True)
+        def query(sql,*args):
+            with app.state.store._connect() as db:
+                return [tuple(r) for r in db.cursor().execute(sql,args).fetchall()]
+        today=date.today().isoformat()
+        credentials={}
+        with TestClient(app) as c:
+            def call(method,path,**kwargs):
+                r=c.request(method,path,**kwargs)
+                assert r.status_code==200,(method,path,r.status_code)
+                return r.json()
+            call("POST","/api/auth/login",json={"username":"admin","password":admin_password})
+            for role in ("clerk","reader","buyer"):
+                name="lab_"+role
+                password=secrets.token_urlsafe(24)
+                uid=call("POST","/api/master/users",json=dict(username=name,full_name=role,is_active=True,password=password))["item"]["user_id"]
+                screens={"Dashboard","Units"}
+                if role in ("buyer","reader"):screens.add("PurchaseInvoices")
+                if role=="buyer":screens.update(("Suppliers","Stores","Items","Currencies","TreasurySetup","ChartOfAccounts"))
+                perms=[dict(screen_name=s,can_view=True,can_add=(role=="clerk" and s=="Units") or (role=="buyer" and s=="PurchaseInvoices"),can_edit=role=="clerk" and s=="Units",can_delete=role=="clerk" and s=="Units",can_print=False) for s in sorted(screens)]
+                call("PUT",f"/api/master/users/{uid}/permissions",json={"permissions":perms})
+                credentials[role]=(name,password)
+            years=call("GET","/api/accounting/fiscal-years")["items"]
+            if not any(y["start_date"]<=today<=y["end_date"] for y in years):
+                y=today[:4]
+                call("POST","/api/accounting/fiscal-years",json=dict(year_code=y,year_name="Browser lab",start_date=y+"-01-01",end_date=y+"-12-31"))
+            rev=call("GET","/api/policies/effective")["revision"]
+            call("PUT","/api/policies",json={"expected_revision":rev,"values":{"mod_vat":False,"mod_maker_checker":False}})
+            master=app.state.master_svc
+            sid=master.create_store("Browser lab store",None,1)["store_id"]
+            cat=master.create_category("Browser lab category",None,1)["category_id"]
+            unit=master.create_unit("Browser lab base unit",1)["unit_id"]
+            items={e:master.create_item("Browser lab "+e,cat,unit,1)["item_id"] for e in ("chromium","firefox")}
+            call("POST","/api/accounting/branches",json=dict(branch_name="Browser lab branch",branch_code="UILAB",store_ids=[sid]))
+            supplier=call("POST","/api/purchasing/suppliers",json=dict(supplier_name="Browser lab supplier"))["item"]["supplier_id"]
+        base="http://127.0.0.1:8091"
+        svc=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=8091,log_level="warning"))
+        th=threading.Thread(target=svc.run,daemon=True)
+        th.start()
+        try:
+            for _ in range(60):
+                if not th.is_alive():raise RuntimeError("Browser SQL server stopped")
+                if svc.started:break
+                time.sleep(0.5)
+            else:raise RuntimeError("Browser SQL server timeout")
+            with urlopen(base+"/api/health",timeout=5) as r:
+                assert json.load(r)["database"]["mode"]=="sqlserver"
+            with sync_playwright() as p:
+                for engine in ("chromium","firefox"):
+                    browser=getattr(p,engine).launch()
+                    try:
+                        def record(screen,control,role,expected,actual):
+                            assert expected==actual,(engine,screen,control,expected,actual)
+                            rows.append(dict(engine=engine,screen=screen,control_id=control,role=role,expected=str(expected),actual=str(actual),status="PASS",engine_mode="sqlserver"))
+                            print("PASS browser SQL",engine,screen,control,flush=True)
+                        def login(role):
+                            ctx=browser.new_context(viewport={"width":1440,"height":900})
+                            page=ctx.new_page()
+                            errors=[]
+                            page.on("pageerror",lambda e:errors.append(str(e)))
+                            page.goto(base+"/login")
+                            name,password=credentials[role]
+                            page.locator("#username").fill(name)
+                            page.locator("#password").fill(password)
+                            page.locator("#submitBtn").click()
+                            expect(page.locator("#userHandle")).to_have_text("@"+name)
+                            expect(page.locator("#connPill")).to_contain_text("SQL Server")
+                            return ctx,page,errors
+                        def nav(page,screen):
+                            page.locator("#navQuickFilter").fill(screen)
+                            page.locator('.sidebar .nav-item[data-screen="'+screen+'"]').click()
+                        def click_request(page,locator,method,path):
+                            with page.expect_response(lambda r:r.url.split("?")[0]==base+path and r.request.method==method) as event:
+                                locator.click()
+                            assert event.value.status==200,(method,path,event.value.status)
+                        ctx,page,errors=login("clerk")
+                        name="UI "+engine+" "+uuid4().hex[:8]
+                        try:
+                            nav(page,"Units")
+                            page.locator("#addUnitBtn").click()
+                            dialog=page.locator("#dynamicModalBackdrop")
+                            dialog.locator('input[name="unit_name"]').fill(name)
+                            click_request(page,dialog.locator('button[type="submit"]'),"POST","/api/master/units")
+                            row=page.locator("tr").filter(has_text=name)
+                            expect(row).to_have_count(1)
+                            stored=query("SELECT UnitId,UnitName,IsActive FROM dbo.Units WHERE UnitName=?",name)
+                            record("Units","addUnitBtn","clerk",[(name,True)],[(r[1],bool(r[2])) for r in stored])
+                            uid=stored[0][0]
+                            row.locator(".edit-btn").click()
+                            edited=name+" edit"
+                            dialog.locator('input[name="unit_name"]').fill(edited)
+                            click_request(page,dialog.locator('button[type="submit"]'),"PUT",f"/api/master/units/{uid}")
+                            row=page.locator("tr").filter(has_text=edited)
+                            expect(row).to_have_count(1)
+                            record("Units","edit-btn","clerk",[(edited,)],query("SELECT UnitName FROM dbo.Units WHERE UnitId=?",uid))
+                            # Independent viewer session, while the record exists.
+                            rc,rp,re=login("reader")
+                            try:
+                                nav(rp,"Units")
+                                expect(rp.locator("tr").filter(has_text=edited)).to_be_visible()
+                                record("Units","reader mutation controls","reader",0,rp.locator("#addUnitBtn,.edit-btn,.del-btn").count())
+                                record("Units","reader errors","reader",[],re)
+                            finally:rc.close()
+                            row.locator(".del-btn").click()
+                            page.locator("#gcNo").click()
+                            record("Units","gcNo","clerk",[(edited,)],query("SELECT UnitName FROM dbo.Units WHERE UnitId=?",uid))
+                            row.locator(".del-btn").click()
+                            click_request(page,page.locator("#gcYes"),"DELETE",f"/api/master/units/{uid}")
+                            expect(row).to_have_count(0)
+                            record("Units","gcYes","clerk",[],query("SELECT UnitId FROM dbo.Units WHERE UnitId=?",uid))
+                            record("Units","page errors","clerk",[],errors)
+                        finally:ctx.close()
+                        ctx,page,errors=login("buyer")
+                        try:
+                            nav(page,"PurchaseInvoices")
+                            page.locator("#addPiBtn").click()
+                            form=page.locator("#newPiForm")
+                            form.locator('[name="supplier_id"]').select_option(str(supplier))
+                            form.locator('[name="store_id"]').select_option(str(sid))
+                            ref="UI-"+engine+"-"+uuid4().hex[:8]
+                            form.locator('[name="supplier_invoice_no"]').fill(ref)
+                            form.locator('[name="payment_type"]').select_option("CREDIT")
+                            form.locator(".pi-it").select_option(str(items[engine]))
+                            form.locator(".pi-un").select_option(str(unit))
+                            form.locator(".pi-qty").fill("3")
+                            form.locator(".pi-pr").fill("12.3456")
+                            click_request(page,form.locator('button[type="submit"]'),"POST","/api/purchasing/invoices")
+                            expected=Decimal("3")*Decimal("12.3456")
+                            inv=query("SELECT InvoiceId,NetTotalBase,StockTransId,JournalId,Status FROM dbo.PurchaseInvoices WHERE SupplierInvoiceNo=?",ref)
+                            record("PurchaseInvoices","newPiForm count","buyer",1,len(inv))
+                            iid,total,trans,journal,status=inv[0]
+                            record("PurchaseInvoices","newPiForm total","buyer",expected,total)
+                            record("PurchaseInvoices","posting status","buyer","POSTED",status)
+                            assert trans and journal
+                            record("PurchaseInvoices","journal balance","buyer",[(expected,expected)],query("SELECT SUM(DebitBase),SUM(CreditBase) FROM dbo.JournalLines WHERE JournalId=?",journal))
+                            record("PurchaseInvoices","WAC quantity and carrying value","buyer",[(Decimal("12.3456"),Decimal("3"),expected)],query("SELECT AvgCostBase,TotalQtyOnHand,CarryingValueBase FROM dbo.ItemCosts WHERE ItemId=?",items[engine]))
+                            page.locator(f'.pi-view-btn[data-id="{iid}"]').click()
+                            expect(page.get_by_text(ref,exact=True).first).to_be_visible()
+                            record("PurchaseInvoices","pi-view-btn","buyer",True,True)
+                            record("PurchaseInvoices","page errors","buyer",[],errors)
+                        finally:ctx.close()
+                    finally:browser.close()
+        finally:
+            svc.should_exit=True
+            th.join(timeout=15)
+            Path(output).write_text(json.dumps(rows,ensure_ascii=False,indent=2),encoding="utf-8")
+        assert {r["engine"] for r in rows}=={"chromium","firefox"}
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    p.add_argument("--server",required=True)
+    p.add_argument("--output",required=True)
+    a=p.parse_args()
+    run(a.server,a.output)

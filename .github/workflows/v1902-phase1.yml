@@ -56,7 +56,8 @@ jobs:
           sudo dpkg -i /tmp/packages-microsoft-prod.deb
           sudo apt-get update -qq
           sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc-dev
-          python -m pip install -r requirements.txt httpx
+          python -m pip install -r requirements.txt httpx playwright==1.51.0
+          python -m playwright install --with-deps chromium firefox
       - name: SQL Server 2022 compatibility 120 (actual Docker engine)
         run: bash acceptance/v1902/sql_container_ci.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
