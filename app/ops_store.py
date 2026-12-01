@@ -4,7 +4,7 @@ Supports both live SQL Server Stored Procedures (via pyodbc + T-SQL TVP batch)
 and full transactional DemoDataStore for instant preview and automated testing.
 """
 from __future__ import annotations
-from .posting_transaction import financial_operation
+from .posting_transaction import financial_operation, finish_sql_cursor
 
 import base64
 import datetime as dt
@@ -830,7 +830,11 @@ class OperationsService:
                 actor_id,
             ])
             cur.execute(tsql, params)
-            new_id = int(cur.fetchone()[0])
+            row = cur.fetchone()
+            finish_sql_cursor(cur)
+            if row is None or int(row[0]) <= 0:
+                raise RuntimeError("لم يرجع محرك المخزون معرف الحركة المحفوظة.")
+            new_id = int(row[0])
             self.store.write_audit_log("Transactions", new_id, "ADD", f"حفظ حركة رقم {new_id} - النوع {tt}", actor_id, conn=active_conn)
             if owns_conn:
                 active_conn.commit()
@@ -1001,6 +1005,10 @@ class OperationsService:
                 actor_id,
             ]
             cur.execute(tsql, all_params)
+            row = cur.fetchone()
+            finish_sql_cursor(cur)
+            if row is None or int(row[0]) != trans_id:
+                raise RuntimeError("تعذر تأكيد معرف الحركة المعدلة.")
             conn.commit()
         self.store.write_audit_log("Transactions", trans_id, "EDIT", f"تعديل حركة رقم {trans_id}", actor_id)
         return self.get_transaction_detail(trans_id)
@@ -1084,6 +1092,7 @@ class OperationsService:
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute("EXEC dbo.usp_CancelInventoryTransaction @TransId=?, @CancelReason=?, @UserId=?;", (trans_id, clean_reason, actor_id))
+            finish_sql_cursor(cur)
             conn.commit()
         self.store.write_audit_log("Transactions", trans_id, "CANCEL", f"إلغاء حركة رقم {trans_id}: {clean_reason}", actor_id)
 

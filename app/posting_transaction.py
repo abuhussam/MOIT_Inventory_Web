@@ -10,6 +10,19 @@ from uuid import UUID
 from inspect import signature
 
 
+def finish_sql_cursor(cursor):
+    """Drain deferred ODBC result/error packets before starting another command.
+
+    This is needed on SQL Server without MARS. Do not hide nextset errors; the
+    outer financial transaction must roll back rather than audit partial work.
+    """
+    try:
+        while cursor.nextset() is True:
+            pass
+    finally:
+        cursor.close()
+
+
 class PostingConflict(ValueError):
     """A previously committed request ID was reused with a different payload."""
 
@@ -107,6 +120,7 @@ def transaction(store):
             EXEC @result = sys.sp_getapplock @Resource=N'InventoryFinancialPosting',
                 @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=15000;
             IF @result < 0 THROW 51017, N'تعذر حجز دور الترحيل. أعد المحاولة.', 1;""")
+        finish_sql_cursor(cur)
         yield borrowed
         if borrowed.failed:
             raise ValueError("تعذّر إتمام المستند. أُلغيت جميع آثاره.")
@@ -148,6 +162,7 @@ def financial_operation(method):
                 cur = unit.cursor()
                 cur.execute("SELECT PayloadHash, ResponseJson FROM dbo.PostingRequests WHERE Operation=? AND ActorId=? AND RequestId=?",identity)
                 cached = cur.fetchone()
+                finish_sql_cursor(cur)
             if cached:
                 if cached[0] != digest:
                     raise PostingConflict("استُخدم معرف الطلب مع بيانات مختلفة.")
@@ -157,6 +172,8 @@ def financial_operation(method):
             if isinstance(unit, dict):
                 unit["posting_requests"][identity] = (digest, encoded)
             else:
+                cur = unit.cursor()
                 cur.execute("INSERT dbo.PostingRequests (Operation,ActorId,RequestId,PayloadHash,ResponseJson) VALUES (?,?,?,?,?)", (method.__name__, int(actor), key, digest, encoded))
+                finish_sql_cursor(cur)
             return result
     return execute

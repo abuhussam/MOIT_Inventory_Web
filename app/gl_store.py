@@ -9,7 +9,7 @@ Enforces strict accounting invariants in both SQL Server & Demo Mode:
   - Account Ledger with exact Opening Balance, Running Balance, Closing Balance & RTL Excel export
 """
 from __future__ import annotations
-from .posting_transaction import financial_operation
+from .posting_transaction import financial_operation, finish_sql_cursor
 from .amounts import quant, product, stock_quantity, decimal_value, legacy_exact_number
 
 import datetime as dt
@@ -325,6 +325,7 @@ class GeneralLedgerService:
                             quant(ln["debit_base"]), quant(ln["credit_base"]), ln["line_notes"],
                         ),
                     )
+                finish_sql_cursor(cur)
                 self.store.write_audit_log("JournalHeaders", new_id, "ADD", f"قيد يومية {jno} ({st_val}) بمبلغ {tot_dr:,.2f}", actor_id, conn=active_conn)
                 if not external_conn:
                     active_conn.commit()
@@ -548,6 +549,7 @@ class GeneralLedgerService:
             cur = active_conn.cursor()
             cur.execute("SELECT Status FROM dbo.JournalHeaders WITH (UPDLOCK, HOLDLOCK) WHERE JournalId = ?;", (int(journal_id),))
             st_row = cur.fetchone()
+            finish_sql_cursor(cur)
             if not st_row:
                 raise KeyError("قيد اليومية غير موجود.")
             if str(st_row[0]) != "POSTED":
@@ -577,11 +579,14 @@ class GeneralLedgerService:
                 conn=active_conn,
             )
             rev_id = int(rev["journal_id"])
+            cur = active_conn.cursor()
             cur.execute(
                 "UPDATE dbo.JournalHeaders SET Status = N'REVERSED', ReversedByJournalId = ? WHERE JournalId = ? AND Status = N'POSTED';",
                 (rev_id, int(journal_id)),
             )
-            if getattr(cur, "rowcount", 1) == 0:
+            affected = getattr(cur, "rowcount", 1)
+            finish_sql_cursor(cur)
+            if affected == 0:
                 raise ValueError("تم عكس القيد مسبقًا بالتزامن.")
             self.store.write_audit_log("JournalHeaders", int(journal_id), "REVERSE", f"عكس القيد {orig['journal_no']} بالقيد {rev['journal_no']}", actor_id, conn=active_conn)
             if owns_conn:

@@ -19,7 +19,7 @@ from .permissions import SCREEN_CATALOG
 from .security import create_user_password_hash
 
 
-from .posting_transaction import FINANCIAL_FIELDS, active
+from .posting_transaction import FINANCIAL_FIELDS, active, finish_sql_cursor
 
 
 class DataStore(ABC):
@@ -268,6 +268,7 @@ class SqlServerDataStore(DataStore):
                         "EXEC dbo.usp_AuditLog_Write @EntityName=?, @EntityId=?, @ActionType=?, @ActionDescription=?, @PerformedBy=?",
                         (entity_name, entity_id, action_type, action_description, performed_by),
                     )
+                    finish_sql_cursor(cur)
                     active_conn.commit()
             else:
                 cur = conn.cursor()
@@ -275,6 +276,7 @@ class SqlServerDataStore(DataStore):
                     "EXEC dbo.usp_AuditLog_Write @EntityName=?, @EntityId=?, @ActionType=?, @ActionDescription=?, @PerformedBy=?",
                     (entity_name, entity_id, action_type, action_description, performed_by),
                 )
+                finish_sql_cursor(cur)
         except Exception:
             if not owns_conn or active(self) is not None:
                 raise

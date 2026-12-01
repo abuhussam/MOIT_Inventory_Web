@@ -228,6 +228,13 @@ class _FakePyodbcCursor:
     def fetchall(self):
         return list(self._rows)
 
+    def nextset(self):
+        self._rows = []
+        return None
+
+    def close(self):
+        self._rows = []
+
 
 class _FakePyodbcConn:
     def __init__(self, engine: _FakeSqlEngine) -> None:
