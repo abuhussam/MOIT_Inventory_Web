@@ -18,3 +18,8 @@ BACKUP-01,P1,BLOCKED,SQL2022 restore with committed marker and dedicated mainten
 PERF-01,P1,BLOCKED,20-session SQL2022 purchase P50 0.524s P95 0.826s 22.956/s,single scenario; no baseline or full load certification
 UI-02,P2,BLOCKED,"theme popover verified in Chromium and Firefox, two viewports",browser cache upgrade and multi-tab verification pending
 BUILD-01,P2,BLOCKED,GitHub regression and actual SQL2022 job PASS on earlier source,candidate full CI pending; lock/SBOM/Windows/secret scan not done
+UAT1-01,P1,BLOCKED,Inventory count valuation and journal atomic SQL2022 PASS,SQL2014 and historical cost review pending
+UAT1-02,P1,BLOCKED,Unprovisioned admin missing catalog fixed migration 026,SQL2014 and legacy upgrade verification pending
+UAT1-03,P1,BLOCKED,Aggregate oversale denial no partial writes SQL2022 PASS,policy precedence fix targeted 5/5 full CI pending
+UAT1-04,P1,BLOCKED,Exact VAT snapshots and standard partial returns SQL2022 PASS,legacy missing snapshots and mixed treatments require validation
+UAT1-05,P1,OPEN,SQL mixed VAT report header fallback discovered in source,implement line classification and exempt zero rated return reconciliation

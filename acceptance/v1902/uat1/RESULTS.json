@@ -1,0 +1,51 @@
+{
+  "phase": "UAT1",
+  "decision": "PARTIAL_ACCEPTANCE",
+  "production": "NO-GO",
+  "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
+  "base_sha": "51cc03437d0c3c17c2b8761f4bc1815f340735ba",
+  "sql2022": {
+    "engine": "16.0.4325.4",
+    "compatibility": 120,
+    "runs": [
+      {
+        "id": 46708397192,
+        "sha": "734bff601e23ee2631a8ada8d86f16f11aaed2c0",
+        "cycles": 2,
+        "steps_per_cycle": 37,
+        "checks_per_cycle": 679,
+        "fail": 0,
+        "artifact": 15520016870
+      },
+      {
+        "id": 46709644865,
+        "sha": "780412b6a3fa549a8fc9f9274dd928a9fcbcb74b",
+        "cycles": 2,
+        "steps_per_cycle": 37,
+        "checks_per_cycle": 685,
+        "fail": 0,
+        "artifact": 15521930341
+      }
+    ],
+    "balance_difference": "0.0000",
+    "inventory_value": "17440.0000",
+    "profit_pre_close": "15690.0000",
+    "assets": "110700.0000",
+    "liabilities": "9010.0000",
+    "sessions": 20,
+    "role_scope": "same authenticated administrator purchase workload"
+  },
+  "regression": {
+    "run": 46709644865,
+    "pass": 334,
+    "fail": 1,
+    "skip": 1,
+    "artifact": 15521590718,
+    "fix_targeted": "5/5 PASS",
+    "verification_run": 46710330800,
+    "status": "in_progress at observation"
+  },
+  "sql2014": "NOT_RUN",
+  "phase2": "NOT_STARTED",
+  "main_merge": false
+}

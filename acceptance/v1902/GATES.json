@@ -1,65 +1,74 @@
 {
-  "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+  "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
   "decision": "NO-GO",
   "gates": {
     "G01": {
       "status": "BLOCKED",
-      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
       "evidence": []
     },
     "G02": {
       "status": "BLOCKED",
-      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
       "evidence": []
     },
     "G03": {
       "status": "BLOCKED",
-      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
-      "evidence": []
+      "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
+      "evidence": [
+        "uat1/RESULTS.json"
+      ]
     },
     "G04": {
       "status": "BLOCKED",
-      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
       "evidence": []
     },
     "G05": {
       "status": "BLOCKED",
-      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
-      "evidence": []
+      "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
+      "evidence": [
+        "uat1/STATUS_AR.md",
+        "uat1/RESULTS.json"
+      ]
     },
     "G06": {
       "status": "BLOCKED",
-      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
-      "evidence": []
+      "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
+      "evidence": [
+        "uat1/RESULTS.json"
+      ]
     },
     "G07": {
       "status": "BLOCKED",
-      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
       "evidence": []
     },
     "G08": {
       "status": "BLOCKED",
-      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
       "evidence": []
     },
     "G09": {
       "status": "NOT_RUN",
-      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
       "evidence": []
     },
     "G10": {
       "status": "BLOCKED",
-      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
-      "evidence": []
+      "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
+      "evidence": [
+        "uat1/RESULTS.json"
+      ]
     },
     "G11": {
       "status": "BLOCKED",
-      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
       "evidence": []
     },
     "G12": {
       "status": "BLOCKED",
-      "source_sha": "d5ce64312f1339622fd409296d548c451614dca9",
+      "source_sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
       "evidence": []
     }
   }
