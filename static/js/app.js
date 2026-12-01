@@ -234,7 +234,6 @@
   };
 
   const SCREEN_TITLE_POLISH = {
-    Dashboard: 'لوحة القيادة المخزنية',
     ExecutiveKPIs: 'المؤشرات التنفيذية (ERP)',
     AccountLedger: 'دفتر الأستاذ وكشف الحساب',
     AgingReports: 'أعمار الذمم (AR / AP)',
