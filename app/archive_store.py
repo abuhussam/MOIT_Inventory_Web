@@ -491,9 +491,17 @@ class ArchiveDmsService:
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
             cur = conn.cursor()
-            cur.execute("UPDATE dbo.ArchiveDocuments SET IsDeleted=1, DeletedBy=?, DeletedAt=GETDATE() WHERE DocumentId=?;", (actor_id, document_id))
+            cur.execute("SELECT ISNULL(ConfidentialityLevel, 0) FROM dbo.ArchiveDocuments WITH (UPDLOCK, HOLDLOCK) WHERE DocumentId=? AND ISNULL(IsDeleted, 0)=0;", (document_id,))
+            row = cur.fetchone()
+            if row is None:
+                raise KeyError("الوثيقة غير موجودة.")
+            if int(row[0]) >= 2 and not can_delete_secret:
+                raise PermissionError("ليس لديك صلاحية حذف الوثائق السرية.")
+            cur.execute("UPDATE dbo.ArchiveDocuments SET IsDeleted=1, DeletedBy=?, DeletedAt=GETDATE() WHERE DocumentId=? AND ISNULL(IsDeleted, 0)=0;", (actor_id, document_id))
+            if cur.rowcount != 1:
+                raise RuntimeError("تعذر تأكيد حذف الوثيقة.")
+            cur.execute("INSERT INTO dbo.ArchiveDocumentAudit (DocumentId, ActionType, ActionDescription, PerformedBy, PerformedAt) VALUES (?, ?, ?, ?, GETDATE());", (document_id, "DELETED", "حذف وثيقة", actor_id))
             conn.commit()
-        self._log_archive_audit(document_id, "DELETED", f"حذف وثيقة رقم {document_id}", actor_id)
 
 
     def move_document(self, document_id: int, target_folder_id: int, actor_id: int) -> None:

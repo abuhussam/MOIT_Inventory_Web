@@ -37,7 +37,7 @@ class SaveDocumentPayload(BaseModel):
     notes: str = ""
     password: Optional[str] = None
     file_name: str = Field(..., min_length=1, max_length=260)
-    content_base64: str = Field(..., min_length=1)
+    content_base64: str = Field(..., min_length=1, max_length=4 * ((25 * 1024 * 1024 + 2) // 3))
 
 
 class CreateGroupPayload(BaseModel):
@@ -71,7 +71,7 @@ def _map_archive_err(exc: Exception) -> HTTPException:
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc).strip("'\""))
     if isinstance(exc, ValueError):
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
+    return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="تعذر تنفيذ عملية الأرشيف.")
 
 
 def build_archive_router(archive_svc: ArchiveDmsService, get_current_session: Callable, policies_svc=None) -> APIRouter:

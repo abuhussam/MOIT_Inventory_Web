@@ -265,7 +265,7 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="يرجى تسجيل الدخول أولاً.")
 
         payload = decode_and_verify_token(token, state.signing_secret)
-        if not payload:
+        if not payload or state.is_session_revoked(str(payload.get("jti") or "")):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="انتهت صلاحية الجلسة أو أنها غير صالحة.")
 
         user_id = int(payload.get("sub", 0))
@@ -297,7 +297,8 @@ def create_app(
             "app_name": cfg.app_name,
             "org_name": cfg.org_name,
             "server_time": dt.datetime.now().isoformat(timespec="seconds"),
-            "database": db_health,
+            "database": {"ok": bool(db_health.get("ok")), "mode": cfg.mode,
+                         "state_ar": "متصل وجاهز" if db_health.get("ok") else "خطأ اتصال بقاعدة البيانات"},
             "engine_states": {
                 "auth_pbkdf2_sha1": "جاهز",
                 "rbac_21_screens": "جاهز",
@@ -385,9 +386,14 @@ def create_app(
     @app.post("/api/auth/logout")
     def api_logout(response: Response, request: Request) -> Dict[str, Any]:
         token = request.cookies.get(cfg.cookie_name)
+        if not token:
+            auth = request.headers.get("Authorization", "")
+            if auth.lower().startswith("bearer "):
+                token = auth[7:].strip()
         if token:
             payload = decode_and_verify_token(token, state.signing_secret)
             if payload:
+                state.revoke_session(str(payload.get("jti") or ""), int(payload["exp"]))
                 uid = int(payload.get("sub", 0))
                 data_store.write_audit_log("Users", uid, "LOGOUT", "تسجيل خروج من واجهة الويب", uid)
         response.delete_cookie(cfg.cookie_name, path="/")

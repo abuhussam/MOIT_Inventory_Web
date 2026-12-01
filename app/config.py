@@ -9,6 +9,7 @@ import json
 import os
 import secrets
 import tempfile
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -98,6 +99,7 @@ class SecurityStateStore:
         self.state_path = state_path
         self._signing_secret: str = ""
         self._token_versions: Dict[str, int] = {}
+        self._revoked_sessions: Dict[str, int] = {}
         with self._state_lock():
             self._load_or_init()
 
@@ -132,11 +134,15 @@ class SecurityStateStore:
                 self._token_versions = {
                     str(k): int(v) for k, v in (data.get("token_versions") or {}).items()
                 }
+                now = int(time.time())
+                self._revoked_sessions = {str(k): int(v) for k, v in
+                                          (data.get("revoked_sessions") or {}).items() if int(v) >= now}
             except (ValueError, TypeError, AttributeError) as exc:
                 raise RuntimeError("تعذر قراءة ملف حالة الجلسات. افحص الملف قبل تشغيل الخادم.") from exc
         else:
             self._signing_secret = ""
             self._token_versions = {}
+            self._revoked_sessions = {}
         # Retire the signing key distributed in the original v18.1 archive.
         if not self._signing_secret or hashlib.sha256(self._signing_secret.encode()).hexdigest() == "de085a133c77099926eb0e0fa4ff36ba6f00aed8778b0247ffe489b6a18a889e":
             self._signing_secret = secrets.token_urlsafe(48)
@@ -146,6 +152,7 @@ class SecurityStateStore:
         payload = {
             "signing_secret": self._signing_secret,
             "token_versions": self._token_versions,
+            "revoked_sessions": self._revoked_sessions,
         }
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.state_path.parent,
                                          prefix=".session-", delete=False) as stream:
@@ -181,6 +188,18 @@ class SecurityStateStore:
             self._token_versions[str(user_id)] = new_ver
             self._persist()
             return new_ver
+
+    def is_session_revoked(self, jti: str) -> bool:
+        with self._state_lock():
+            self._load_or_init()
+            return not jti or jti in self._revoked_sessions
+
+    def revoke_session(self, jti: str, expires: int) -> None:
+        with self._state_lock():
+            self._load_or_init()
+            if jti and expires >= int(time.time()):
+                self._revoked_sessions[jti] = expires
+                self._persist()
 
     def rotate_signing_secret(self) -> None:
         with self._state_lock():
