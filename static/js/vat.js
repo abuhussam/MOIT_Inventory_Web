@@ -67,7 +67,8 @@
         const net = data.net_position || {};
         const gl = data.gl_reconciliation || {};
         const recColor = gl.is_reconciled ? 'var(--success, #10b981)' : 'var(--danger, #ef4444)';
-        const recLabel = gl.is_reconciled ? 'مطابق للأستاذ العام 100%' : 'يوجد فارق مع الأستاذ العام';
+        const incomplete = data.data_quality && !data.data_quality.complete;
+        const recLabel = incomplete ? 'الإقرار غير مكتمل — تفاصيل تاريخية أو تخصيص ضريبي يحتاج تدقيقًا' : (gl.is_reconciled ? 'مطابق للأستاذ العام 100%' : 'يوجد فارق مع الأستاذ العام');
 
         const salesRowsHtml = (data.sales_invoices || []).length
           ? data.sales_invoices.map((r) => `
@@ -130,6 +131,7 @@
             </div>
           </div>
 
+          ${incomplete ? `<div class="glass-card" role="alert" style="padding:12px;margin-bottom:12px;border-inline-start:4px solid var(--danger, #ef4444);">لا يعتمد هذا الإقرار قبل مراجعة الحالات غير المحسومة (${data.data_quality.issues.length}). ${data.data_quality.issues.map(r => `${escapeHtml(r.kind)} #${escapeHtml(String(r.document_id))}: ${escapeHtml(r.reason)}`).join(' | ')}</div>` : ''}
           <h4 style="margin:0 0 8px 0;font-size:15px;">ملخص بنود الإقرار الضريبي</h4>
           <div style="overflow-x:auto;margin-bottom:20px;">
             <table class="table" style="width:100%;">
@@ -144,7 +146,7 @@
                 <tr><td>1. المبيعات الخاضعة للنسبة القياسية</td><td class="mono">${fmtNum(ss.standard_taxable_base)}</td><td class="mono" style="font-weight:700;">${fmtNum(ss.output_vat_base)}</td></tr>
                 <tr><td>2. المبيعات الخاضعة بنسبة 0% (صفرية)</td><td class="mono">${fmtNum(ss.zero_rated_base)}</td><td class="mono">0.00</td></tr>
                 <tr><td>3. المبيعات المعفاة من الضريبة</td><td class="mono">${fmtNum(ss.exempt_base)}</td><td class="mono">0.00</td></tr>
-                <tr><td>4. المشتريات الخاضعة للنسبة القياسية (قابلة للاسترداد)</td><td class="mono">${fmtNum(ps.standard_taxable_base)}</td><td class="mono" style="font-weight:700;">${fmtNum(ps.input_vat_base)}</td></tr>
+                <tr><td>4. المشتريات الخاضعة للنسبة القياسية (الضريبة المستردة فقط في العمود الأخير)</td><td class="mono">${fmtNum(ps.standard_taxable_base)}</td><td class="mono" style="font-weight:700;">${fmtNum(ps.input_vat_base)}</td></tr>
                 <tr><td>5. المشتريات الصفرية (0%) والمعفاة</td><td class="mono">${fmtNum((ps.zero_rated_base || 0) + (ps.exempt_base || 0))}</td><td class="mono">0.00</td></tr>
                 <tr style="font-weight:800;background:var(--surface-soft, rgba(148,163,184,0.08));">
                   <td>6. صافي ضريبة القيمة المضافة المستحقة / (القابلة للاسترداد)</td>

@@ -46,3 +46,5 @@ python acceptance/sql_archive_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql
 for cycle in 1 2; do
   python acceptance/sql_business_lab.py --server tcp:127.0.0.1,14333 --evidence "sql-evidence/business-cycle-${cycle}.json" 2>&1 | tee "sql-evidence/business-cycle-${cycle}.log"
 done
+
+python acceptance/sql_vat_report_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/vat-report.log

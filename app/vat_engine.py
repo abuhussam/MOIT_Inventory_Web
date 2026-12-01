@@ -504,8 +504,8 @@ class VatReportService:
                         "invoice_id": int(r[0]), "invoice_no": str(r[1]), "invoice_date": str(r[2]),
                         "party_name": str(r[3]), "party_tax_no": str(r[4] or ""),
                         "vat_mode": str(r[5]), "vat_treatment": str(r[6]),
-                        "vat_rate": float(r[7]), "taxable_base": float(r[8]),
-                        "vat_amount_base": float(r[9]), "net_total_base": float(r[10]),
+                        "vat_rate": float(r[7]), "taxable_base": r[8],
+                        "vat_amount_base": r[9], "net_total_base": r[10],
                     })
 
                 b_clause_p = " AND pi.BranchId = ?" if branch_id is not None else ""
@@ -530,133 +530,126 @@ class VatReportService:
                         "invoice_id": int(r[0]), "invoice_no": str(r[1]), "supplier_invoice_no": str(r[2] or ""),
                         "invoice_date": str(r[3]), "party_name": str(r[4]), "party_tax_no": str(r[5] or ""),
                         "vat_mode": str(r[6]), "vat_treatment": str(r[7]),
-                        "vat_rate": float(r[8]), "taxable_base": float(r[9]),
-                        "vat_amount_base": float(r[10]), "net_total_base": float(r[11]),
+                        "vat_rate": float(r[8]), "taxable_base": r[9],
+                        "vat_amount_base": r[10], "net_total_base": r[11],
                     })
 
-        # Aggregate boxes with exact Decimal precision (line-level aware for MIXED invoices!)
-        s_std_base = s_std_vat = s_zero = s_exempt = s_non = Decimal("0.0000")
-        s_lines_by_inv: Dict[int, List[Dict[str, Any]]] = {}
-        if self.is_demo:
-            for ln in getattr(self.store, "sales_invoice_lines", []):
-                if ln.get("vat_treatment"):
-                    s_lines_by_inv.setdefault(int(ln["invoice_id"]), []).append(ln)
-        for r in sales_rows:
-            inv_lns = s_lines_by_inv.get(int(r["invoice_id"]))
-            if inv_lns and any(x.get("vat_treatment") in ("STANDARD", "ZERO_RATED", "EXEMPT") for x in inv_lns):
-                for ln in inv_lns:
-                    ltr = ln.get("vat_treatment", "DISABLED")
-                    ltb = decimal_value(ln.get("line_taxable_base", 0))
-                    lvb = decimal_value(ln.get("line_vat_base", 0))
-                    if ltr == "STANDARD":
-                        s_std_base += ltb
-                        s_std_vat += lvb
-                    elif ltr == "ZERO_RATED":
-                        s_zero += ltb
-                    elif ltr == "EXEMPT":
-                        s_exempt += ltb
-                    else:
-                        s_non += ltb
+        # Report source lines and return classifications using the original recorded snapshot,
+        # never the current tax policy. Unverifiable history must not look reconciled.
+        issues = []
+        buckets = {k: {t: Decimal("0") for t in (*VALID_VAT_TREATMENTS, "UNCLASSIFIED", "VAT", "RETURN_VAT", "NONREC_BASE", "NONREC_VAT")} for k in ("sales", "purchase")}
+
+        def issue(kind, doc_id, reason):
+            issues.append({"kind": kind, "document_id": int(doc_id), "reason": reason})
+
+        def recorded(line):
+            return (line.get("vat_snapshot_recorded", True) and
+                    line.get("vat_treatment") in VALID_VAT_TREATMENTS and
+                    line.get("line_taxable_base") is not None and line.get("line_vat_base") is not None)
+
+        def accumulate(kind, tr, base, vat, recoverable=True, sign=1):
+            bucket = buckets[kind]
+            tr = tr if tr in VALID_VAT_TREATMENTS else "UNCLASSIFIED"
+            bucket[tr] += sign * base
+            if kind == "purchase" and not recoverable:
+                bucket["NONREC_BASE"] += sign * base
+                bucket["NONREC_VAT"] += sign * vat
             else:
-                tr = r["vat_treatment"]
-                tb = decimal_value(r["taxable_base"])
-                vb = decimal_value(r["vat_amount_base"])
-                if tr == "STANDARD":
-                    s_std_base += tb
-                    s_std_vat += vb
-                elif tr == "ZERO_RATED":
-                    s_zero += tb
-                elif tr == "EXEMPT":
-                    s_exempt += tb
-                else:
-                    s_non += tb
+                bucket["VAT"] += sign * vat
+                if sign < 0:
+                    bucket["RETURN_VAT"] += vat
 
-        p_std_base = p_std_vat = p_zero = p_exempt = p_non = Decimal("0.0000")
-        p_lines_by_inv: Dict[int, List[Dict[str, Any]]] = {}
-        if self.is_demo:
-            for ln in getattr(self.store, "purchase_invoice_lines", []):
-                if ln.get("vat_treatment"):
-                    p_lines_by_inv.setdefault(int(ln["invoice_id"]), []).append(ln)
-        for r in purchase_rows:
-            inv_lns = p_lines_by_inv.get(int(r["invoice_id"]))
-            if inv_lns and any(x.get("vat_treatment") in ("STANDARD", "ZERO_RATED", "EXEMPT") for x in inv_lns):
-                for ln in inv_lns:
-                    ltr = ln.get("vat_treatment", "DISABLED")
-                    ltb = decimal_value(ln.get("line_taxable_base", 0))
-                    lvb = decimal_value(ln.get("line_vat_base", 0)) if ln.get("is_vat_recoverable", True) else Decimal("0")
-                    if ltr == "STANDARD":
-                        p_std_base += ltb
-                        p_std_vat += lvb
-                    elif ltr == "ZERO_RATED":
-                        p_zero += ltb
-                    elif ltr == "EXEMPT":
-                        p_exempt += ltb
-                    else:
-                        p_non += ltb
+        def report_lines(kind, headers):
+            if self.is_demo:
+                ids = {int(h["invoice_id"]) for h in headers}
+                lines = [ln for ln in getattr(self.store, kind + "_invoice_lines", []) if int(ln["invoice_id"]) in ids]
             else:
-                tr = r["vat_treatment"]
-                tb = decimal_value(r["taxable_base"])
-                vb = decimal_value(r["vat_amount_base"])
-                if tr == "STANDARD":
-                    p_std_base += tb
-                    p_std_vat += vb
-                elif tr == "ZERO_RATED":
-                    p_zero += tb
-                elif tr == "EXEMPT":
-                    p_exempt += tb
+                prefix = "Sales" if kind == "sales" else "Purchase"
+                recoverable = "l.IsVatRecoverable" if kind == "purchase" else "CAST(1 AS bit)"
+                with self.store.connect() as conn:
+                    cur = conn.cursor()
+                    cur.execute(f"""SELECT l.InvoiceId,l.LineId,l.VatSnapshotRecorded,l.VatTreatment,
+                        l.LineTaxableBase,l.LineVatBase,{recoverable} FROM dbo.{prefix}InvoiceLines l
+                        JOIN dbo.{prefix}Invoices h ON h.InvoiceId=l.InvoiceId
+                        WHERE h.Status=N'POSTED' AND h.InvoiceDate>=? AND h.InvoiceDate<=?"""
+                        + (" AND h.BranchId=?" if branch_id is not None else ""),
+                        (date_from, date_to) + ((int(branch_id),) if branch_id is not None else ()))
+                    lines = [dict(zip(("invoice_id", "line_id", "vat_snapshot_recorded", "vat_treatment",
+                        "line_taxable_base", "line_vat_base", "is_vat_recoverable"), r)) for r in cur.fetchall()]
+            by_invoice = {}
+            for ln in lines:
+                by_invoice.setdefault(int(ln["invoice_id"]), []).append(ln)
+            for h in headers:
+                iid = int(h["invoice_id"])
+                group = by_invoice.get(iid, [])
+                if group and all(recorded(ln) for ln in group):
+                    for ln in group:
+                        accumulate(kind, ln["vat_treatment"], decimal_value(ln["line_taxable_base"]),
+                                   decimal_value(ln["line_vat_base"]), bool(ln.get("is_vat_recoverable", True)))
                 else:
-                    p_non += tb
+                    # Header remains a useful historical total but not evidence of line allocations.
+                    tr = h["vat_treatment"]
+                    if tr == "MIXED" or (tr == "STANDARD" and kind == "purchase"):
+                        issue(kind, iid, "LEGACY_SNAPSHOT_MISSING")
+                    accumulate(kind, tr, decimal_value(h["taxable_base"]), decimal_value(h["vat_amount_base"]))
 
-        # v19.0 Phase 3: Deduct POSTED Partial Sales & Purchase Returns from VAT Return
-        sr_taxable = sr_vat = pr_taxable = pr_vat = Decimal("0.0000")
-        if self.is_demo:
-            s_d: DemoDataStore = self.store  # type: ignore
-            for sr in getattr(s_d, "sales_returns", []):
-                if sr.get("status") != "POSTED":
-                    continue
-                rd = str(sr.get("return_date", ""))[:10]
-                if not (date_from <= rd <= date_to):
-                    continue
-                if branch_id is not None and int(sr.get("branch_id") or 0) != int(branch_id):
-                    continue
-                if decimal_value(sr.get("vat_amount_base", 0)) > Decimal("0"):
-                    sr_taxable += decimal_value(sr.get("taxable_base", 0))
-                    sr_vat += decimal_value(sr.get("vat_amount_base", 0))
-            for pr in getattr(s_d, "purchase_returns", []):
-                if pr.get("status") != "POSTED":
-                    continue
-                rd = str(pr.get("return_date", ""))[:10]
-                if not (date_from <= rd <= date_to):
-                    continue
-                if branch_id is not None and int(pr.get("branch_id") or 0) != int(branch_id):
-                    continue
-                if decimal_value(pr.get("vat_amount_base", 0)) > Decimal("0"):
-                    pr_taxable += decimal_value(pr.get("taxable_base", 0))
-                    pr_vat += decimal_value(pr.get("vat_amount_base", 0))
-        else:
-            with self.store.connect() as conn:  # type: ignore
-                cur = conn.cursor()
-                b_sr = " AND BranchId = ?" if branch_id is not None else ""
-                p_sr: List[Any] = [date_from, date_to] + ([int(branch_id)] if branch_id is not None else [])
-                cur.execute(
-                    f"SELECT ISNULL(SUM(TaxableBase), 0), ISNULL(SUM(VatAmountBase), 0) FROM dbo.SalesReturns WHERE Status = N'POSTED' AND VatAmountBase > 0 AND ReturnDate >= ? AND ReturnDate <= ?{b_sr};",
-                    tuple(p_sr),
-                )
-                r_sr = cur.fetchone()
-                if r_sr:
-                    sr_taxable, sr_vat = decimal_value(r_sr[0]), decimal_value(r_sr[1])
-                cur.execute(
-                    f"SELECT ISNULL(SUM(TaxableBase), 0), ISNULL(SUM(VatAmountBase), 0) FROM dbo.PurchaseReturns WHERE Status = N'POSTED' AND VatAmountBase > 0 AND ReturnDate >= ? AND ReturnDate <= ?{b_sr};",
-                    tuple(p_sr),
-                )
-                r_pr = cur.fetchone()
-                if r_pr:
-                    pr_taxable, pr_vat = decimal_value(r_pr[0]), decimal_value(r_pr[1])
+        def report_returns(kind):
+            if self.is_demo:
+                originals = {int(l["line_id"]): l for l in getattr(self.store, kind + "_invoice_lines", [])}
+                invoices = {int(h["invoice_id"]): h for h in getattr(self.store, kind + "_invoices", [])}
+                hdrs = {int(h["return_id"]): h for h in getattr(self.store, kind + "_returns", [])
+                        if h.get("status") == "POSTED" and date_from <= str(h["return_date"])[:10] <= date_to
+                        and (branch_id is None or int(h.get("branch_id") or 0) == int(branch_id))}
+                rows = []
+                for l in getattr(self.store, kind + "_return_lines", []):
+                    rid = int(l["return_id"])
+                    if rid in hdrs:
+                        orig = originals.get(int(l["original_line_id"]), {})
+                        rows.append((rid, l["line_taxable_base"], l["line_vat_base"], l["quantity"], orig,
+                                     invoices.get(int(hdrs[rid]["original_invoice_id"]), {}).get("vat_treatment", "UNKNOWN")))
+            else:
+                prefix = "Sales" if kind == "sales" else "Purchase"
+                recoverable = "l.IsVatRecoverable" if kind == "purchase" else "CAST(1 AS bit)"
+                with self.store.connect() as conn:
+                    cur = conn.cursor()
+                    cur.execute(f"""SELECT h.ReturnId,r.LineTaxableBase,r.LineVatBase,r.Quantity,
+                        l.VatSnapshotRecorded,l.VatTreatment,l.LineTaxableBase,l.LineVatBase,l.Quantity,{recoverable},i.VatTreatment
+                        FROM dbo.{prefix}ReturnLines r JOIN dbo.{prefix}Returns h ON h.ReturnId=r.ReturnId
+                        JOIN dbo.{prefix}InvoiceLines l ON l.LineId=r.OriginalLineId AND l.InvoiceId=h.OriginalInvoiceId
+                        JOIN dbo.{prefix}Invoices i ON i.InvoiceId=h.OriginalInvoiceId
+                        WHERE h.Status=N'POSTED' AND h.ReturnDate>=? AND h.ReturnDate<=?"""
+                        + (" AND h.BranchId=?" if branch_id is not None else ""),
+                        (date_from, date_to) + ((int(branch_id),) if branch_id is not None else ()))
+                    rows = [(r[0],r[1],r[2],r[3],dict(zip(("vat_snapshot_recorded","vat_treatment",
+                        "line_taxable_base","line_vat_base","quantity","is_vat_recoverable"),r[4:10])),r[10]) for r in cur.fetchall()]
+            for rid, base, vat, qty, orig, header_treatment in rows:
+                base, vat = decimal_value(base), decimal_value(vat)
+                if recorded(orig):
+                    tr = orig["vat_treatment"]
+                    rec = bool(orig.get("is_vat_recoverable", True))
+                    if kind == "purchase" and not rec:
+                        # The return stores nonrecoverable tax in inventory cost, not its tax column.
+                        # Full original quantity is exact; partial historical allocation is not proven.
+                        if decimal_value(qty) == decimal_value(orig["quantity"]) and base == decimal_value(orig["line_taxable_base"]) + decimal_value(orig["line_vat_base"]):
+                            base, vat = decimal_value(orig["line_taxable_base"]), decimal_value(orig["line_vat_base"])
+                        else:
+                            issue(kind + "_return", rid, "NONRECOVERABLE_PARTIAL_ALLOCATION_UNVERIFIED")
+                            tr = "UNCLASSIFIED"
+                    accumulate(kind, tr, base, vat, rec, -1)
+                else:
+                    if header_treatment == "MIXED" or (kind == "purchase" and header_treatment == "STANDARD"):
+                        issue(kind + "_return", rid, "LEGACY_RETURN_CLASSIFICATION_UNVERIFIED")
+                    accumulate(kind, header_treatment, base, vat, sign=-1)
 
-        s_std_base = quant(s_std_base - sr_taxable, 4)
-        p_std_base = quant(p_std_base - pr_taxable, 4)
-        output_vat = quant(s_std_vat - sr_vat, 4)
-        input_vat = quant(p_std_vat - pr_vat, 4)
+        report_lines("sales", sales_rows)
+        report_lines("purchase", purchase_rows)
+        report_returns("sales")
+        report_returns("purchase")
+        sb, pb = buckets["sales"], buckets["purchase"]
+        s_std_base, s_zero, s_exempt, s_non = (sb[t] for t in VALID_VAT_TREATMENTS)
+        p_std_base, p_zero, p_exempt, p_non = (pb[t] for t in VALID_VAT_TREATMENTS)
+        output_vat, input_vat = quant(sb["VAT"], 4), quant(pb["VAT"], 4)
+        sr_vat, pr_vat = sb["RETURN_VAT"], pb["RETURN_VAT"]
         net_vat_payable = quant(output_vat - input_vat, 4)
 
         # Live GL Reconciliation against 210401 (VAT_OUTPUT) & 1107 (VAT_INPUT)
@@ -686,7 +679,8 @@ class VatReportService:
                 "zero_rated_base": float(quant(s_zero, 4)),
                 "exempt_base": float(quant(s_exempt, 4)),
                 "non_vat_base": float(quant(s_non, 4)),
-                "total_sales_taxable_base": float(quant(s_std_base + s_zero + s_exempt + s_non, 4)),
+                "unclassified_base": float(quant(sb["UNCLASSIFIED"], 4)),
+                "total_sales_taxable_base": float(quant(s_std_base + s_zero + s_exempt + s_non + sb["UNCLASSIFIED"], 4)),
                 "invoices_count": len(sales_rows),
             },
             "purchases_summary": {
@@ -696,7 +690,10 @@ class VatReportService:
                 "zero_rated_base": float(quant(p_zero, 4)),
                 "exempt_base": float(quant(p_exempt, 4)),
                 "non_vat_base": float(quant(p_non, 4)),
-                "total_purchases_taxable_base": float(quant(p_std_base + p_zero + p_exempt + p_non, 4)),
+                "unclassified_base": float(quant(pb["UNCLASSIFIED"], 4)),
+                "nonrecoverable_taxable_base": float(quant(pb["NONREC_BASE"], 4)),
+                "nonrecoverable_vat_base": float(quant(pb["NONREC_VAT"], 4)),
+                "total_purchases_taxable_base": float(quant(p_std_base + p_zero + p_exempt + p_non + pb["UNCLASSIFIED"], 4)),
                 "invoices_count": len(purchase_rows),
             },
             "net_position": {
@@ -716,8 +713,9 @@ class VatReportService:
                 "gl_input_vat_base": float(gl_input),
                 "variance_output_base": float(var_output),
                 "variance_input_base": float(var_input),
-                "is_reconciled": (var_output == Decimal("0.0000") and var_input == Decimal("0.0000")),
+                "is_reconciled": (not issues and var_output == Decimal("0.0000") and var_input == Decimal("0.0000")),
             },
+            "data_quality": {"complete": not issues, "issues": issues},
             "sales_invoices": sales_rows,
             "purchase_invoices": purchase_rows,
         }
