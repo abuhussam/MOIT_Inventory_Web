@@ -201,6 +201,10 @@ class BusinessCycle:
 
     def run(self,password):
         self.call('POST','/api/auth/login',json=dict(username='admin',password=password))
+        from app.permissions import SCREEN_CATALOG
+        if self.sql:
+            missing=[x.screen_name for x in SCREEN_CATALOG if x.screen_name not in self.store.get_user_permissions(1)]
+            self.ev.equal('initial SQL admin catalog missing entries',missing,[])
         health=self.get('/api/health')['database'];self.ev.equal('configured database mode',health['mode'],'sqlserver' if self.sql else 'demo');self.ev.equal('database healthy',health['ok'],True)
         years=self.get('/api/accounting/fiscal-years')['items']
         fy=next((y for y in years if y['start_date']<=self.today<=y['end_date']),None)
