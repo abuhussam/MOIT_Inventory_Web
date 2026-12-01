@@ -1,0 +1,12 @@
+{
+  "release_checkpoint": "v19.0.1-rc5",
+  "live_sql_server_2014_fresh_install": "PASS (741 batches, 001-024 on IT\\SQLEXPRESS ODBC Driver 11)",
+  "includes": [
+    "All 5 v19.0 phases + v19.0.1 single-owner SQL return reversal atomicity",
+    "SQL Server 2014 [LineNo] bracketing & ChartOfAccounts column alignment (020/022)",
+    "Light & cyber-prism active subtab contrast + _AutoCloseConn ODBC pool return + 5s session cache + 180ms debounced skeleton",
+    "Full PUT edit + active/inactive toggle + audit logging for all 5 advanced groups",
+    "Nullish ?? fix for 0-day payment_terms_days display & full 40-JS-file auto-refresh audit (109/109 mutations)"
+  ],
+  "demo_and_unit_tests": "PASS (verified externally in v19_0_1_RC5_PROOF_AND_TEST_LOG.txt)"
+}

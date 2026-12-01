@@ -1,0 +1,957 @@
+/**
+ * ERP Phase 5 — Sovereign Luminous Glass Customers, Hybrid Pricing, Sales Invoices & Quick POS UI (v13.4)
+ * Screens: Customers, SalesInvoices, QuickPOS
+ * Zero native dialogs, full RTL, RBAC-gated, auto hybrid price lookup & live COGS/Gross Profit view.
+ */
+(() => {
+  'use strict';
+
+  function toast(msg, type) {
+    if (window.showToast) window.showToast(msg, type || 'success');
+  }
+  function arErr(err, fallback) {
+    const m = (err && err.message) ? String(err.message).trim() : '';
+    if (!m || /^[A-Za-z0-9_ :.,()/-]+$/.test(m)) return fallback || 'حدث خطأ أثناء تنفيذ العملية، يرجى المحاولة مرة أخرى.';
+    return m;
+  }
+
+  function fmtNum(v, decimals = 4) {
+    if (v == null || v === '' || !Number.isFinite(Number(v))) return 'غير متوفر';
+    return Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  }
+
+  function todayIso() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function openModal(title, bodyHtml, onSubmit, widthPx = 780) {
+    return window.GlassModalPro.open({ title, bodyHtml, onSubmit, widthPx, errorFallback: 'تعذّر حفظ البيانات.' });
+  }
+
+  // ==========================================================
+  // 1. CUSTOMERS DIRECTORY & CUSTOMER GROUPS (دليل ومجموعات العملاء — v17.1)
+  // ==========================================================
+  async function renderCustomers(item, container, ctx) {
+    const { apiFetch, escapeHtml } = ctx;
+    let activeSubTab = 'list';
+    let search = '';
+    let groupFilter = '';
+    let cachedGroups = [];
+    let cachedAccounts = [];
+
+    const TIER_AR = { WHOLESALE: 'جملة', RETAIL: 'تجزئة', CORPORATE: 'شركات ومؤسسات', STANDARD: 'قياسي' };
+
+    async function fetchGroupsAndAccounts() {
+      const [gRes, aRes] = await Promise.all([
+        apiFetch('/api/groups/customers').catch(() => ({ items: [] })),
+        apiFetch('/api/accounting/accounts?include_inactive=false').catch(() => ({ items: [] })),
+      ]);
+      cachedGroups = gRes.items || [];
+      cachedAccounts = (aRes.items || aRes || []).filter((a) => a.allow_posting !== false);
+    }
+
+    async function load() {
+      await fetchGroupsAndAccounts();
+      const accMap = new Map(cachedAccounts.map((a) => [Number(a.account_id), a]));
+      const _snap = window.captureInputFocus ? window.captureInputFocus() : null;
+
+      const subTabsHtml = `
+        <div class="erp-subtabs" role="tablist">
+          <button type="button" class="erp-subtab ${activeSubTab === 'list' ? 'active' : ''}" data-subtab="list">👥 دليل العملاء</button>
+          <button type="button" class="erp-subtab ${activeSubTab === 'groups' ? 'active' : ''}" data-subtab="groups">🗂️ مجموعات العملاء (${cachedGroups.length})</button>
+        </div>`;
+
+      if (activeSubTab === 'groups') {
+        container.innerHTML = `
+          ${subTabsHtml}
+          <div class="panel section-card">
+            <div class="toolbar">
+              <div class="toolbar-group">
+                <span style="font-weight:700;color:var(--text);">مجموعات العملاء وحدود الائتمان وقواعد الترحيل الافتراضية</span>
+              </div>
+              <div class="toolbar-group">
+                ${item.can_add ? '<button id="addCusGroupBtn" type="button" class="btn btn-primary">+ مجموعة عملاء جديدة</button>' : ''}
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>الكود</th><th>اسم المجموعة</th><th>حساب الذمم الافتراضي (AR)</th><th>حد الائتمان الافتراضي</th><th>الخصم الافتراضي</th><th>فئة التسعير</th><th>الحالة</th><th>إجراءات</th></tr></thead>
+                <tbody>
+                  ${cachedGroups.map((g) => {
+                    const acc = accMap.get(Number(g.parent_receivable_account_id));
+                    const accLabel = acc ? `${acc.account_code} — ${acc.account_name}` : (g.parent_receivable_account_id ? `#${g.parent_receivable_account_id}` : '1104 (افتراضي النظام)');
+                    const tierLbl = TIER_AR[g.price_tier_code] || g.price_tier_code || 'قياسي';
+                    return `
+                      <tr>
+                        <td class="mono" style="font-weight:700;">${escapeHtml(g.group_code)}</td>
+                        <td style="font-weight:700;">${escapeHtml(g.group_name)}</td>
+                        <td class="mono">${escapeHtml(accLabel)}</td>
+                        <td class="mono">${Number(g.default_credit_limit || 0) > 0 ? fmtNum(g.default_credit_limit) : 'مفتوح'}</td>
+                        <td class="mono">${Number(g.default_discount_pct || 0).toFixed(1)}%</td>
+                        <td><span class="pill" style="background:rgba(45,212,191,0.14);color:var(--teal);">${escapeHtml(tierLbl)}</span></td>
+                        <td><span class="pill ${g.is_active !== false ? 'pill-ok' : 'pill-out'}">${g.is_active !== false ? 'نشطة' : 'موقوفة'}</span></td>
+                        <td>${item.can_edit ? `<button type="button" class="btn btn-sm edit-cus-grp-btn" data-id="${g.group_id}">✏️ تعديل</button>` : '—'}</td>
+                      </tr>`;
+                  }).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:20px;">لا توجد مجموعات عملاء مسجلة.</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          </div>`;
+
+        container.querySelectorAll('.erp-subtab').forEach((b) => {
+          b.addEventListener('click', () => { activeSubTab = b.dataset.subtab; load(); });
+        });
+
+        container.querySelectorAll('.edit-cus-grp-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const g = cachedGroups.find((x) => Number(x.group_id) === Number(btn.dataset.id));
+            if (!g) return;
+            const accOpts = cachedAccounts.map((a) => `<option value="${a.account_id}" ${Number(a.account_id) === Number(g.parent_receivable_account_id) ? 'selected' : ''}>${escapeHtml(a.account_code)} — ${escapeHtml(a.account_name)}</option>`).join('');
+            const curTier = g.price_tier_code || 'STANDARD';
+            openModal(`تعديل مجموعة العملاء — ${g.group_code}`, `
+              <form>
+                <div class="form-grid-2">
+                  <div class="field"><label>كود المجموعة</label><input name="group_code" class="input mono" required value="${escapeHtml(g.group_code)}"></div>
+                  <div class="field"><label>اسم المجموعة</label><input name="group_name" class="input" required value="${escapeHtml(g.group_name)}"></div>
+                  <div class="field"><label>حساب الذمم الافتراضي (AR)</label><select name="parent_receivable_account_id" class="input"><option value="">— حساب ذمم العملاء الافتراضي (1104) —</option>${accOpts}</select></div>
+                  <div class="field"><label>فئة التسعير</label><select name="price_tier_code" class="input">
+                    <option value="STANDARD" ${curTier === 'STANDARD' ? 'selected' : ''}>قياسي</option>
+                    <option value="WHOLESALE" ${curTier === 'WHOLESALE' ? 'selected' : ''}>جملة</option>
+                    <option value="RETAIL" ${curTier === 'RETAIL' ? 'selected' : ''}>تجزئة</option>
+                    <option value="CORPORATE" ${curTier === 'CORPORATE' ? 'selected' : ''}>شركات ومؤسسات</option>
+                  </select></div>
+                  <div class="field"><label>حد الائتمان الافتراضي</label><input name="default_credit_limit" type="number" step="0.01" min="0" class="input mono" value="${Number(g.default_credit_limit || 0)}"></div>
+                  <div class="field"><label>نسبة الخصم الافتراضية %</label><input name="default_discount_pct" type="number" step="0.1" min="0" max="100" class="input mono" value="${Number(g.default_discount_pct || 0)}"></div>
+                  <div class="field"><label>الحالة</label><select name="is_active" class="input"><option value="1" ${g.is_active !== false ? 'selected' : ''}>نشطة</option><option value="0" ${g.is_active === false ? 'selected' : ''}>موقوفة</option></select></div>
+                </div>
+                <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px;">
+                  <button type="button" class="btn sal-m-close">إلغاء</button>
+                  <button type="submit" class="btn btn-primary">حفظ التعديلات</button>
+                </div>
+              </form>`, async (form, close) => {
+              const fd = new FormData(form);
+              await apiFetch(`/api/groups/customers/${g.group_id}`, {
+                method: 'PUT',
+                body: JSON.stringify({
+                  group_code: fd.get('group_code'),
+                  group_name: fd.get('group_name'),
+                  parent_receivable_account_id: fd.get('parent_receivable_account_id') ? Number(fd.get('parent_receivable_account_id')) : null,
+                  default_credit_limit: Number(fd.get('default_credit_limit') || 0),
+                  default_discount_pct: Number(fd.get('default_discount_pct') || 0),
+                  price_tier_code: fd.get('price_tier_code') || 'STANDARD',
+                  is_active: fd.get('is_active') === '1',
+                }),
+              });
+              close();
+              if (window.showToast) window.showToast('تم تحديث مجموعة العملاء بنجاح', 'success');
+              await load();
+            });
+          });
+        });
+
+        const addGrpBtn = document.getElementById('addCusGroupBtn');
+        if (addGrpBtn) {
+          addGrpBtn.addEventListener('click', () => {
+            const accOpts = cachedAccounts.map((a) => `<option value="${a.account_id}" ${a.account_code === '1104' ? 'selected' : ''}>${escapeHtml(a.account_code)} — ${escapeHtml(a.account_name)}</option>`).join('');
+            openModal('إضافة مجموعة عملاء جديدة', `
+              <form>
+                <div class="form-grid-2">
+                  <div class="field"><label>كود المجموعة (مثل CUS-VIP)</label><input name="group_code" class="input mono" required placeholder="CUS-VIP"></div>
+                  <div class="field"><label>اسم المجموعة</label><input name="group_name" class="input" required placeholder="كبار العملاء VIP"></div>
+                  <div class="field"><label>حساب الذمم الافتراضي (يورث تلقائياً للعملاء)</label><select name="parent_receivable_account_id" class="input"><option value="">— حساب ذمم العملاء الافتراضي (1104) —</option>${accOpts}</select></div>
+                  <div class="field"><label>فئة التسعير</label><select name="price_tier_code" class="input"><option value="WHOLESALE">جملة (WHOLESALE)</option><option value="RETAIL">تجزئة (RETAIL)</option><option value="CORPORATE">شركات ومؤسسات (CORPORATE)</option><option value="STANDARD" selected>قياسي (STANDARD)</option></select></div>
+                  <div class="field"><label>حد الائتمان الافتراضي (0 = مفتوح)</label><input name="default_credit_limit" type="number" step="0.0001" min="0" class="input mono" value="0"></div>
+                  <div class="field"><label>نسبة الخصم الافتراضية (%)</label><input name="default_discount_pct" type="number" step="0.1" min="0" max="100" class="input mono" value="0"></div>
+                </div>
+                <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px;">
+                  <button type="button" class="btn sls-m-close">إلغاء</button>
+                  <button type="submit" class="btn btn-primary">حفظ المجموعة</button>
+                </div>
+              </form>`, async (form, close) => {
+              const fd = new FormData(form);
+              const payload = {
+                group_code: String(fd.get('group_code') || '').trim().toUpperCase(),
+                group_name: String(fd.get('group_name') || '').trim(),
+                parent_receivable_account_id: fd.get('parent_receivable_account_id') ? Number(fd.get('parent_receivable_account_id')) : null,
+                default_credit_limit: Number(fd.get('default_credit_limit') || 0),
+                default_discount_pct: Number(fd.get('default_discount_pct') || 0),
+                price_tier_code: String(fd.get('price_tier_code') || 'STANDARD'),
+              };
+              await apiFetch('/api/groups/customers', { method: 'POST', body: JSON.stringify(payload) });
+              toast('تمت إضافة مجموعة العملاء بنجاح.', 'success');
+              if (window.ErpFxPro) window.ErpFxPro.stampSeal('تم حفظ مجموعة العملاء ✓');
+              close();
+              load();
+            }, 680);
+          });
+        }
+        return;
+      }
+
+      const qs = new URLSearchParams({ include_inactive: 'true', search });
+      if (groupFilter) qs.set('group_id', groupFilter);
+      const data = await apiFetch(`/api/sales/customers?${qs.toString()}`);
+      const rows = data.items || [];
+
+      container.innerHTML = `
+        ${subTabsHtml}
+        <div class="panel section-card">
+          <div class="toolbar">
+            <div class="toolbar-group" style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input id="cusSearch" class="input" style="width:220px;" placeholder="بحث بالكود أو اسم العميل أو الهاتف..." value="${escapeHtml(search)}">
+              <select id="cusGroupFilter" class="input" style="width:200px;">
+                <option value="">جميع مجموعات العملاء</option>
+                ${cachedGroups.map((g) => `<option value="${g.group_id}" ${String(groupFilter) === String(g.group_id) ? 'selected' : ''}>${escapeHtml(g.group_name)} (${escapeHtml(g.group_code)})</option>`).join('')}
+              </select>
+            </div>
+            <div class="toolbar-group">
+              ${item.can_add ? '<button id="addCusBtn" type="button" class="btn btn-primary">+ عميل جديد</button>' : ''}
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>الكود</th><th>اسم العميل</th><th>المجموعة</th><th>الهاتف</th><th>حد الائتمان</th><th>الرصيد المستحق (ذمة)</th><th>الحساب</th><th>الحالة</th><th>إجراءات</th></tr></thead>
+              <tbody>
+                ${rows.map((c) => `
+                  <tr>
+                    <td class="mono">${escapeHtml(c.customer_code)}</td>
+                    <td style="font-weight:700;">${escapeHtml(c.customer_name)}</td>
+                    <td>${c.customer_group_name ? `<span class="pill" style="background:rgba(45,212,191,0.14);color:var(--teal);">${escapeHtml(c.customer_group_name)}</span>` : '<span style="color:var(--muted);">—</span>'}</td>
+                    <td class="mono">${escapeHtml(c.phone || '—')}</td>
+                    <td class="mono">${c.credit_limit_base > 0 ? fmtNum(c.credit_limit_base) : 'مفتوح'}</td>
+                    <td class="mono" style="font-weight:700;color:var(--primary);">${fmtNum(c.receivable_balance_base)}</td>
+                    <td class="mono">${escapeHtml(c.account_code)}</td>
+                    <td><span class="pill ${c.is_active ? 'pill-ok' : 'pill-out'}">${c.is_active ? 'نشط' : 'موقوف'}</span></td>
+                    <td class="action-btns">
+                      <button type="button" class="btn btn-sm cus-360-btn" data-id="${c.customer_id}" title="ملف العميل 360°">🔍 360°</button>
+                      ${item.can_edit ? `<button type="button" class="btn btn-sm edit-cus-btn" data-id="${c.customer_id}">تعديل</button>` : ''}
+                    </td>
+                  </tr>`).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:20px;">لا يوجد عملاء مسجلون.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+          <div id="cusPagerMount" style="margin-top:12px;"></div>
+        </div>`;
+
+      container.querySelectorAll('.erp-subtab').forEach((b) => {
+        b.addEventListener('click', () => { activeSubTab = b.dataset.subtab; load(); });
+      });
+
+      container.querySelectorAll('.cus-360-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          const cus = rows.find((x) => x.customer_id === Number(b.dataset.id));
+          if (cus && window.ErpDrawer360) window.ErpDrawer360.openCustomer(cus, ctx);
+        });
+      });
+      if (window.PagerPro) {
+        window.PagerPro.render(document.getElementById('cusPagerMount'), {
+          page: 1, pageSize: 20, totalPages: Math.max(1, Math.ceil(rows.length / 20)), totalCount: rows.length,
+          storageKey: 'erp_pager_customers', onChange: () => {},
+        });
+      }
+
+      const sEl = document.getElementById('cusSearch');
+      const runS = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; load(); }, 280) : ((v) => { search = v; load(); });
+      sEl.addEventListener('input', (e) => runS(e.target.value));
+      const gEl = document.getElementById('cusGroupFilter');
+      if (gEl) gEl.addEventListener('change', (e) => { groupFilter = e.target.value; load(); });
+      if (_snap && window.restoreInputFocus) window.restoreInputFocus(_snap);
+
+      const showForm = (existing = null) => {
+        const grpOpts = cachedGroups.map((g) => `<option value="${g.group_id}" data-limit="${Number(g.default_credit_limit || 0)}" ${existing && Number(existing.customer_group_id) === Number(g.group_id) ? 'selected' : ''}>${escapeHtml(g.group_name)} (${escapeHtml(g.group_code)})</option>`).join('');
+        openModal(existing ? 'تعديل بيانات العميل' : 'إضافة عميل جديد', `
+          <form>
+            <div class="form-grid-2">
+              <div class="field"><label>كود العميل (تلقائي إذا تُرك فارغاً)</label><input name="customer_code" class="input mono" value="${escapeHtml(existing ? existing.customer_code : '')}" ${existing ? 'disabled' : ''}></div>
+              <div class="field"><label>اسم العميل</label><input name="customer_name" class="input" value="${escapeHtml(existing ? existing.customer_name : '')}" required></div>
+              <div class="field"><label>مجموعة العملاء (توريث الذمم وحد الائتمان)</label><select name="customer_group_id" id="cusFormGroupSel" class="input"><option value="">— بدون مجموعة (حساب 1104 الافتراضي) —</option>${grpOpts}</select></div>
+              <div class="field"><label>حد الائتمان (0 = توريث من المجموعة أو مفتوح)</label><input name="credit_limit_base" id="cusFormCreditLim" type="number" step="0.0001" min="0" class="input mono" value="${existing ? existing.credit_limit_base : 0}"></div>
+              <div class="field"><label>رقم الهاتف</label><input name="phone" class="input mono" value="${escapeHtml(existing ? existing.phone : '')}"></div>
+              <div class="field"><label>الرقم الضريبي</label><input name="tax_no" class="input mono" value="${escapeHtml(existing ? existing.tax_no : '')}"></div>
+              <div class="field" style="grid-column:1/-1;"><label>العنوان</label><input name="address" class="input" value="${escapeHtml(existing ? existing.address : '')}"></div>
+            </div>
+            ${existing ? `<div class="field" style="margin-top:8px;"><label><input type="checkbox" name="is_active" ${existing.is_active ? 'checked' : ''}> العميل نشط</label></div>` : ''}
+            <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px;">
+              <button type="button" class="btn sls-m-close">إلغاء</button>
+              <button type="submit" class="btn btn-primary">حفظ العميل</button>
+            </div>
+          </form>`, async (form, close) => {
+          const fd = new FormData(form);
+          const payload = {
+            customer_code: String(fd.get('customer_code') || '').trim() || null,
+            customer_name: String(fd.get('customer_name') || '').trim(),
+            customer_group_id: fd.get('customer_group_id') ? Number(fd.get('customer_group_id')) : null,
+            phone: String(fd.get('phone') || '').trim(),
+            tax_no: String(fd.get('tax_no') || '').trim(),
+            address: String(fd.get('address') || '').trim(),
+            credit_limit_base: Number(fd.get('credit_limit_base') || 0),
+            is_active: existing ? Boolean(fd.get('is_active')) : true,
+          };
+          if (existing) {
+            await apiFetch(`/api/sales/customers/${existing.customer_id}`, { method: 'PUT', body: JSON.stringify(payload) });
+            toast('تم تحديث بيانات العميل.', 'success');
+            if (window.ErpFxPro) window.ErpFxPro.stampSeal('تم تحديث العميل ✓');
+          } else {
+            await apiFetch('/api/sales/customers', { method: 'POST', body: JSON.stringify(payload) });
+            toast('تمت إضافة العميل بنجاح.', 'success');
+          }
+          close();
+          load();
+        }, 680);
+        // Live credit limit auto-fill when picking a customer group
+        setTimeout(() => {
+          const gSel = document.getElementById('cusFormGroupSel');
+          const cLim = document.getElementById('cusFormCreditLim');
+          if (gSel && cLim) {
+            gSel.addEventListener('change', () => {
+              const opt = gSel.options[gSel.selectedIndex];
+              const defLim = opt ? Number(opt.dataset.limit || 0) : 0;
+              if (!existing || Number(cLim.value || 0) === 0) {
+                cLim.value = String(defLim);
+              }
+            });
+          }
+        }, 20);
+      };
+
+      const addBtn = document.getElementById('addCusBtn');
+      if (addBtn) addBtn.addEventListener('click', () => showForm(null));
+      container.querySelectorAll('.edit-cus-btn').forEach((b) => b.addEventListener('click', () => showForm(rows.find((x) => x.customer_id === Number(b.dataset.id)))));
+    }
+
+    await load();
+  }
+
+  // ==========================================================
+  // 2. SALES INVOICES & HYBRID PRICING (فواتير المبيعات والتسعير)
+  // ==========================================================
+  async function renderSalesInvoices(item, container, ctx) {
+    const { apiFetch, escapeHtml } = ctx;
+    let activeTab = 'invoices';
+    let search = '';
+    let statusFilter = '';
+    let page = 1;
+
+    async function openInvoiceDetailModal(invoiceId) {
+      const inv = await apiFetch(`/api/sales/invoices/${invoiceId}`);
+      const body = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin-bottom:14px;padding:12px;border-radius:12px;background:rgba(45,212,191,0.06);border:1px solid rgba(45,212,191,0.2);">
+          <div><small style="color:var(--muted);">رقم الفاتورة</small><div class="mono" style="font-weight:700;">${escapeHtml(inv.invoice_no)}</div></div>
+          <div><small style="color:var(--muted);">العميل</small><div>${escapeHtml(inv.customer_name)}</div></div>
+          <div><small style="color:var(--muted);">التاريخ</small><div class="mono">${escapeHtml(inv.invoice_date)}</div></div>
+          <div><small style="color:var(--muted);">المخزن الصارف</small><div>${escapeHtml(inv.store_name)}</div></div>
+          <div><small style="color:var(--muted);">صافي المبيعات</small><div class="mono" style="font-weight:700;">${fmtNum(inv.net_total_base)}</div></div>
+          <div><small style="color:var(--muted);">التكلفة (COGS)</small><div class="mono" style="color:var(--amber);">${fmtNum(inv.total_cogs_base)}</div></div>
+          <div><small style="color:var(--muted);">مجمل الربح</small><div class="mono" style="font-weight:800;color:var(--emerald);">${fmtNum(inv.gross_profit_base)}</div></div>
+        </div>
+        <div class="table-wrap" style="margin-bottom:14px;">
+          <table>
+            <thead><tr><th>#</th><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>سعر البيع</th><th>الصافي</th><th>متوسط التكلفة (WAC)</th><th>تكلفة السطر (COGS)</th></tr></thead>
+            <tbody>
+              ${(inv.lines || []).map((ln) => `
+                <tr>
+                  <td class="mono">${ln.line_no}</td>
+                  <td>${escapeHtml(ln.item_code)} — ${escapeHtml(ln.item_name)}</td>
+                  <td>${escapeHtml(ln.unit_name)}</td>
+                  <td class="mono">${fmtNum(ln.quantity)}</td>
+                  <td class="mono">${fmtNum(ln.unit_price_foreign)}</td>
+                  <td class="mono" style="font-weight:700;">${fmtNum(ln.line_total_base)}</td>
+                  <td class="mono">${fmtNum(ln.unit_wac_base, 4)}</td>
+                  <td class="mono" style="color:var(--amber);">${fmtNum(ln.line_cogs_base)}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+        <div id="siCancelBox" style="display:none;margin-top:12px;padding:12px;border-radius:12px;background:rgba(244,63,94,0.08);border:1px solid rgba(244,63,94,0.35);">
+          <form id="siCancelForm">
+            <div class="form-grid-2">
+              <div class="field"><label>تاريخ الإلغاء</label><input name="cancel_date" type="date" class="input mono" value="${escapeHtml(inv.invoice_date)}" required></div>
+              <div class="field"><label>سبب الإلغاء</label><input name="reason" class="input" placeholder="مثال: مرتجع مبيعات كامل" required></div>
+            </div>
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
+              <button type="button" id="siAbortCancel" class="btn btn-sm">تراجع</button>
+              <button type="submit" class="btn btn-sm btn-danger">تأكيد إلغاء الفاتورة وإرجاع المخزون</button>
+            </div>
+          </form>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
+          ${item.can_print ? '<button type="button" id="siPrintBtn" class="btn btn-primary">🖨️ طباعة A4 (QR)</button>' : ''}
+          ${(item.can_delete && inv.status === 'POSTED') ? '<button type="button" id="siShowCancelBtn" class="btn btn-danger">↩️ إلغاء الفاتورة</button>' : ''}
+          <button type="button" class="btn sls-m-close">إغلاق</button>
+        </div>`;
+
+      const { bd, close } = openModal(`تفاصيل فاتورة المبيعات — ${escapeHtml(inv.invoice_no)}`, body, null, 960);
+      const prSiBtn = bd.querySelector('#siPrintBtn');
+      if (prSiBtn) prSiBtn.addEventListener('click', () => { if (window.ErpPrintPro) window.ErpPrintPro.printSalesInvoice(inv); });
+      const showBtn = bd.querySelector('#siShowCancelBtn');
+      const box = bd.querySelector('#siCancelBox');
+      const abortBtn = bd.querySelector('#siAbortCancel');
+      const cForm = bd.querySelector('#siCancelForm');
+      if (showBtn && box) showBtn.addEventListener('click', () => { box.style.display = 'block'; showBtn.style.display = 'none'; });
+      if (abortBtn && box && showBtn) abortBtn.addEventListener('click', () => { box.style.display = 'none'; showBtn.style.display = 'inline-flex'; });
+      if (cForm) {
+        cForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          try {
+            const fd = new FormData(cForm);
+            await apiFetch(`/api/sales/invoices/${invoiceId}/cancel`, {
+              method: 'POST',
+              body: JSON.stringify({ cancel_date: String(fd.get('cancel_date') || ''), reason: String(fd.get('reason') || '').trim() }),
+            });
+            toast(`تم إلغاء الفاتورة ${inv.invoice_no} وإرجاع الكميات وعكس القيد.`, 'success');
+            close();
+            load();
+          } catch (err) {
+            toast(arErr(err, 'تعذّر إلغاء الفاتورة.'), 'error');
+          }
+        });
+      }
+    }
+
+    async function openCreateSalesModal() {
+      const requestId = window.newPostingId();
+      const [cusRes, stRes, itRes, unRes, curRes, boxRes, bnkRes] = await Promise.all([
+        apiFetch('/api/sales/customers'),
+        apiFetch('/api/master/stores'),
+        window.loadInvoiceItems(apiFetch),
+        apiFetch('/api/master/units'),
+        apiFetch('/api/accounting/currencies'),
+        apiFetch('/api/treasury/cash-boxes'),
+        apiFetch('/api/treasury/bank-accounts'),
+      ]);
+      const cuss = cusRes.items || [];
+      const stores = (stRes.items || []).filter((s) => s.is_leaf && s.is_active);
+      const itemsList = itRes.items || [];
+      const units = unRes.items || [];
+      const curs = (curRes.items || []).filter((c) => c.is_active);
+      const boxes = boxRes.items || [];
+      const banks = bnkRes.items || [];
+
+      const itemOpts = ['<option value="">— اختر صنفاً —</option>'].concat(itemsList.map((x) => `<option value="${x.item_id}" data-unit="${x.default_unit_id || x.unit_id || x.base_unit_id || ''}">${escapeHtml(x.item_code)} — ${escapeHtml(x.item_name)}</option>`)).join('');
+      const unitOpts = units.map((u) => `<option value="${u.unit_id}">${escapeHtml(u.unit_name)}</option>`).join('');
+
+      const body = `
+        <form id="newSiForm">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:12px;">
+            <div class="field"><label>العميل</label><select name="customer_id" class="select" required>${cuss.map((c) => `<option value="${c.customer_id}">${escapeHtml(c.customer_code)} — ${escapeHtml(c.customer_name)}</option>`).join('')}</select></div>
+            <div class="field"><label>المخزن الصارف</label><select name="store_id" class="select" required>${stores.map((s) => `<option value="${s.store_id}">${escapeHtml(s.store_name)}</option>`).join('')}</select></div>
+            <div class="field"><label>تاريخ الفاتورة</label><input name="invoice_date" type="date" class="input mono" value="${todayIso()}" required></div>
+            <div class="field"><label>تاريخ الاستحقاق</label><input name="due_date" type="date" class="input mono"></div>
+            <div class="field"><label>الضريبة</label><input name="tax_foreign" type="number" min="0" step="0.0001" class="input mono" value="0"></div>
+
+            <div class="field"><label>طريقة التحصيل</label>
+              <select name="payment_type" id="siPayType" class="select">
+                <option value="CASH">نقدي (صندوق)</option>
+                <option value="BANK">تحويل بنكي</option>
+                <option value="CREDIT">آجل (ذمم عملاء)</option>
+              </select>
+            </div>
+            <div class="field" id="siBoxW"><label>الصندوق</label><select name="cash_box_id" class="select">${boxes.map((b) => `<option value="${b.cash_box_id}">${escapeHtml(b.box_name)}</option>`).join('')}</select></div>
+            <div class="field" id="siBnkW" style="display:none;"><label>البنك</label><select name="bank_account_id" class="select">${banks.map((b) => `<option value="${b.bank_account_id}">${escapeHtml(b.bank_name)}</option>`).join('')}</select></div>
+            <div class="field"><label>العملة</label><select name="currency_id" id="siCurSel" class="select">${curs.map((c) => `<option value="${c.currency_id}" data-rate="${c.current_rate || 1}" ${c.is_base ? 'selected' : ''}>${escapeHtml(c.currency_code)}</option>`).join('')}</select></div>
+            <div class="field"><label>الخصم</label><input name="discount_foreign" id="siDisc" type="number" step="0.0001" min="0" class="input mono" value="0"></div>
+          </div>
+
+          ${window.ErpInputPro ? window.ErpInputPro.kbdBarHtml([{ key: 'Alt+N', label: 'إضافة صنف' }, { key: 'F2', label: 'اختيار الصنف' }, { key: 'Ctrl+Enter', label: 'ترحيل الفاتورة' }]) : ''}
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <strong>أصناف الفاتورة (جلب السعر آلياً + خصم مخزني + ترحيل الإيراد و COGS)</strong>
+            <button type="button" id="siAddLnBtn" class="btn btn-sm">+ صنف</button>
+          </div>
+          <div class="table-wrap" style="margin-bottom:12px;">
+            <table>
+              <thead><tr><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>سعر البيع</th><th>الإجمالي</th><th></th></tr></thead>
+              <tbody id="siLinesBody"></tbody>
+            </table>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-radius:12px;background:rgba(45,212,191,0.08);border:1px solid rgba(45,212,191,0.28);margin-bottom:14px;">
+            <div>صافي فاتورة المبيعات: <strong id="siNetTot" class="mono" style="font-size:18px;color:var(--emerald);">0.00</strong></div>
+            <div style="display:flex;gap:10px;">
+              <button type="button" class="btn sls-m-close">إلغاء</button>
+              <button type="submit" class="btn btn-primary">حفظ وترحيل الفاتورة</button>
+            </div>
+          </div>
+        </form>`;
+
+      const { bd } = openModal('إنشاء فاتورة مبيعات جديدة (تكامل مخزني + COGS + قيد محاسبي)', body, async (form, close) => {
+        const fd = new FormData(form);
+        const lines = [];
+        for (const tr of Array.from(form.querySelectorAll('#siLinesBody tr'))) {
+          const iid = Number(tr.querySelector('.si-it').value || 0);
+          if (!iid) continue;
+          const qtyInp = tr.querySelector('.si-qty');
+          const prInp = tr.querySelector('.si-pr');
+          const qty = Number(qtyInp.value || 0);
+          const pr = Number(prInp.value || 0);
+          if (qty <= 0) {
+            if (window.ErpInputPro) window.ErpInputPro.setFieldError(qtyInp, 'يجب إدخال كمية أكبر من صفر.');
+            throw new Error('يجب إدخال كمية أكبر من صفر لكل صنف.');
+          }
+          const minPr = Number(prInp.dataset.minPrice || 0);
+          if (minPr > 0 && pr < minPr) {
+            const msg = `السعر المدخل (${fmtNum(pr)}) أقل من الحد الأدنى المسموح (${fmtNum(minPr)}).`;
+            if (window.ErpInputPro) window.ErpInputPro.setFieldError(prInp, msg);
+            throw new Error(msg);
+          }
+          lines.push({
+            item_id: iid,
+            unit_id: Number(tr.querySelector('.si-un').value || 0),
+            quantity: qty,
+            unit_price_foreign: pr,
+          });
+        }
+        if (!lines.length) throw new Error('يجب إضافة صنف واحد على الأقل للفاتورة.');
+        const ptype = String(fd.get('payment_type') || 'CASH');
+        const resp = await apiFetch('/api/sales/invoices', {
+          method: 'POST',
+          body: JSON.stringify({
+            request_id: requestId,
+            customer_id: Number(fd.get('customer_id')),
+            store_id: Number(fd.get('store_id')),
+            invoice_date: String(fd.get('invoice_date') || ''),
+            due_date: fd.get('due_date') || null,
+            tax_foreign: Number(fd.get('tax_foreign') || 0),
+            payment_type: ptype,
+            cash_box_id: ptype === 'CASH' ? Number(fd.get('cash_box_id')) : null,
+            bank_account_id: ptype === 'BANK' ? Number(fd.get('bank_account_id')) : null,
+            currency_id: Number(fd.get('currency_id')),
+            discount_foreign: Number(fd.get('discount_foreign') || 0),
+            lines,
+          }),
+        });
+        toast(`تم ترحيل فاتورة المبيعات ${resp.invoice ? resp.invoice.invoice_no : ''} بنجاح.`, 'success');
+        close();
+        load();
+      }, 960);
+
+      const pSel = bd.querySelector('#siPayType');
+      pSel.addEventListener('change', () => {
+        bd.querySelector('#siBoxW').style.display = pSel.value === 'CASH' ? 'block' : 'none';
+        bd.querySelector('#siBnkW').style.display = pSel.value === 'BANK' ? 'block' : 'none';
+      });
+      const recalc = () => {
+        let sub = 0;
+        bd.querySelectorAll('#siLinesBody tr').forEach((tr) => {
+          const lt = Number(tr.querySelector('.si-qty').value || 0) * Number(tr.querySelector('.si-pr').value || 0);
+          tr.querySelector('.si-lt').textContent = fmtNum(lt);
+          sub += lt;
+        });
+        const disc = Number(bd.querySelector('#siDisc').value || 0);
+        bd.querySelector('#siNetTot').textContent = fmtNum(Math.max(0, sub - disc + Number(bd.querySelector('[name=tax_foreign]').value)));
+      };
+      bd.querySelector('[name=tax_foreign]').addEventListener('input', recalc);
+      bd.querySelector('#siDisc').addEventListener('input', recalc);
+
+      const addRow = () => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td><select class="select si-it" style="min-width:190px;">${itemOpts}</select></td>
+          <td><select class="select si-un" style="min-width:110px;">${unitOpts}</select></td>
+          <td><input type="number" step="0.001" min="0.001" class="input mono si-qty" value="1" style="width:90px;"></td>
+          <td><input type="number" step="0.0001" min="0" class="input mono si-pr" value="0" style="width:105px;"></td>
+          <td class="mono si-lt">0.00</td>
+          <td><button type="button" class="btn btn-sm btn-danger si-rm">✕</button></td>`;
+        const itSel = tr.querySelector('.si-it');
+        const unSel = tr.querySelector('.si-un');
+        const prInp = tr.querySelector('.si-pr');
+        const fetchPrice = async () => {
+          const iid = Number(itSel.value || 0);
+          const uid = Number(unSel.value || 0);
+          if (!iid || !uid) return;
+          try {
+            const p = await apiFetch(`/api/sales/prices/resolve?item_id=${iid}&unit_id=${uid}`);
+            if (p && p.sale_price_base > 0) { prInp.value = p.sale_price_base; recalc(); if (p.below_cost_warning) toast('⚠️ تنبيه: سعر البيع أقل من متوسط التكلفة (WAC) لهذا الصنف.', 'error'); }
+          } catch (_) {}
+        };
+        itSel.addEventListener('change', () => {
+          const opt = itSel.options[itSel.selectedIndex];
+          const bu = opt ? opt.getAttribute('data-unit') : '';
+          if (bu) unSel.value = bu;
+          fetchPrice();
+        });
+        unSel.addEventListener('change', fetchPrice);
+        tr.querySelector('.si-qty').addEventListener('input', recalc);
+        prInp.addEventListener('input', recalc);
+        tr.querySelector('.si-rm').addEventListener('click', () => { tr.remove(); recalc(); });
+        bd.querySelector('#siLinesBody').appendChild(tr);
+      };
+      addRow();
+      bd.querySelector('#siAddLnBtn').addEventListener('click', addRow);
+      if (window.ErpInputPro) {
+        window.ErpInputPro.bindShortcuts(bd, {
+          onAltN: () => addRow(),
+          onF2: () => {
+            const sels = bd.querySelectorAll('#siLinesBody .si-it');
+            if (sels.length) sels[sels.length - 1].focus();
+          },
+        });
+      }
+    }
+
+    async function load() {
+      const _snap = window.captureInputFocus ? window.captureInputFocus() : null;
+      if (activeTab === 'prices') {
+        const [prRes, itRes, unRes] = await Promise.all([
+          apiFetch('/api/sales/prices'),
+          window.loadInvoiceItems(apiFetch),
+          apiFetch('/api/master/units'),
+        ]);
+        const prices = prRes.items || [];
+        const itemsList = itRes.items || [];
+        const units = unRes.items || [];
+        container.innerHTML = `
+          <div class="panel section-card">
+            <div class="toolbar">
+              <div class="erp-subtabs">
+                <button type="button" id="siTabInv" class="erp-subtab">🧾 فواتير المبيعات</button>
+                <button type="button" id="siTabPr" class="erp-subtab active">🏷️ قائمة الأسعار متعددة الوحدات</button>
+              </div>
+              <div class="toolbar-group">
+                ${item.can_edit ? '<button type="button" id="addPriceBtn" class="btn btn-primary">+ تحديد سعر صنف/وحدة</button>' : ''}
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>كود الصنف</th><th>اسم الصنف</th><th>الوحدة</th><th>سعر البيع (أساسي)</th><th>الحد الأدنى للسعر</th></tr></thead>
+                <tbody>
+                  ${prices.map((p) => `
+                    <tr>
+                      <td class="mono">${escapeHtml(p.item_code)}</td>
+                      <td style="font-weight:700;">${escapeHtml(p.item_name)}</td>
+                      <td>${escapeHtml(p.unit_name)}</td>
+                      <td class="mono" style="font-weight:700;color:var(--emerald);">${fmtNum(p.sale_price_base)}</td>
+                      <td class="mono">${fmtNum(p.min_price_base)}</td>
+                    </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:20px;">لم تُسجّل أسعار مخصصة بعد — يمكنك إضافة سعر للوحدة الأساسية وسيُحسب تلقائياً للوحدات الكبرى بمعامل التحويل!</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          </div>`;
+
+        const apBtn = document.getElementById('addPriceBtn');
+        if (apBtn) {
+          apBtn.addEventListener('click', () => {
+            openModal('تحديد سعر بيع لصنف / وحدة', `
+              <form>
+                <div class="form-grid-2">
+                  <div class="field"><label>الصنف</label><select name="item_id" class="select" required>${itemsList.map((x) => `<option value="${x.item_id}">${escapeHtml(x.item_code)} — ${escapeHtml(x.item_name)}</option>`).join('')}</select></div>
+                  <div class="field"><label>الوحدة</label><select name="unit_id" class="select" required>${units.map((u) => `<option value="${u.unit_id}">${escapeHtml(u.unit_name)}</option>`).join('')}</select></div>
+                  <div class="field"><label>سعر البيع بالعملة الأساسية</label><input name="sale_price_base" type="number" step="0.0001" min="0" class="input mono" required></div>
+                  <div class="field"><label>الحد الأدنى المسموح (اختياري)</label><input name="min_price_base" type="number" step="0.0001" min="0" class="input mono" value="0"></div>
+                </div>
+                <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px;">
+                  <button type="button" class="btn sls-m-close">إلغاء</button>
+                  <button type="submit" class="btn btn-primary">حفظ السعر</button>
+                </div>
+              </form>`, async (form, close) => {
+              const fd = new FormData(form);
+              await apiFetch('/api/sales/prices', {
+                method: 'POST',
+                body: JSON.stringify({
+                  item_id: Number(fd.get('item_id')), unit_id: Number(fd.get('unit_id')),
+                  sale_price_base: Number(fd.get('sale_price_base')), min_price_base: Number(fd.get('min_price_base') || 0), pricing_currency_id: fd.get('pricing_currency_id') ? Number(fd.get('pricing_currency_id')) : null, pricing_unit_price: fd.get('pricing_unit_price') ? Number(fd.get('pricing_unit_price')) : null,
+                }),
+              });
+              toast('تم حفظ السعر بنجاح.', 'success');
+              close();
+              load();
+            }, 600);
+          });
+        }
+      } else {
+        const qs = new URLSearchParams({ status_filter: statusFilter, search, page: String(page), page_size: '20' });
+        const data = await apiFetch(`/api/sales/invoices?${qs.toString()}`);
+        const rows = data.items || [];
+        container.innerHTML = `
+          <div class="panel section-card">
+            <div class="toolbar">
+              <div class="toolbar-group" style="flex-wrap:wrap;">
+                <div class="erp-subtabs">
+                  <button type="button" id="siTabInv" class="erp-subtab active">🧾 فواتير المبيعات (${data.total_count || 0})</button>
+                  <button type="button" id="siTabPr" class="erp-subtab">🏷️ قائمة الأسعار</button>
+                </div>
+                <input id="siSearch" class="input" style="width:200px;" placeholder="بحث برقم الفاتورة أو العميل..." value="${escapeHtml(search)}">
+                <select id="siStFlt" class="select" style="width:130px;">
+                  <option value="">كل الحالات</option>
+                  <option value="POSTED" ${statusFilter === 'POSTED' ? 'selected' : ''}>مرحّلة</option>
+                  <option value="CANCELLED" ${statusFilter === 'CANCELLED' ? 'selected' : ''}>ملغاة</option>
+                </select>
+              </div>
+              <div class="toolbar-group">
+                ${item.can_add ? '<button id="addSiBtn" type="button" class="btn btn-primary">+ فاتورة مبيعات جديدة</button>' : ''}
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th><th>التحصيل</th><th>الصافي</th><th>التكلفة (COGS)</th><th>مجمل الربح</th><th>الحالة</th><th>إجراءات</th></tr></thead>
+                <tbody>
+                  ${rows.map((r) => `
+                    <tr>
+                      <td class="mono" style="font-weight:700;">${escapeHtml(r.invoice_no)}</td>
+                      <td class="mono">${escapeHtml(r.invoice_date)}</td>
+                      <td>${escapeHtml(r.customer_name)}</td>
+                      <td>${escapeHtml(r.payment_type_ar)}</td>
+                      <td class="mono" style="font-weight:700;">${fmtNum(r.net_total_base)}</td>
+                      <td class="mono" style="color:var(--amber);">${fmtNum(r.total_cogs_base)}</td>
+                      <td class="mono" style="font-weight:700;color:var(--emerald);">${fmtNum(r.gross_profit_base)}</td>
+                      <td><span class="pill ${r.status === 'POSTED' ? 'pill-ok' : 'pill-out'}">${escapeHtml(r.status_ar)}</span></td>
+                      <td><button type="button" class="btn btn-sm si-view-btn" data-id="${r.invoice_id}">👁️ تفاصيل</button></td>
+                    </tr>`).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px;">لا توجد فواتير مبيعات مسجلة بعد.</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+            <div id="siPagerMount" style="margin-top:12px;"></div>
+          </div>`;
+
+        if (window.PagerPro) {
+          window.PagerPro.render(document.getElementById('siPagerMount'), {
+            page: data.page || 1,
+            pageSize: 20,
+            totalPages: data.total_pages || Math.max(1, Math.ceil((data.total_count || rows.length) / 20)),
+            totalCount: data.total_count || rows.length,
+            storageKey: 'erp_pager_si',
+            onChange: (p) => { page = p; load(); },
+          });
+        }
+
+        const sEl = document.getElementById('siSearch');
+        const runS = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; page = 1; load(); }, 280) : ((v) => { search = v; page = 1; load(); });
+        sEl.addEventListener('input', (e) => runS(e.target.value));
+        document.getElementById('siStFlt').addEventListener('change', (e) => { statusFilter = e.target.value; page = 1; load(); });
+        if (_snap && window.restoreInputFocus) window.restoreInputFocus(_snap);
+        const addBtn = document.getElementById('addSiBtn');
+        if (addBtn) addBtn.addEventListener('click', openCreateSalesModal);
+        container.querySelectorAll('.si-view-btn').forEach((b) => b.addEventListener('click', () => openInvoiceDetailModal(Number(b.dataset.id))));
+      }
+
+      document.getElementById('siTabInv').addEventListener('click', () => { activeTab = 'invoices'; load(); });
+      document.getElementById('siTabPr').addEventListener('click', () => { activeTab = 'prices'; load(); });
+    }
+
+    await load();
+  }
+
+  // ==========================================================
+  // 3. QUICK POS (شاشة البيع السريع — كاشير اختياري)
+  // ==========================================================
+  async function renderQuickPOS(item, container, ctx) {
+    const { apiFetch, escapeHtml } = ctx;
+    const [cusRes, stRes, itRes, unRes] = await Promise.all([
+      apiFetch('/api/sales/customers'),
+      apiFetch('/api/master/stores'),
+      apiFetch('/api/master/items?page=1&page_size=40&include_inactive=false'),
+      apiFetch('/api/master/units'),
+    ]);
+    const cuss = cusRes.items || [];
+    const stores = (stRes.items || []).filter((s) => s.is_leaf && s.is_active);
+    let itemsList = itRes.items || [];
+    const defaultUnitId = (unRes.items && unRes.items[0]) ? unRes.items[0].unit_id : 1;
+    let cart = [];
+    let filterText = '';
+
+    let requestId = window.newPostingId();
+    let paying = false;
+    let searchSequence = 0;
+    let renderVersion = 0;
+    async function lookup(text) {
+      return (await apiFetch(`/api/master/items?search=${encodeURIComponent(text)}&page=1&page_size=40&include_inactive=false`)).items || [];
+    }
+    async function addItem(it) {
+      if (paying) return;
+      const uid = it.default_unit_id || it.unit_id || it.base_unit_id || defaultUnitId;
+      const price = await apiFetch(`/api/sales/prices/resolve?item_id=${it.item_id}&unit_id=${uid}`);
+      if (price.source === 'MANUAL' || price.sale_price_base == null || !Number.isFinite(Number(price.sale_price_base))) {
+        throw new Error('السعر غير متوفر. أدخل سعر الصنف في شاشة التسعير أولاً.');
+      }
+      const existing = cart.find(c => c.item_id === it.item_id && c.unit_id === uid);
+      if (existing) existing.qty += 1;
+      else cart.push({item_id:it.item_id, item_name:it.item_name, unit_id:uid, qty:1, price:Number(price.sale_price_base)});
+      filterText = '';
+      renderPos();
+      container.querySelector('#posSearch')?.focus();
+    }
+    function renderPos() {
+      const prevStore = container.querySelector('#posStore')?.value;
+      const prevCustomer = container.querySelector('#posCus')?.value;
+      renderVersion++;
+
+      const filtered = itemsList;
+      const subtotal = cart.reduce((acc, c) => acc + c.qty * c.price, 0);
+
+      container.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:16px;">
+          <div class="panel section-card">
+            ${window.ErpInputPro ? window.ErpInputPro.kbdBarHtml([{ key: 'F2', label: 'تركيز الباركود' }, { key: 'Enter', label: 'إضافة فورية للسلة' }]) : ''}
+            <div class="toolbar" style="margin-bottom:12px;">
+              <input id="posSearch" class="input" style="flex:1;" placeholder="ابحث بالصنف أو امسح الباركود ثم اضغط Enter..." value="${escapeHtml(filterText)}">
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;max-height:540px;overflow-y:auto;">
+              ${filtered.slice(0, 40).map((it) => `
+                <button type="button" class="panel pos-item-card" data-id="${it.item_id}" style="padding:12px;text-align:right;cursor:pointer;border:1px solid rgba(45,212,191,0.22);border-radius:12px;background:rgba(45,212,191,0.05);color:inherit;">
+                  <div class="mono" style="font-size:11px;color:var(--muted);">${escapeHtml(it.item_code)}</div>
+                  <div style="font-weight:700;font-size:13.5px;margin-top:4px;">${escapeHtml(it.item_name)}</div>
+                </button>`).join('')}
+            </div>
+          </div>
+
+          <div class="panel section-card">
+            <h3 style="margin:0 0 12px 0;">🛒 سلة البيع السريع (POS)</h3>
+            <div class="form-grid-2" style="margin-bottom:12px;">
+              <div class="field"><label>المخزن</label><select id="posStore" class="select">${stores.map((s) => `<option value="${s.store_id}">${escapeHtml(s.store_name)}</option>`).join('')}</select></div>
+              <div class="field"><label>العميل</label><select id="posCus" class="select">${cuss.map((c) => `<option value="${c.customer_id}">${escapeHtml(c.customer_name)}</option>`).join('')}</select></div>
+            </div>
+            <div class="table-wrap" style="margin-bottom:12px;">
+              <table>
+                <thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th><th></th></tr></thead>
+                <tbody>
+                  ${cart.map((c, idx) => `
+                    <tr>
+                      <td>${escapeHtml(c.item_name)}</td>
+                      <td><input type="number" min="0.001" step="0.001" class="input mono pos-c-qty" data-idx="${idx}" value="${c.qty}" style="width:65px;padding:4px 6px;"></td>
+                      <td><input type="number" min="0" step="0.0001" class="input mono pos-c-pr" data-idx="${idx}" value="${c.price}" style="width:82px;padding:4px 6px;"></td>
+                      <td class="mono">${fmtNum(c.qty * c.price)}</td>
+                      <td><button type="button" class="btn btn-sm btn-danger pos-c-rm" data-idx="${idx}">✕</button></td>
+                    </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:18px;">اضغط على أي صنف لإضافته للسلة</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border-radius:12px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);margin-bottom:12px;">
+              <strong>الإجمالي المطلوب:</strong>
+              <strong class="mono" style="font-size:20px;color:var(--emerald);">${fmtNum(subtotal)}</strong>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              ${item.can_add ? '<button type="button" id="posPayCash" class="btn btn-primary" style="flex:1;">💵 بيع نقدي فوري</button><button type="button" id="posPayBank" class="btn" style="flex:1;">🏦 بيع بنكي</button>' : ''}
+              ${item.can_print ? '<button type="button" id="posPrint80Btn" class="btn" title="طباعة إيصال كاشير حراري 80mm">🧾 إيصال 80mm</button>' : ''}
+              <button type="button" id="posClear" class="btn btn-danger">تفريغ</button>
+            </div>
+          </div>
+        </div>`;
+
+      if (prevStore) container.querySelector('#posStore').value = prevStore;
+      if (prevCustomer) container.querySelector('#posCus').value = prevCustomer;
+      const posSearchEl = container.querySelector('#posSearch');
+      let timer;
+      posSearchEl.addEventListener('input', () => {
+        filterText = posSearchEl.value;
+        const seq = ++searchSequence;
+        const view = renderVersion;
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          try {
+            const rows = await lookup(filterText);
+            if (seq !== searchSequence || view !== renderVersion || !posSearchEl.isConnected) return;
+            itemsList = rows;
+            const focused = document.activeElement === posSearchEl;
+            renderPos();
+            if (focused) container.querySelector('#posSearch')?.focus();
+          } catch (err) { toast(arErr(err, 'تعذّر البحث.'), 'error'); }
+        }, 180);
+      });
+      posSearchEl.addEventListener('keydown', async (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        clearTimeout(timer);
+        ++searchSequence;
+        const q = posSearchEl.value.trim();
+        if (!q) return;
+        try {
+          const rows = await lookup(q);
+          let exact = rows.find(it => String(it.item_code).toLowerCase() === q.toLowerCase());
+          if (!exact) {
+            exact = (await apiFetch(`/api/sales/pos-item/${encodeURIComponent(q)}`)).item;
+          }
+          await addItem(exact);
+        } catch (err) { toast(arErr(err,'تعذر إضافة الصنف.'), 'error'); }
+      });
+      if (window.ErpInputPro) {
+        window.ErpInputPro.bindShortcuts(container, {
+          onF2: () => { const el = document.getElementById('posSearch'); if (el) el.focus(); },
+        });
+      }
+      container.querySelectorAll('.pos-item-card').forEach((card) => {
+        card.addEventListener('click', async () => {
+          const it = itemsList.find((x) => x.item_id === Number(card.dataset.id));
+          if (!it) return;
+          try { await addItem(it); } catch (err) { toast(arErr(err, 'تعذر جلب سعر الصنف.'), 'error'); }
+        });
+      });
+      container.querySelectorAll('.pos-c-qty').forEach((inp) => inp.addEventListener('change', (e) => { cart[Number(inp.dataset.idx)].qty = Math.max(0.001, Number(e.target.value || 1)); renderPos(); }));
+      container.querySelectorAll('.pos-c-pr').forEach((inp) => inp.addEventListener('change', (e) => { cart[Number(inp.dataset.idx)].price = Math.max(0, Number(e.target.value || 0)); renderPos(); }));
+      container.querySelectorAll('.pos-c-rm').forEach((b) => b.addEventListener('click', () => { cart.splice(Number(b.dataset.idx), 1); renderPos(); }));
+      const posPrBtn = document.getElementById('posPrint80Btn');
+      if (posPrBtn) {
+        posPrBtn.addEventListener('click', () => {
+          if (!cart.length) { toast('السلة فارغة — أضف أصنافاً لطباعة الإيصال.', 'error'); return; }
+          const cusSel = document.getElementById('posCus');
+          const cusName = cusSel && cusSel.options[cusSel.selectedIndex] ? cusSel.options[cusSel.selectedIndex].textContent : '';
+          if (window.ErpPrintPro) {
+            window.ErpPrintPro.printPosReceipt80mm({
+              invoiceNo: 'POS-' + new Date().toISOString().slice(11, 19).replace(/:/g, ''),
+              customerName: cusName,
+              paymentLabel: 'نقدي / كاشير',
+              items: cart,
+              total: subtotal,
+            });
+          }
+        });
+      }
+      document.getElementById('posClear').addEventListener('click', () => { cart = []; renderPos(); });
+
+      const checkout = async (payType) => {
+        if (paying) return;
+        if (!cart.length) { toast('السلة فارغة — أضف صنفاً أولاً.', 'error'); return; }
+        try {
+          paying = true;
+          const resp = await apiFetch('/api/sales/invoices', {
+            method: 'POST',
+            body: JSON.stringify({
+              request_id: requestId, invoice_date: todayIso(),
+              customer_id: Number(document.getElementById('posCus').value),
+              store_id: Number(document.getElementById('posStore').value),
+              payment_type: payType,
+              notes: 'نقطة البيع السريعة (POS)',
+              lines: cart.map((c) => ({ item_id: c.item_id, unit_id: c.unit_id, quantity: c.qty, unit_price_foreign: c.price })),
+            }),
+          });
+          toast(`تم إصدار فاتورة البيع السريع ${resp.invoice ? resp.invoice.invoice_no : ''} بنجاح.`, 'success');
+          requestId = window.newPostingId();
+          cart = [];
+          renderPos();
+        } catch (err) {
+          toast(arErr(err, 'تعذّر إتمام البيع.'), 'error');
+        } finally { paying = false; }
+      };
+      const pc = document.getElementById('posPayCash');
+      const pb = document.getElementById('posPayBank');
+      if (pc) pc.addEventListener('click', () => checkout('CASH'));
+      if (pb) pb.addEventListener('click', () => checkout('BANK'));
+    }
+
+    renderPos();
+  }
+
+  const HANDLERS = {
+    Customers: renderCustomers,
+    SalesInvoices: renderSalesInvoices,
+    QuickPOS: renderQuickPOS,
+  };
+
+  window.SalesUI = {
+    canHandle(screenName) {
+      return Boolean(HANDLERS[screenName]);
+    },
+    async render(item, container, ctx) {
+      const fn = HANDLERS[item.screen_name];
+      if (fn) await fn(item, container, ctx);
+    },
+  };
+  // F-07: Notify open POS/Sales screens when intraday FX rate changes
+  if (window._salesFxListener) window.removeEventListener('erp:fx-updated', window._salesFxListener);
+  window._salesFxListener = () => {
+    if (window.showToast && document.querySelector('#posCartBody, #salesInvForm')) {
+      window.showToast('💱 تم تحديث سعر الصرف اللحظي — تُطبّق الأسعار المرجعية الجديدة تلقائياً.', 'info');
+    }
+  };
+  window.addEventListener('erp:fx-updated', window._salesFxListener);
+
+})();

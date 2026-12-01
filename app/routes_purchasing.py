@@ -1,0 +1,155 @@
+"""FastAPI Router for ERP Phase 4 Suppliers, Purchase Invoices & WAC (/api/purchasing/*)."""
+from __future__ import annotations
+
+from typing import Callable, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from .permissions import enforce_permission
+from .purchasing_store import PurchasingService
+
+
+class SupplierPayload(BaseModel):
+    supplier_code: Optional[str] = None
+    supplier_name: str
+    phone: str = ""
+    email: str = ""
+    address: str = ""
+    tax_no: str = ""
+    account_id: Optional[int] = None
+    supplier_group_id: Optional[int] = None
+    is_active: bool = True
+
+
+class PurchaseLinePayload(BaseModel):
+    item_id: int
+    unit_id: int
+    quantity: float
+    unit_price_foreign: float
+    vat_treatment: Optional[str] = None
+    vat_rate: Optional[float] = None
+    vat_mode: Optional[str] = None
+    is_vat_recoverable: Optional[bool] = None
+
+
+class LandedCostPayload(BaseModel):
+    cost_type: str
+    amount_base: float
+    credit_account_id: int
+    notes: str = ""
+
+
+class PurchaseInvoicePayload(BaseModel):
+    request_id: Optional[str] = Field(None, max_length=36)
+    supplier_invoice_no: str = ""
+    invoice_date: str
+    due_date: Optional[str] = None
+    supplier_id: int
+    branch_id: Optional[int] = None
+    store_id: int
+    currency_id: Optional[int] = None
+    exchange_rate: Optional[float] = None
+    payment_type: str = "CREDIT"
+    cash_box_id: Optional[int] = None
+    bank_account_id: Optional[int] = None
+    discount_foreign: float = 0.0
+    tax_foreign: float = 0.0
+    vat_mode: Optional[str] = None
+    vat_treatment: Optional[str] = None
+    vat_rate: Optional[float] = None
+    notes: str = ""
+    lines: List[PurchaseLinePayload]
+    landed_costs: List[LandedCostPayload] = []
+
+
+class PurchaseCancelPayload(BaseModel):
+    cancel_date: str
+    reason: str
+
+
+def _map_err(exc: Exception) -> HTTPException:
+    if isinstance(exc, KeyError):
+        return HTTPException(status_code=404, detail=str(exc).strip("'\""))
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=400, detail=str(exc))
+    return HTTPException(status_code=500, detail="حدث خطأ غير متوقع في وحدة المشتريات وتكاليف التوريد.")
+
+
+def build_purchasing_router(
+    purchasing_svc: PurchasingService,
+    get_current_session: Callable,
+) -> APIRouter:
+    router = APIRouter(prefix="/api/purchasing", tags=["purchasing"])
+
+    # ---------- SUPPLIERS ----------
+    @router.get("/suppliers")
+    def api_list_suppliers(
+        search: str = Query(default=""),
+        include_inactive: bool = Query(default=False),
+        group_id: Optional[int] = Query(default=None),
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions, "Suppliers", "view")
+        return {"items": purchasing_svc.list_suppliers(search=search, include_inactive=include_inactive, group_id=group_id)}
+
+    @router.post("/suppliers")
+    def api_create_supplier(body: SupplierPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Suppliers", "add")
+        try:
+            return {"ok": True, "item": purchasing_svc.create_supplier(body.dict(), session.user_id)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.put("/suppliers/{supplier_id}")
+    def api_update_supplier(supplier_id: int, body: SupplierPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Suppliers", "edit")
+        try:
+            return {"ok": True, "item": purchasing_svc.update_supplier(supplier_id, body.dict(), session.user_id)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    # ---------- ITEM COSTS (WAC) ----------
+    @router.get("/item-costs")
+    def api_list_item_costs(search: str = Query(default=""), session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "PurchaseInvoices", "view")
+        return {"items": purchasing_svc.list_item_costs(search=search)}
+
+    # ---------- PURCHASE INVOICES ----------
+    @router.get("/invoices")
+    def api_list_invoices(
+        supplier_id: Optional[int] = Query(default=None),
+        status_filter: str = Query(default=""),
+        search: str = Query(default=""),
+        page: int = Query(default=1, ge=1),
+        page_size: int = Query(default=25, ge=1, le=200),
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions, "PurchaseInvoices", "view")
+        return purchasing_svc.list_purchase_invoices(supplier_id, status_filter, search, page, page_size)
+
+    @router.get("/invoices/{invoice_id}")
+    def api_get_invoice(invoice_id: int, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "PurchaseInvoices", "view")
+        try:
+            return purchasing_svc.get_purchase_invoice(invoice_id)
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.post("/invoices")
+    def api_create_invoice(body: PurchaseInvoicePayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "PurchaseInvoices", "add")
+        try:
+            return {"ok": True, "invoice": purchasing_svc.create_purchase_invoice(body.dict(), session.user_id)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.post("/invoices/{invoice_id}/cancel")
+    def api_cancel_invoice(invoice_id: int, body: PurchaseCancelPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "PurchaseInvoices", "delete")
+        try:
+            return {"ok": True, "invoice": purchasing_svc.cancel_purchase_invoice(invoice_id, body.cancel_date, body.reason, session.user_id)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    return router

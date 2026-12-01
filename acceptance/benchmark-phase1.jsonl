@@ -1,0 +1,2 @@
+{"case": "aging", "result": 686250.0, "iterations": 41, "p50_ms": 16.803, "p95_ms": 22.681}
+{"case": "search", "result": 1, "iterations": 41, "p50_ms": 7.567, "p95_ms": 8.925}

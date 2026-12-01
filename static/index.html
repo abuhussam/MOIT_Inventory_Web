@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>المنظومة الموحدة — الحسابات والمخازن والأرشفة (ERP)</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/theme.css?v=15.0">
+</head>
+<body class="hud-backdrop">
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark" style="width:42px;height:42px;font-size:17px;">م</div>
+        <div>
+          <h2 id="brandTitle">الحسابات والمخازن والأرشفة</h2>
+          <span id="brandOrg">نظام ERP متكامل · 40 شاشة</span>
+        </div>
+      </div>
+
+      <nav id="navContainer" aria-label="القائمة الرئيسية"></nav>
+
+      <div class="sidebar-footer">
+        <div class="user-chip">
+          <div id="userAvatar" class="avatar">م</div>
+          <div style="min-width:0;flex:1;">
+            <div id="userFullName" style="font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">—</div>
+            <div id="userHandle" class="mono" style="font-size:12px;color:var(--muted);">@user</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button id="openPwdModalBtn" type="button" class="btn" style="flex:1;font-size:13px;padding:8px 10px;">تغيير كلمة المرور</button>
+          <button id="logoutBtn" type="button" class="btn btn-danger" style="font-size:13px;padding:8px 12px;">خروج</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Area -->
+    <div class="main-area">
+      <header class="topbar">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <button id="mobileMenuBtn" type="button" class="btn mobile-menu-btn">☰</button>
+          <div>
+            <h1 id="viewTitle" style="font-size:20px;line-height:1.25;">لوحة القيادة الرئيسية</h1>
+            <div id="viewSubtitle" style="font-size:12.5px;color:var(--muted);">مراقبة حية للمخازن والحركات وسجل التدقيق</div>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button id="openPaletteBtn" type="button" class="kbd-btn">
+            <span>بحث سريع وتنقل...</span>
+            <kbd>Ctrl+K</kbd>
+          </button>
+          <select id="monthSelect" class="select" style="width:auto;padding:8px 12px;font-size:13.5px;" aria-label="الشهر"></select>
+          <select id="yearSelect" class="select" style="width:auto;padding:8px 12px;font-size:13.5px;" aria-label="السنة"></select>
+          <span id="connPill" class="pill pill-ok"><span class="dot"></span> متصل</span>
+          <div class="fx-ticker-wrap" style="position:relative;">
+            <button id="fxLiveTickerBtn" type="button" class="btn fx-ticker-btn" title="تحديث سعر الصرف اللحظي (Alt+R)" aria-label="سعر الصرف اللحظي">
+              💱 <span id="fxLiveTickerText">الصرف</span> <span class="fx-caret">▾</span>
+            </button>
+            <div id="fxQuickPop" class="panel fx-quick-pop" role="region" aria-label="تحديث سعر الصرف اللحظي"></div>
+          </div>
+          <div class="alerts-bell-wrap" style="position:relative;">
+            <button id="alertsBellBtn" type="button" class="btn alerts-bell-btn" title="مركز التنبيهات الاستباقية" aria-label="مركز التنبيهات">
+              🔔 <span id="alertsBellBadge" class="alerts-badge" style="display:none;">0</span>
+            </button>
+            <div id="alertsPopover" class="panel alerts-popover" role="region" aria-label="التنبيهات النشطة"></div>
+          </div>
+          <button id="zenToggle" type="button" class="btn" title="وضع التركيز الكامل">⛶ تركيز</button>
+          <button id="soundToggle" type="button" class="btn" title="المؤثرات الصوتية">🔊</button>
+          <button id="themeToggle" type="button" class="btn" title="استوديو الثيمات (5 ثيمات)">🎨 الثيمات</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- Dashboard View -->
+        <section id="dashboardView">
+          <div class="kpi-grid">
+            <div class="panel kpi-card" style="--kpi-accent:var(--primary);">
+              <div class="kpi-label">إجمالي الأصناف النشطة</div>
+              <div id="kpiActiveItems" class="kpi-value">—</div>
+              <div class="kpi-sub">إجمالي الأصناف النشطة في دليل المخزون</div>
+            </div>
+            <div class="panel kpi-card" style="--kpi-accent:var(--emerald);">
+              <div class="kpi-label">المخازن التشغيلية الطرفية</div>
+              <div id="kpiLeafStores" class="kpi-value">—</div>
+              <div class="kpi-sub">مخازن الإدخال والصرف المباشر</div>
+            </div>
+            <div class="panel kpi-card" style="--kpi-accent:var(--amber);">
+              <div class="kpi-label">حركات الشهر المعتمد</div>
+              <div id="kpiMonthTrans" class="kpi-value">—</div>
+              <div class="kpi-sub">إجمالي السندات غير الملغاة</div>
+            </div>
+            <div class="panel kpi-card" style="--kpi-accent:var(--violet);">
+              <div class="kpi-label">التحويلات بين المخازن</div>
+              <div id="kpiMonthTransfers" class="kpi-value">—</div>
+              <div class="kpi-sub">عمليات التحويل المعتمدة خلال الشهر</div>
+            </div>
+          </div>
+
+          <div class="dash-grid" style="margin-top:22px;">
+            <div class="panel section-card">
+              <div class="section-head">
+                <div>
+                  <h3>الحركة اليومية للمخازن (قبض · صرف · تحويل)</h3>
+                  <div id="chartPeriodLabel" class="section-sub">توزيع السندات حسب أيام الشهر</div>
+                </div>
+                <div style="display:flex;gap:12px;font-size:12.5px;">
+                  <span style="color:var(--emerald);font-weight:600;">● قبض (IN)</span>
+                  <span style="color:var(--rose);font-weight:600;">● صرف (OUT)</span>
+                  <span style="color:var(--primary);font-weight:600;">● تحويل (TRANSFER)</span>
+                </div>
+              </div>
+              <div id="dailyChartBox" style="width:100%;min-height:240px;"></div>
+            </div>
+
+            <div class="panel section-card">
+              <div class="section-head">
+                <div>
+                  <h3>سجل التدقيق الأمني المباشر</h3>
+                  <div class="section-sub">آخر العمليات المسجلة في سجل التدقيق</div>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button id="openFullAuditBtn" type="button" class="btn" style="padding:6px 10px;font-size:12px;">السجل الكامل</button>
+                  <button id="refreshBtn" type="button" class="btn" style="padding:6px 12px;font-size:12.5px;">تحديث</button>
+                </div>
+              </div>
+              <div id="auditFeed" class="audit-list"></div>
+            </div>
+          </div>
+
+
+          <div class="dash-grid dash-grid-2" style="margin-top:22px;">
+            <div class="panel section-card">
+              <div class="section-head">
+                <div>
+                  <h3>توزيع الحركات المخزنية (دونات تفاعلي)</h3>
+                  <div class="section-sub">النسبة المئوية للقبض والصرف والتحويل</div>
+                </div>
+              </div>
+              <div id="transDonutBox"></div>
+            </div>
+            <div class="panel section-card">
+              <div class="section-head">
+                <div>
+                  <h3>مؤشرات الجاهزية والتدفق المخزني</h3>
+                  <div class="section-sub">مقاييس قوسية حية لحالة النظام والمستودعات</div>
+                </div>
+              </div>
+              <div id="readinessGaugesBox"></div>
+            </div>
+          </div>
+
+          <div id="proactiveAlertsSection" class="panel section-card" style="margin-top:22px;">
+            <div class="section-head">
+              <div>
+                <h3>لوحة التنبيهات الاستباقية الحية</h3>
+                <div class="section-sub">أصناف الرصيد الصفري (0)، استحقاق تغيير زيوت المركبات، وجلسات الجرد السنوي المفتوحة</div>
+              </div>
+              <button id="refreshAlertsDashBtn" type="button" class="btn" style="padding:6px 12px;font-size:12.5px;">تحديث التنبيهات</button>
+            </div>
+            <div id="proactiveAlertsBox"></div>
+          </div>
+
+          <div class="panel section-card" style="margin-top:22px;">
+            <div class="section-head">
+              <div>
+                <h3>أحدث 5 حركات مخزنية</h3>
+                <div class="section-sub">آخر السندات المخزنية المعتمدة مع مسارات المخازن</div>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>رقم الحركة</th>
+                    <th>النوع</th>
+                    <th>التاريخ</th>
+                    <th>من مخزن</th>
+                    <th>إلى مخزن</th>
+                    <th>الموجه / الجهة</th>
+                    <th>المستخدم</th>
+                  </tr>
+                </thead>
+                <tbody id="latestTransBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Phase 2 Master Data Dynamic Workspace -->
+        <section id="masterView" style="display:none;"></section>
+
+        <!-- Upcoming Phase Module Placeholder (Shows Permission & SQL Contract Status) -->
+        <section id="moduleStageView" style="display:none;">
+          <div class="panel section-card" style="max-width:760px;">
+            <span id="stagePhasePill" class="pill pill-transfer" style="margin-bottom:12px;">المرحلة 2</span>
+            <h2 id="stageTitle" style="font-size:24px;margin-bottom:10px;">—</h2>
+            <p id="stageDesc" style="color:var(--text-2);margin-bottom:18px;"></p>
+            <div id="stagePermMatrix" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px;"></div>
+            <button id="backToDashBtn" type="button" class="btn btn-primary">العودة إلى لوحة القيادة</button>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Change Password Modal -->
+  <div id="pwdModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="panel modal-box">
+      <div class="section-head" style="margin-bottom:16px;">
+        <h3>تغيير كلمة المرور</h3>
+        <button id="closePwdModal" type="button" class="btn btn-ghost" style="padding:4px 10px;">✕</button>
+      </div>
+      <div id="pwdAlert" class="alert"></div>
+      <form id="pwdForm">
+        <div class="field">
+          <label for="curPwd">كلمة المرور الحالية</label>
+          <input id="curPwd" class="input" type="password" required>
+        </div>
+        <div class="field">
+          <label for="newPwd">كلمة المرور الجديدة (4 أحرف على الأقل)</label>
+          <input id="newPwd" class="input" type="password" minlength="4" required>
+        </div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
+          <button id="cancelPwdBtn" type="button" class="btn">إلغاء</button>
+          <button type="submit" class="btn btn-primary">حفظ وتدوير الجلسة</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Ctrl+K Command Palette -->
+  <div id="paletteModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="panel modal-box" style="max-width:540px;">
+      <input id="paletteInput" class="input" type="text" placeholder="ابحث عن شاشة أو إجراء... (اضغط Esc للإغلاق)">
+      <div id="paletteList" style="margin-top:12px;max-height:300px;overflow-y:auto;"></div>
+    </div>
+  </div>
+
+  <script src="/static/js/qr-offline.js?v=15.0"></script>
+  <script src="/static/js/barcode-pro.js?v=15.0"></script>
+  <script src="/static/js/camera-scanner.js?v=15.0"></script>
+  <script src="/static/js/alerts.js?v=15.0"></script>
+  <script src="/static/js/audit.js?v=15.0"></script>
+  <script src="/static/js/turbo-search.js?v=15.0"></script>
+  <script src="/static/js/pager-pro.js?v=15.0"></script>
+  <script src="/static/js/tree-pro.js?v=15.0"></script>
+  <script src="/static/js/import-pro.js?v=15.0"></script>
+  <script src="/static/js/master.js?v=15.0"></script>
+  <script src="/static/js/erp-ui-pro.js?v=15.2"></script>
+  <script src="/static/js/policies.js?v=19.0"></script>
+  <script src="/static/js/vat.js?v=19.0"></script>
+  <script src="/static/js/returns.js?v=19.0"></script>
+  <script src="/static/js/assets.js?v=19.0"></script>
+  <script src="/static/js/approvals_guide.js?v=19.0"></script>
+  <script src="/static/js/accounting.js?v=15.0"></script>
+  <script src="/static/js/gl.js?v=15.0"></script>
+  <script src="/static/js/treasury.js?v=15.0"></script>
+  <script src="/static/js/purchasing.js?v=15.0"></script>
+  <script src="/static/js/sales.js?v=15.0"></script>
+  <script src="/static/js/fin-reports.js?v=15.0"></script>
+  <script src="/static/js/closing.js?v=15.0"></script>
+  <script src="/static/js/executive-kpi.js?v=15.0"></script>
+  <script src="/static/js/ops.js?v=15.0"></script>
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+  <script src="/static/js/reports.js?v=15.0"></script>
+  <script src="/static/js/archive.js?v=15.0"></script>
+  <script src="/static/js/backup.js?v=15.0"></script>
+  <script src="/static/js/charts-pro.js?v=15.0"></script>
+  <script src="/static/js/item-drawer.js?v=15.0"></script>
+  <script src="/static/js/workspace-pro.js?v=15.0"></script>
+  <script src="/static/js/app.js?v=15.0"></script>
+  <script src="/static/js/fx-phase1.js?v=15.0"></script>
+  <script src="/static/js/fx-phase2.js?v=15.0"></script>
+  <script src="/static/js/fx-phase3.js?v=15.0"></script>
+  <script src="/static/js/fx-cyber-controls.js?v=15.0"></script>
+  <script src="/static/js/fx-telemetry.js?v=15.0"></script>
+  <script src="/static/js/fx-sovereign.js?v=15.0"></script>
+  <script src="/static/js/fx-polish-p1.js?v=15.0"></script>
+  <script src="/static/js/fx-polish-p2.js?v=15.0"></script>
+
+  <!-- v11.0 Mobile-First Bottom Navigation Bar (Android & Small Screens <= 860px) -->
+  <nav id="mobileBottomNav" class="mobile-bottom-nav" aria-label="التنقل السريع للجوال">
+    <button type="button" class="mbn-btn" data-mbn="Dashboard"><span>🏠</span><small>الرئيسية</small></button>
+    <button type="button" class="mbn-btn" data-mbn="Transactions"><span>🔄</span><small>الحركات</small></button>
+    <button type="button" class="mbn-btn mbn-accent" data-mbn="AnnualInventory"><span>📷</span><small>الجرد</small></button>
+    <button type="button" class="mbn-btn" data-mbn="Archive"><span>🗂️</span><small>الأرشيف</small></button>
+    <button type="button" class="mbn-btn" data-mbn="__MENU__"><span>☰</span><small>القائمة</small></button>
+  </nav>
+</body>
+</html>

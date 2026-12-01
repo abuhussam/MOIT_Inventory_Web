@@ -1,0 +1,51 @@
+"""Normalize financial inputs to the scale actually persisted."""
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
+
+
+def decimal_value(value):
+    try:
+        n = Decimal(str(value))
+    except (ValueError, InvalidOperation):
+        raise ValueError("القيمة الرقمية غير صالحة.") from None
+    if not n.is_finite():
+        raise ValueError("القيمة الرقمية غير محدودة.")
+    return n
+
+
+def quant(value, scale=4):
+    with localcontext() as ctx:
+        ctx.prec = 48
+        n = decimal_value(value)
+        if abs(n) >= Decimal(10) ** (18-scale):
+            raise ValueError("القيمة تتجاوز سعة الحقل في قاعدة البيانات.")
+        result = n.quantize(Decimal(1).scaleb(-scale), rounding=ROUND_HALF_UP)
+        if abs(result) >= Decimal(10) ** (18-scale):
+            raise ValueError("القيمة بعد التقريب تتجاوز سعة الحقل.")
+        return result
+
+
+def product(a, b, scale=4):
+    return float(quant(decimal_value(a) * decimal_value(b), scale))
+
+
+def stock_quantity(value):
+    result = quant(value, 3)
+    if result <= 0 or result != decimal_value(value):
+        raise ValueError("كمية المخزون يجب أن تكون موجبة وبدقة ثلاث خانات كحد أقصى.")
+    return float(result)
+
+
+def allocate_amount(total, weights):
+    """Allocate at persisted precision. Cumulative rounding preserves the total."""
+    weights = [decimal_value(w) for w in weights]
+    denominator = sum(weights)
+    if not denominator:
+        weights = [Decimal(1)] * len(weights)
+        denominator = len(weights)
+    previous = cumulative = Decimal(0)
+    total = quant(total)
+    for weight in weights:
+        cumulative += weight
+        target = quant(total * cumulative / denominator)
+        yield float(target - previous)
+        previous = target

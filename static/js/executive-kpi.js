@@ -1,0 +1,215 @@
+/**
+ * ERP Phase 8 — Sovereign Luminous Glass Executive KPIs Command Center (v14.0 Gold Master)
+ * Screen: ExecutiveKPIs
+ * Zero native dialogs, full RTL, RBAC-gated, SVG 12-Month Chart, Risk Radar & Boardroom Excel Export.
+ */
+(() => {
+  'use strict';
+
+  function toast(msg, type) {
+    if (window.showToast) window.showToast(msg, type || 'success');
+  }
+  function arErr(err, fallback) {
+    const m = (err && err.message) ? String(err.message).trim() : '';
+    if (!m || /^[A-Za-z0-9_ :.,()/-]+$/.test(m)) return fallback || 'حدث خطأ أثناء تنفيذ العملية، يرجى المحاولة مرة أخرى.';
+    return m;
+  }
+
+  function fmtNum(v, decimals = 2) {
+    return Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  }
+
+  async function downloadExcel(url, fallbackName) {
+    const res = await fetch(url, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error('تعذّر تصدير التقرير التنفيذي.');
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = fallbackName || 'Executive_KPIs.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(objUrl); a.remove(); }, 1000);
+  }
+
+  function buildMonthlySvg(months) {
+    const W = 760, H = 220, padL = 36, padB = 28, padT = 16;
+    const maxVal = Math.max(1, ...months.map((m) => Math.max(m.sales_base || 0, m.purchases_base || 0, m.gross_profit_base || 0)));
+    const slotW = (W - padL - 12) / 12;
+    const barW = Math.max(6, (slotW - 10) / 3);
+    const chartH = H - padB - padT;
+
+    const bars = months.map((m, i) => {
+      const x0 = padL + i * slotW + 4;
+      const hS = Math.round(((m.sales_base || 0) / maxVal) * chartH);
+      const hP = Math.round(((m.gross_profit_base || 0) / maxVal) * chartH);
+      const hB = Math.round(((m.purchases_base || 0) / maxVal) * chartH);
+      return `
+        <rect x="${x0}" y="${padT + chartH - hS}" width="${barW}" height="${hS}" rx="3" fill="#2DD4BF"><title>مبيعات ${m.label}: ${fmtNum(m.sales_base)}</title></rect>
+        <rect x="${x0 + barW + 2}" y="${padT + chartH - hP}" width="${barW}" height="${hP}" rx="3" fill="#10B981"><title>مجمل الربح ${m.label}: ${fmtNum(m.gross_profit_base)}</title></rect>
+        <rect x="${x0 + (barW + 2) * 2}" y="${padT + chartH - hB}" width="${barW}" height="${hB}" rx="3" fill="#F59E0B"><title>مشتريات ${m.label}: ${fmtNum(m.purchases_base)}</title></rect>
+        <text x="${x0 + barW * 1.5}" y="${H - 8}" text-anchor="middle" font-size="10" fill="currentColor" opacity="0.72">${String(m.month).padStart(2, '0')}</text>`;
+    }).join('');
+
+    return `
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;max-height:230px;display:block;">
+        <line x1="${padL}" y1="${padT + chartH}" x2="${W - 8}" y2="${padT + chartH}" stroke="currentColor" stroke-opacity="0.2" />
+        ${bars}
+      </svg>`;
+  }
+
+  async function renderExecutiveKPIs(item, container, ctx) {
+    const { apiFetch, escapeHtml } = ctx;
+    const brRes = await apiFetch('/api/accounting/branches');
+    const branches = brRes.items || [];
+    let selYear = new Date().getFullYear();
+    let selBranch = '';
+
+    async function load() {
+      const qs = new URLSearchParams({ year: String(selYear) });
+      if (selBranch) qs.set('branch_id', selBranch);
+      const dash = await apiFetch(`/api/kpi/executive?${qs.toString()}`);
+      const k = dash.kpis;
+      const r = dash.risk_radar;
+
+      const brOpts = ['<option value="">كل الفروع (موحد)</option>'].concat(
+        branches.map((b) => `<option value="${b.branch_id}" ${String(b.branch_id) === selBranch ? 'selected' : ''}>${escapeHtml(b.branch_name)}</option>`)
+      ).join('');
+
+      container.innerHTML = `
+        <div class="panel section-card" style="margin-bottom:16px;">
+          <div class="toolbar">
+            <div class="toolbar-group" style="flex-wrap:wrap;">
+              <input id="kpiYearInp" type="number" min="2020" max="2099" class="input mono" style="width:100px;" value="${selYear}">
+              <select id="kpiBrSel" class="select" style="width:180px;">${brOpts}</select>
+              <button type="button" id="kpiRunBtn" class="btn btn-primary">🔄 تحديث المؤشرات</button>
+            </div>
+            <div class="toolbar-group">
+              ${item.can_print ? '<button type="button" id="kpiExpBtn" class="btn">📊 تصدير تقرير مجلس الإدارة (Excel)</button>' : ''}
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+            <span class="pill ${r.trial_balance_balanced ? 'pill-ok' : 'pill-out'}">${r.trial_balance_balanced ? '⚖️ ميزان المراجعة متوازن' : '⚠️ مراجعة التوازن مطلوبة'}</span>
+            <span class="pill ${r.overdue_ar_over_30d > 0 ? 'pill-out' : 'pill-ok'}">ذمم عملاء متأخرة (+30 يوم): ${fmtNum(r.overdue_ar_over_30d)}</span>
+            <span class="pill ${r.overdue_ap_over_30d > 0 ? 'pill-transfer' : 'pill-ok'}">ذمم موردين متأخرة (+30 يوم): ${fmtNum(r.overdue_ap_over_30d)}</span>
+            <span class="pill ${r.due_soon_cheques > 0 ? 'pill-transfer' : 'pill-ok'}">شيكات مستحقة قريباً: ${r.due_soon_cheques}</span>
+          </div>
+        </div>
+
+        <div class="kpi-grid" style="margin-bottom:16px;">
+          <div class="panel kpi-card" style="--kpi-accent:var(--primary);"><div class="kpi-label">إجمالي المبيعات والإيرادات</div><div class="kpi-value mono">${fmtNum(k.total_revenue)}</div><div class="kpi-sub">${k.sales_invoices_count} فاتورة مبيعات مرحلة</div></div>
+          <div class="panel kpi-card" style="--kpi-accent:var(--emerald);"><div class="kpi-label">مجمل الربح (Gross Profit)</div><div class="kpi-value mono">${fmtNum(k.gross_profit)}</div><div class="kpi-sub">هامش الربح الإجمالي: ${k.gross_margin_pct}%</div></div>
+          <div class="panel kpi-card" style="--kpi-accent:${k.net_income >= 0 ? 'var(--emerald)' : 'var(--rose)'};"><div class="kpi-label">صافي الربح / (الخسارة)</div><div class="kpi-value mono">${fmtNum(k.net_income)}</div><div class="kpi-sub">هامش صافي الربح: ${k.net_margin_pct}%</div></div>
+          <div class="panel kpi-card" style="--kpi-accent:var(--violet);"><div class="kpi-label">السيولة النقدية والبنكية</div><div class="kpi-value mono">${fmtNum(k.total_liquidity_base)}</div><div class="kpi-sub">نقدي: ${fmtNum(k.total_cash_base)} · بنكي: ${fmtNum(k.total_bank_base)}</div></div>
+          <div class="panel kpi-card" style="--kpi-accent:var(--amber);"><div class="kpi-label">تقييم المخزون (WAC)</div><div class="kpi-value mono">${fmtNum(k.inventory_valuation_base)}</div><div class="kpi-sub">وفق متوسط التكلفة المرجح الحي</div></div>
+          <div class="panel kpi-card" style="--kpi-accent:var(--primary);"><div class="kpi-label">ذمم العملاء (AR)</div><div class="kpi-value mono">${fmtNum(k.total_ar_base)}</div><div class="kpi-sub">رصيد الفواتير الآجلة غير المحصّلة</div></div>
+          <div class="panel kpi-card" style="--kpi-accent:var(--rose);"><div class="kpi-label">ذمم الموردين (AP)</div><div class="kpi-value mono">${fmtNum(k.total_ap_base)}</div><div class="kpi-sub">التزامات المشتريات الآجلة</div></div>
+          <div class="panel kpi-card" style="--kpi-accent:var(--amber);"><div class="kpi-label">تكلفة البضاعة المباعة (COGS)</div><div class="kpi-value mono">${fmtNum(k.total_cogs)}</div><div class="kpi-sub">مخصومة آلياً من المخزون</div></div>
+        </div>
+
+        <div class="panel section-card" style="margin-bottom:16px;">
+          <div class="section-head">
+            <div>
+              <h3>الأداء الشهري الموحد (${dash.year})</h3>
+              <div class="section-sub">مقارنة المبيعات ومجمل الربح والمشتريات على مدار 12 شهراً</div>
+            </div>
+            <div style="display:flex;gap:12px;font-size:12.5px;">
+              <span style="color:#2DD4BF;font-weight:700;">● المبيعات</span>
+              <span style="color:#10B981;font-weight:700;">● مجمل الربح</span>
+              <span style="color:#F59E0B;font-weight:700;">● المشتريات</span>
+            </div>
+          </div>
+          ${buildMonthlySvg(dash.monthly_trend || [])}
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:16px;">
+          <div class="panel section-card">
+            <h3 style="margin-top:0;">🏆 أعلى 5 عملاء مبيعاً</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>العميل</th><th>الفواتير</th><th>المبيعات</th><th>مجمل الربح</th></tr></thead>
+                <tbody>
+                  ${(dash.top_customers || []).map((c) => `
+                    <tr>
+                      <td style="font-weight:600;">${escapeHtml(c.customer_name)}</td>
+                      <td class="mono">${c.invoices_count}</td>
+                      <td class="mono">${fmtNum(c.sales_base)}</td>
+                      <td class="mono" style="color:var(--emerald);">${fmtNum(c.gross_profit_base)}</td>
+                    </tr>`).join('') || '<tr><td colspan="4" style="text-align:center;color:var(--muted);">لا توجد مبيعات مسجلة</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel section-card">
+            <h3 style="margin-top:0;">📦 أعلى 5 أصناف إيراداً وربحية</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>الصنف</th><th>الكمية</th><th>المبيعات</th><th>مجمل الربح</th></tr></thead>
+                <tbody>
+                  ${(dash.top_products || []).map((p) => `
+                    <tr>
+                      <td style="font-weight:600;">${escapeHtml(p.item_name)}</td>
+                      <td class="mono">${fmtNum(p.qty_sold)}</td>
+                      <td class="mono">${fmtNum(p.sales_base)}</td>
+                      <td class="mono" style="color:var(--emerald);">${fmtNum(p.gross_profit_base)}</td>
+                    </tr>`).join('') || '<tr><td colspan="4" style="text-align:center;color:var(--muted);">لا توجد بيانات أصناف مباعة</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel section-card">
+          <h3 style="margin-top:0;">🏢 ربحية الفروع (Branch Profitability)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>الكود</th><th>الفرع</th><th>الإيرادات</th><th>التكاليف والمصروفات</th><th>صافي الربح / (الخسارة)</th></tr></thead>
+              <tbody>
+                ${(dash.branch_profitability || []).map((b) => `
+                  <tr>
+                    <td class="mono">${escapeHtml(b.branch_code)}</td>
+                    <td style="font-weight:700;">${escapeHtml(b.branch_name)}</td>
+                    <td class="mono">${fmtNum(b.revenue_base)}</td>
+                    <td class="mono">${fmtNum(b.expense_base)}</td>
+                    <td class="mono" style="font-weight:800;color:${b.net_income_base >= 0 ? 'var(--emerald)' : 'var(--rose)'};">${fmtNum(b.net_income_base)}</td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+
+      if (window.ErpFxPro) window.ErpFxPro.enhanceCards(container);
+      document.getElementById('kpiRunBtn').addEventListener('click', () => {
+        selYear = Number(document.getElementById('kpiYearInp').value || new Date().getFullYear());
+        selBranch = document.getElementById('kpiBrSel').value;
+        load();
+      });
+      const expBtn = document.getElementById('kpiExpBtn');
+      if (expBtn) {
+        expBtn.addEventListener('click', async () => {
+          try {
+            const exQs = new URLSearchParams({ year: String(selYear) });
+            if (selBranch) exQs.set('branch_id', selBranch);
+            await downloadExcel(`/api/kpi/export-excel?${exQs.toString()}`, `Executive_KPIs_${selYear}.xlsx`);
+            toast('تم تصدير تقرير مجلس الإدارة التنفيذي إلى Excel بنجاح.', 'success');
+          } catch (err) {
+            toast(arErr(err, 'تعذّر التصدير.'), 'error');
+          }
+        });
+      }
+    }
+
+    await load();
+  }
+
+  window.ExecutiveKPIUI = {
+    canHandle(screenName) {
+      return screenName === 'ExecutiveKPIs';
+    },
+    async render(item, container, ctx) {
+      if (item.screen_name === 'ExecutiveKPIs') await renderExecutiveKPIs(item, container, ctx);
+    },
+  };
+})();

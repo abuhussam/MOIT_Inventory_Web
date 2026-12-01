@@ -1,0 +1,381 @@
+"""FastAPI router for Phase 2 Master Data, Lookups, Vehicles, and Users/RBAC."""
+from __future__ import annotations
+
+from typing import Any, Callable, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+
+from .config import SecurityStateStore
+from .master_store import LOOKUP_TABLES, MasterDataService
+from .permissions import enforce_permission, has_permission
+
+
+class StorePayload(BaseModel):
+    store_name: str = Field(..., min_length=1, max_length=200)
+    parent_store_id: Optional[int] = None
+    is_active: bool = True
+
+
+class CategoryPayload(BaseModel):
+    category_name: str = Field(..., min_length=1, max_length=200)
+    parent_category_id: Optional[int] = None
+    is_active: bool = True
+
+
+class UnitPayload(BaseModel):
+    unit_name: str = Field(..., min_length=1, max_length=100)
+    is_active: bool = True
+
+
+class ItemPayload(BaseModel):
+    item_name: str = Field(..., min_length=1, max_length=250)
+    category_id: int
+    unit_id: int
+    is_active: bool = True
+
+
+class ItemUnitPayload(BaseModel):
+    unit_id: int
+    conversion_factor: float = Field(..., gt=0)
+    is_default: bool = False
+
+
+class LookupPayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    is_active: bool = True
+
+
+class VehiclePayload(BaseModel):
+    unique_no: str = Field(..., min_length=1, max_length=100)
+    plate_no: str = ""
+    vehicle_type: str = ""
+    model: str = ""
+    color: str = ""
+    manufacture_year: Optional[int] = Field(default=None, ge=1950, le=2100)
+    is_active: bool = True
+
+
+class UserSavePayload(BaseModel):
+    username: str = Field(..., min_length=2, max_length=100)
+    full_name: str = Field(..., min_length=2, max_length=200)
+    is_active: bool = True
+    password: Optional[str] = None
+
+
+class PermissionRowPayload(BaseModel):
+    screen_name: str
+    can_view: bool = False
+    can_add: bool = False
+    can_edit: bool = False
+    can_delete: bool = False
+    can_print: bool = False
+
+
+class SavePermissionsPayload(BaseModel):
+    permissions: List[PermissionRowPayload]
+
+
+def _handle_domain_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, KeyError):
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc).strip("'\""))
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
+
+
+def build_master_router(
+    master_svc: MasterDataService,
+    security_state: SecurityStateStore,
+    get_current_session: Callable,
+) -> APIRouter:
+    router = APIRouter(prefix="/api/master", tags=["MasterData"])
+
+    def _enforce_lookup_perm(session, screen_name: str, action: str) -> None:
+        if has_permission(session.permissions, screen_name, action) or has_permission(session.permissions, "TransactionLookups", action):
+            return
+        enforce_permission(session.permissions, screen_name, action)
+
+    # ---------- STORES ----------
+    @router.get("/stores")
+    def api_list_stores(search: str = "", include_inactive: bool = True, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Stores", "view")
+        return {"items": master_svc.list_stores(search=search, include_inactive=include_inactive)}
+
+    @router.get("/stores/next-code")
+    def api_store_next_code(is_root: bool = True, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Stores", "view")
+        return {"next_code": master_svc.preview_next_store_code(is_root=is_root)}
+
+    @router.post("/stores")
+    def api_create_store(body: StorePayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Stores", "add")
+        try:
+            return {"ok": True, "item": master_svc.create_store(body.store_name, body.parent_store_id, session.user_id)}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.put("/stores/{store_id}")
+    def api_update_store(store_id: int, body: StorePayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Stores", "edit")
+        try:
+            master_svc.update_store(store_id, body.store_name, body.parent_store_id, body.is_active, session.user_id)
+            return {"ok": True}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.delete("/stores/{store_id}")
+    def api_delete_store(store_id: int, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Stores", "delete")
+        try:
+            master_svc.delete_store(store_id, session.user_id)
+            return {"ok": True}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    # ---------- CATEGORIES ----------
+    @router.get("/categories")
+    def api_list_categories(search: str = "", include_inactive: bool = True, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Categories", "view")
+        return {"items": master_svc.list_categories(search=search, include_inactive=include_inactive)}
+
+    @router.get("/categories/next-code")
+    def api_category_next_code(is_root: bool = True, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Categories", "view")
+        return {"next_code": master_svc.preview_next_category_code(is_root=is_root)}
+
+    @router.post("/categories")
+    def api_create_category(body: CategoryPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Categories", "add")
+        try:
+            return {"ok": True, "item": master_svc.create_category(body.category_name, body.parent_category_id, session.user_id)}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.put("/categories/{category_id}")
+    def api_update_category(category_id: int, body: CategoryPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Categories", "edit")
+        try:
+            master_svc.update_category(category_id, body.category_name, body.parent_category_id, body.is_active, session.user_id)
+            return {"ok": True}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.delete("/categories/{category_id}")
+    def api_delete_category(category_id: int, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Categories", "delete")
+        try:
+            master_svc.delete_category(category_id, session.user_id)
+            return {"ok": True}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    # ---------- UNITS ----------
+    @router.get("/units")
+    def api_list_units(search: str = "", include_inactive: bool = True, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Units", "view")
+        return {"items": master_svc.list_units(search=search, include_inactive=include_inactive)}
+
+    @router.post("/units")
+    def api_create_unit(body: UnitPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Units", "add")
+        try:
+            return {"ok": True, "item": master_svc.create_unit(body.unit_name, session.user_id)}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.put("/units/{unit_id}")
+    def api_update_unit(unit_id: int, body: UnitPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Units", "edit")
+        try:
+            master_svc.update_unit(unit_id, body.unit_name, body.is_active, session.user_id)
+            return {"ok": True}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.delete("/units/{unit_id}")
+    def api_delete_unit(unit_id: int, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Units", "delete")
+        try:
+            master_svc.delete_unit(unit_id, session.user_id)
+            return {"ok": True}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    # ---------- ITEMS & ITEM UNITS ----------
+    @router.get("/items")
+    def api_list_items(
+        search: str = "",
+        category_id: Optional[int] = Query(default=None),
+        include_inactive: bool = True,
+        page: Optional[int] = Query(default=None, ge=1),
+        page_size: int = Query(default=25, ge=1, le=500),
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions, "Items", "view")
+        if page is not None:
+            paged = master_svc.list_items_paged(
+                search=search, category_id=category_id,
+                include_inactive=include_inactive, page=page, page_size=page_size,
+            )
+            return {
+                **paged,
+                "next_code": master_svc.preview_next_item_code(),
+                "categories": master_svc.list_categories(),
+                "units": master_svc.list_units(),
+            }
+        rows = master_svc.list_items(search=search, category_id=category_id, include_inactive=include_inactive)
+        return {
+            "items": rows,
+            "total_count": len(rows),
+            "page": 1,
+            "page_size": len(rows) or page_size,
+            "total_pages": 1,
+            "next_code": master_svc.preview_next_item_code(),
+            "categories": master_svc.list_categories(include_inactive=False),
+            "units": master_svc.list_units(include_inactive=False),
+        }
+
+    @router.post("/items")
+    def api_create_item(body: ItemPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Items", "add")
+        try:
+            return {"ok": True, "item": master_svc.create_item(body.item_name, body.category_id, body.unit_id, session.user_id)}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.put("/items/{item_id}")
+    def api_update_item(item_id: int, body: ItemPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Items", "edit")
+        try:
+            master_svc.update_item(item_id, body.item_name, body.category_id, body.unit_id, body.is_active, session.user_id)
+            return {"ok": True}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.delete("/items/{item_id}")
+    def api_delete_item(item_id: int, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Items", "delete")
+        try:
+            master_svc.delete_item(item_id, session.user_id)
+            return {"ok": True}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.get("/items/{item_id}/units")
+    def api_list_item_units(item_id: int, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Items", "view")
+        return {"items": master_svc.list_item_units(item_id)}
+
+    @router.post("/items/{item_id}/units")
+    def api_add_item_unit(item_id: int, body: ItemUnitPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Items", "edit")
+        try:
+            return {"ok": True, "item": master_svc.add_item_unit(item_id, body.unit_id, body.conversion_factor, body.is_default, session.user_id)}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.delete("/items/units/{item_unit_id}")
+    def api_delete_item_unit(item_unit_id: int, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Items", "delete")
+        try:
+            master_svc.delete_item_unit(item_unit_id, session.user_id)
+            return {"ok": True}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    # ---------- TRANSACTION LOOKUPS (4 SIMPLE + VEHICLES) ----------
+    @router.get("/lookups/{kind}")
+    def api_list_lookup(kind: str, search: str = "", session=Depends(get_current_session)):
+        if kind not in LOOKUP_TABLES:
+            raise HTTPException(status_code=404, detail="التعريف غير موجود.")
+        _enforce_lookup_perm(session, LOOKUP_TABLES[kind][3], "view")
+        return {"items": master_svc.list_lookup(kind, search=search)}
+
+    @router.post("/lookups/{kind}")
+    def api_create_lookup(kind: str, body: LookupPayload, session=Depends(get_current_session)):
+        if kind not in LOOKUP_TABLES:
+            raise HTTPException(status_code=404, detail="التعريف غير موجود.")
+        _enforce_lookup_perm(session, LOOKUP_TABLES[kind][3], "add")
+        try:
+            return {"ok": True, "item": master_svc.create_lookup(kind, body.name, session.user_id)}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.put("/lookups/{kind}/{rec_id}")
+    def api_update_lookup(kind: str, rec_id: int, body: LookupPayload, session=Depends(get_current_session)):
+        if kind not in LOOKUP_TABLES:
+            raise HTTPException(status_code=404, detail="التعريف غير موجود.")
+        _enforce_lookup_perm(session, LOOKUP_TABLES[kind][3], "edit")
+        try:
+            master_svc.update_lookup(kind, rec_id, body.name, body.is_active, session.user_id)
+            return {"ok": True}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.get("/vehicles")
+    def api_list_vehicles(
+        search: str = "",
+        page: Optional[int] = Query(default=None, ge=1),
+        page_size: int = Query(default=25, ge=1, le=500),
+        session=Depends(get_current_session),
+    ):
+        _enforce_lookup_perm(session, "Vehicles", "view")
+        if page is not None:
+            return master_svc.list_vehicles_paged(search=search, page=page, page_size=page_size)
+        rows = master_svc.list_vehicles(search=search)
+        return {"items": rows, "total_count": len(rows), "page": 1, "page_size": len(rows) or page_size, "total_pages": 1}
+
+    @router.post("/vehicles")
+    def api_create_vehicle(body: VehiclePayload, session=Depends(get_current_session)):
+        _enforce_lookup_perm(session, "Vehicles", "add")
+        try:
+            return {"ok": True, "item": master_svc.save_vehicle(body.dict(), session.user_id)}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.put("/vehicles/{vehicle_id}")
+    def api_update_vehicle(vehicle_id: int, body: VehiclePayload, session=Depends(get_current_session)):
+        _enforce_lookup_perm(session, "Vehicles", "edit")
+        try:
+            return {"ok": True, "item": master_svc.save_vehicle(body.dict(), session.user_id, vehicle_id=vehicle_id)}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    # ---------- USERS & 21-SCREEN PERMISSIONS ----------
+    @router.get("/users")
+    def api_list_users(search: str = "", session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Users", "view")
+        return {"items": master_svc.list_users(search=search)}
+
+    @router.post("/users")
+    def api_create_user(body: UserSavePayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Users", "add")
+        try:
+            return {"ok": True, "item": master_svc.save_user(body.username, body.full_name, body.is_active, body.password, session.user_id)}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.put("/users/{user_id}")
+    def api_update_user(user_id: int, body: UserSavePayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Users", "edit")
+        try:
+            item = master_svc.save_user(body.username, body.full_name, body.is_active, body.password, session.user_id, user_id=user_id)
+            if body.password or not body.is_active:
+                security_state.bump_token_version(user_id)
+            return {"ok": True, "item": item}
+        except Exception as exc:
+            raise _handle_domain_error(exc)
+
+    @router.get("/users/{user_id}/permissions")
+    def api_get_user_permissions(user_id: int, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Users", "view")
+        return {"items": master_svc.get_user_permissions_matrix(user_id)}
+
+    @router.put("/users/{user_id}/permissions")
+    def api_save_user_permissions(user_id: int, body: SavePermissionsPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Users", "edit")
+        master_svc.save_user_permissions_matrix(user_id, [r.dict() for r in body.permissions], session.user_id)
+        return {"ok": True, "message": "تم حفظ مصفوفة الصلاحيات بنجاح."}
+
+    return router

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>المنظومة الموحدة v19.0.1-rc2 — النسخة المستقلة (Standalone HTML)</title>
+<style>
+  :root { --bg:#f4f7fb; --card:#ffffff; --text:#10223a; --muted:#566a85; --accent:#1b5e91; --border:#d9e2ef; --ok:#127a4d; --warn:#b26a00; }
+  [data-theme="dark"] { --bg:#0d1624; --card:#142238; --text:#eef4ff; --muted:#9fb2cd; --accent:#4da3ff; --border:#253a59; --ok:#3ad292; --warn:#f3b54a; }
+  [data-theme="emerald"] { --bg:#f1f9f6; --card:#ffffff; --text:#0d2c22; --muted:#476b5f; --accent:#0e7a56; --border:#cde6dc; }
+  [data-theme="royal"] { --bg:#f5f3fc; --card:#ffffff; --text:#1e1640; --muted:#5e5682; --accent:#5038b8; --border:#ddd6f5; }
+  [data-theme="sand"] { --bg:#faf7f2; --card:#ffffff; --text:#2b2116; --muted:#6f5d49; --accent:#9e6224; --border:#e8dfd1; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }
+  header { background:var(--card); border-bottom:1px solid var(--border); padding:14px 20px; display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+  .brand { font-weight:800; font-size:1.1rem; color:var(--accent); }
+  .badge { display:inline-block; padding:3px 10px; border-radius:999px; font-size:0.78rem; font-weight:700; background:rgba(27,94,145,.12); color:var(--accent); }
+  .themes { display:flex; flex-wrap:wrap; gap:6px; }
+  .themes button, .btn { cursor:pointer; border:1px solid var(--border); background:var(--card); color:var(--text); padding:6px 12px; border-radius:8px; font-weight:600; font-size:0.85rem; }
+  .btn-primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  main { max-width:1180px; margin:20px auto; padding:0 16px 40px; display:grid; gap:18px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:18px; box-shadow:0 6px 20px rgba(16,34,58,.05); }
+  h2 { margin:0 0 10px; font-size:1.05rem; color:var(--accent); }
+  .grid-2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px; }
+  table { width:100%; border-collapse:collapse; font-size:0.88rem; }
+  th, td { border-bottom:1px solid var(--border); padding:8px; text-align:right; }
+  th { color:var(--muted); font-weight:700; }
+  input, select { width:100%; padding:7px 9px; border:1px solid var(--border); border-radius:8px; background:var(--bg); color:var(--text); font-size:0.88rem; }
+  .kpi-row { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-top:12px; }
+  .kpi { background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:10px; }
+  .kpi span { display:block; font-size:0.78rem; color:var(--muted); }
+  .kpi strong { font-size:1.08rem; color:var(--accent); }
+  .receipt80 { width:76mm; max-width:100%; margin:0 auto; background:#fff; color:#000; border:1px dashed #888; padding:10px; font-size:12px; }
+  .ok { color:var(--ok); font-weight:700; }
+  .warn { color:var(--warn); font-weight:700; }
+  @media print { header, .no-print { display:none !important; } body { background:#fff; color:#000; } .card { border:none; box-shadow:none; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand">المنظومة الموحدة للحسابات والمخازن والأرشفة</div>
+    <span class="badge">النسخة المستقلة Standalone HTML — v19.0.1-rc2 (الرقم المميز)</span>
+  </div>
+  <div class="themes no-print" aria-label="تبديل الثيم">
+    <button onclick="setTheme('light')">فاتح</button>
+    <button onclick="setTheme('dark')">داكن</button>
+    <button onclick="setTheme('emerald')">زمردي</button>
+    <button onclick="setTheme('royal')">ملكي</button>
+    <button onclick="setTheme('sand')">رملي</button>
+  </div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>نطاق العمل بدون خادم مقابل الوظائف المعتمدة على الخادم</h2>
+    <div class="grid-2">
+      <div>
+        <div class="ok">متاح محليًا بدون خادم (Offline):</div>
+        <ul>
+          <li>حاسبة ضريبة القيمة المضافة المختلطة على مستوى السطر (خاضع 15% / صفري / معفى، شامل أو غير شامل).</li>
+          <li>محاكي جدول إهلاك الأصول الثابتة (IAS 16) مع إقفال فرق التقريب في القسط الأخير (`100 / 3`).</li>
+          <li>معاينة وطباعة إيصال حراري `80mm` وفاتورة ضريبية `A4` بعناصر عربية و«الرقم المميز».</li>
+          <li>التحقق من مرونة الواجهة العربية RTL وتبديل الثيمات الخمسة دون اتصال.</li>
+        </ul>
+      </div>
+      <div>
+        <div class="warn">يتطلب تشغيل خادم FastAPI + SQL Server 2014 (أو وضع Demo):</div>
+        <ul>
+          <li>تسجيل الدخول، صلاحيات الشاشات الـ46، وإدارة الجلسات والمستخدمين.</li>
+          <li>ترحيل الفواتير والمرتجعات الجزئية وعكسها الذري في الأستاذ العام والمخزون و`ItemCosts`.</li>
+          <li>اعتماد المعدّ والمعتمد (`Maker-Checker`) لسندات القبض والصرف والقيود.</li>
+          <li>تقارير أعمار الذمم التاريخية، إقرار ضريبة القيمة المضافة، الأرشفة، والنسخ الاحتياطي.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>1. حاسبة الضريبة المختلطة على مستوى السطر (v19.0.1-rc2)</h2>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead><tr><th>الوصف</th><th>الكمية</th><th>السعر</th><th>المعاملة</th><th>النسبة %</th><th>الوعاء</th><th>الضريبة</th><th>الإجمالي</th></tr></thead>
+        <tbody id="vatRows"></tbody>
+      </table>
+    </div>
+    <div class="kpi-row" id="vatKpis"></div>
+  </section>
+
+  <section class="card">
+    <h2>2. محاكي إهلاك الأصول الثابتة (IAS 16 — إقفال القسط الأخير)</h2>
+    <div class="grid-2">
+      <div><label>تكلفة الأصل<input id="assetCost" type="number" step="0.01" value="100" oninput="calcAsset()"></label></div>
+      <div><label>قيمة الخردة (Salvage)<input id="assetSalvage" type="number" step="0.01" value="0" oninput="calcAsset()"></label></div>
+      <div><label>العمر الإنتاجي (بالأشهر)<input id="assetMonths" type="number" min="1" max="120" value="3" oninput="calcAsset()"></label></div>
+    </div>
+    <div style="overflow-x:auto;margin-top:12px;">
+      <table>
+        <thead><tr><th>الشهر</th><th>قسط الإهلاك</th><th>مجمع الإهلاك</th><th>صافي القيمة الدفترية (NBV)</th><th>الحالة</th></tr></thead>
+        <tbody id="assetSchedule"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. معاينة إيصال 80mm وفاتورة A4</h2>
+    <div class="no-print" style="margin-bottom:10px;">
+      <button class="btn btn-primary" onclick="window.print()">طباعة المعاينة الحالية</button>
+    </div>
+    <div class="receipt80" id="receiptPreview">
+      <div style="text-align:center;font-weight:800;">المنظومة الموحدة — إيصال ضريبي مبسّط</div>
+      <div style="text-align:center;font-size:11px;">الرقم المميز: 300123456700003</div>
+      <table style="margin-top:6px;">
+        <tr><td>صنف خاضع (15%)</td><td style="text-align:left;">115.0000</td></tr>
+        <tr><td>صنف معفى (0%)</td><td style="text-align:left;">100.0000</td></tr>
+        <tr><td><strong>الضريبة المضافة</strong></td><td style="text-align:left;"><strong>15.0000</strong></td></tr>
+        <tr><td><strong>الإجمالي المستحق</strong></td><td style="text-align:left;"><strong>215.0000</strong></td></tr>
+      </table>
+      <div style="text-align:center;margin-top:8px;font-size:10px;">شكراً لتعاملكم معنا — v19.0.1-rc2</div>
+    </div>
+  </section>
+</main>
+
+<script>
+function setTheme(t) { document.documentElement.setAttribute('data-theme', t); }
+function r4(v) { return Math.round((Number(v) + Number.EPSILON) * 10000) / 10000; }
+
+const vatLines = [
+  { desc: 'صنف خاضع للضريبة القياسية', qty: 1, price: 100, tr: 'STANDARD', rate: 15 },
+  { desc: 'صنف معفى من الضريبة', qty: 1, price: 100, tr: 'EXEMPT', rate: 0 }
+];
+
+function renderVat() {
+  let totTax = 0, totVat = 0, totNet = 0;
+  const tb = document.getElementById('vatRows');
+  tb.innerHTML = vatLines.map((l, i) => {
+    const base = r4(l.qty * l.price);
+    const rate = l.tr === 'STANDARD' ? l.rate : 0;
+    const vat = r4(base * rate / 100);
+    const net = r4(base + vat);
+    totTax = r4(totTax + base); totVat = r4(totVat + vat); totNet = r4(totNet + net);
+    return `<tr>
+      <td>${l.desc}</td>
+      <td><input type="number" step="0.01" value="${l.qty}" onchange="vatLines[${i}].qty=Number(this.value)||0;renderVat()"></td>
+      <td><input type="number" step="0.01" value="${l.price}" onchange="vatLines[${i}].price=Number(this.value)||0;renderVat()"></td>
+      <td><select onchange="vatLines[${i}].tr=this.value;renderVat()">
+        <option value="STANDARD" ${l.tr==='STANDARD'?'selected':''}>STANDARD</option>
+        <option value="ZERO_RATED" ${l.tr==='ZERO_RATED'?'selected':''}>ZERO_RATED</option>
+        <option value="EXEMPT" ${l.tr==='EXEMPT'?'selected':''}>EXEMPT</option>
+      </select></td>
+      <td>${rate.toFixed(2)}%</td>
+      <td>${base.toFixed(4)}</td><td>${vat.toFixed(4)}</td><td><strong>${net.toFixed(4)}</strong></td>
+    </tr>`;
+  }).join('');
+  document.getElementById('vatKpis').innerHTML = `
+    <div class="kpi"><span>إجمالي الوعاء</span><strong>${totTax.toFixed(4)}</strong></div>
+    <div class="kpi"><span>إجمالي الضريبة</span><strong>${totVat.toFixed(4)}</strong></div>
+    <div class="kpi"><span>صافي الفاتورة</span><strong id="vatGrandTotal">${totNet.toFixed(4)}</strong></div>`;
+}
+
+function calcAsset() {
+  const cost = r4(document.getElementById('assetCost').value || 0);
+  const salvage = r4(document.getElementById('assetSalvage').value || 0);
+  const months = Math.max(1, parseInt(document.getElementById('assetMonths').value || '1', 10));
+  const deprBase = Math.max(0, r4(cost - salvage));
+  const monthly = r4(deprBase / months);
+  let accum = 0;
+  const rows = [];
+  for (let m = 1; m <= months; m++) {
+    const rem = r4(deprBase - accum);
+    const dep = (m === months) ? rem : Math.min(monthly, rem);
+    accum = r4(accum + dep);
+    const nbv = r4(cost - accum);
+    const st = (m === months || nbv <= salvage) ? 'FULLY_DEPRECIATED' : 'ACTIVE';
+    rows.push(`<tr><td>${m}</td><td>${dep.toFixed(4)}</td><td>${accum.toFixed(4)}</td><td>${nbv.toFixed(4)}</td><td>${st}</td></tr>`);
+  }
+  document.getElementById('assetSchedule').innerHTML = rows.join('');
+}
+
+renderVat();
+calcAsset();
+</script>
+</body>
+</html>

@@ -1,0 +1,204 @@
+"""Phase 5 Backup & Restore Service (SQL Server .bak + Local PC JSON Snapshot)."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+from threading import Lock
+from pathlib import Path
+from typing import Any, Callable, Dict, List
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, Field
+
+from .config import AppSettings, BASE_DIR
+from .db_bootstrap import ensure_database_initialized
+from .db import DataStore, DemoDataStore, SqlServerDataStore
+from .permissions import enforce_permission
+from .security import build_content_disposition
+
+
+class BackupActionPayload(BaseModel):
+    backup_path: str = Field(default="", max_length=400)
+    confirm_phrase: str = ""
+
+
+class BackupRestoreService:
+    def __init__(self, settings: AppSettings, store: DataStore):
+        self.settings = settings
+        self.store = store
+        self.is_demo = isinstance(store, DemoDataStore)
+        self.restore_lock = Lock()
+        self.backup_dir = BASE_DIR / "backups"
+        self.backup_dir.mkdir(parents=True, exist_ok=True)
+        self._demo_backups: List[Dict[str, Any]] = []
+
+    def get_environment_info(self) -> Dict[str, Any]:
+        if self.is_demo:
+            return {
+                "mode": "demo",
+                "server": "LOCALHOST-DEMO",
+                "database": "DemoMemoryStore",
+                "recovery_model": "FULL (Simulated)",
+                "backup_dir": str(self.backup_dir),
+                "backups": list(reversed(self._demo_backups)),
+            }
+        sql_store: SqlServerDataStore = self.store  # type: ignore
+        with sql_store._connect() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT DB_NAME(), recovery_model_desc FROM sys.databases WHERE name = DB_NAME();")
+            row = cur.fetchone()
+            db_name = str(row[0]) if row else self.settings.sql.database
+            rec_model = str(row[1]) if row else "UNKNOWN"
+        files = sorted(self.backup_dir.glob("*.bak"), key=lambda p: p.stat().st_mtime, reverse=True)
+        return {
+            "mode": "sqlserver",
+            "server": self.settings.sql.server,
+            "database": db_name,
+            "recovery_model": rec_model,
+            "backup_dir": str(self.backup_dir),
+            "backups": [
+                {
+                    "file_name": p.name,
+                    "size_kb": round(p.stat().st_size / 1024.0, 2),
+                    "created_at": dt.datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+                    "verified": None,
+                }
+                for p in files[:20]
+            ],
+        }
+
+    def create_backup(self, actor_id: int) -> Dict[str, Any]:
+        ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        if self.is_demo:
+            fname = f"LocalInventory_Demo_{ts}.json"
+            snapshot = self.export_local_json_bytes()
+            rec = {"file_name": fname, "size_kb": round(len(snapshot) / 1024.0, 2), "created_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "verified": True}
+            self._demo_backups.append(rec)
+            self.store.write_audit_log("BackupRestore", None, "BACKUP", f"إنشاء نسخة احتياطية تجريبية: {fname}", actor_id)
+            return rec
+
+        fname = f"{self.settings.sql.database}_{ts}.bak"
+        target = self.backup_dir / fname
+        sql_store: SqlServerDataStore = self.store  # type: ignore
+        conn = sql_store._connect()
+        try:
+            conn.autocommit = True
+            cur = conn.cursor()
+            cur.execute(
+                f"BACKUP DATABASE [{self.settings.sql.database}] TO DISK = ? WITH INIT, STATS = 10;",
+                (str(target),),
+            )
+            while cur.nextset():
+                pass
+            cur.execute("RESTORE VERIFYONLY FROM DISK = ?;", (str(target),))
+            while cur.nextset():
+                pass
+        finally:
+            conn.close()
+        self.store.write_audit_log("BackupRestore", None, "BACKUP", f"إنشاء وتحقق نسخة SQL Server: {fname}", actor_id)
+        return {
+            "file_name": fname,
+            "size_kb": round(target.stat().st_size / 1024.0, 2) if target.exists() else 0.0,
+            "created_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "verified": True,
+        }
+
+    def export_local_json_bytes(self) -> bytes:
+        payload = {
+            "exported_at": dt.datetime.now().isoformat(timespec="seconds"),
+            "mode": self.settings.mode,
+            "database": self.settings.sql.database,
+            "summary": self.store.get_dashboard_stats(),
+        }
+        return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+
+    def restore_backup(self, backup_path: str, confirm_phrase: str, actor_id: int) -> Dict[str, Any]:
+        if confirm_phrase.strip().upper() != "RESTORE":
+            raise ValueError("لتأكيد الاستعادة، يجب كتابة كلمة التأكيد RESTORE بدقة.")
+        if not backup_path.strip():
+            raise ValueError("مسار ملف النسخة الاحتياطية مطلوب.")
+        if self.is_demo:
+            self.store.write_audit_log("BackupRestore", None, "RESTORE", f"استعادة تجريبية من: {backup_path}", actor_id)
+            return {"ok": True, "message": f"تمت محاكاة الاستعادة بنجاح من {backup_path}"}
+
+        # Real SQL Server restore with SINGLE_USER lock & immediate MULTI_USER recovery
+        p = Path(backup_path).resolve()
+        if not p.exists() or p.suffix.lower() != ".bak":
+            raise ValueError("ملف .bak غير موجود على الخادم.")
+        sql_store: SqlServerDataStore = self.store  # type: ignore
+        conn = sql_store._connect()
+        try:
+            conn.autocommit = True
+            cur = conn.cursor()
+            db = self.settings.sql.database.replace("]", "]]")
+            cur.execute("USE master;")
+            cur.execute(f"ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;")
+            try:
+                cur.execute(f"RESTORE DATABASE [{db}] FROM DISK = ? WITH REPLACE;", (str(p),))
+                while cur.nextset():
+                    pass
+            finally:
+                try:
+                    cur.execute(f"ALTER DATABASE [{db}] SET MULTI_USER WITH ROLLBACK IMMEDIATE;")
+                except Exception as recovery_error:
+                    raise RuntimeError("تعذر إرجاع قاعدة البيانات إلى وضع تعدد المستخدمين. راجع سجل SQL Server.") from recovery_error
+        finally:
+            conn.close()
+        self.store.write_audit_log("BackupRestore", None, "RESTORE", f"استعادة قاعدة البيانات من {p.name}", actor_id)
+        return {"ok": True, "message": f"تمت استعادة قاعدة البيانات بنجاح من {p.name}"}
+
+
+def build_backup_router(backup_svc: BackupRestoreService, get_current_session: Callable) -> APIRouter:
+    router = APIRouter(prefix="/api/backup", tags=["BackupRestore"])
+
+    @router.get("/info")
+    def api_backup_info(session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "BackupRestore", "view")
+        return backup_svc.get_environment_info()
+
+    @router.post("/create")
+    def api_create_backup(session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "BackupRestore", "add")
+        try:
+            return {"ok": True, "backup": backup_svc.create_backup(session.user_id)}
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
+
+    @router.get("/download-snapshot")
+    def api_download_local_snapshot(session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "BackupRestore", "print")
+        raw = backup_svc.export_local_json_bytes()
+        fname = f"Inventory_Snapshot_{dt.datetime.now().strftime('%Y%m%d_%H%M')}.json"
+        return Response(
+            content=raw,
+            media_type="application/json",
+            headers={"Content-Disposition": build_content_disposition("attachment", fname)},
+        )
+
+    @router.post("/restore")
+    def api_restore_backup(body: BackupActionPayload, request: Request, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "BackupRestore", "delete")
+        if not backup_svc.restore_lock.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="توجد عملية استعادة قيد التنفيذ.")
+        try:
+            if not backup_svc.is_demo:
+                request.app.state.schema_ready = False
+            return backup_svc.restore_backup(body.backup_path, body.confirm_phrase, session.user_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            logging.getLogger(__name__).exception("فشلت استعادة قاعدة البيانات")
+            raise HTTPException(status_code=500, detail="فشلت الاستعادة. راجع سجل الخادم وحالة القاعدة.") from exc
+        finally:
+            try:
+                if not backup_svc.is_demo:
+                    ensure_database_initialized(backup_svc.settings)
+                    request.app.state.schema_ready = True
+            except Exception as exc:
+                logging.getLogger(__name__).exception("فشل التحقق بعد محاولة الاستعادة")
+                raise HTTPException(status_code=503, detail="تعذر تأكيد جاهزية القاعدة بعد محاولة الاستعادة.") from exc
+            finally:
+                backup_svc.restore_lock.release()
+
+    return router

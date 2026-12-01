@@ -1,0 +1,185 @@
+"""FastAPI Router for ERP Phase 5 Customers, Pricing, Sales Invoices & POS (/api/sales/*)."""
+from __future__ import annotations
+
+from typing import Callable, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from .permissions import enforce_permission
+from .policies_store import PolicyDisabledError
+from .sales_store import SalesService
+
+
+class CustomerPayload(BaseModel):
+    customer_code: Optional[str] = None
+    customer_name: str
+    phone: str = ""
+    email: str = ""
+    address: str = ""
+    tax_no: str = ""
+    credit_limit_base: float = 0.0
+    account_id: Optional[int] = None
+    customer_group_id: Optional[int] = None
+    is_active: bool = True
+
+
+class ItemPricePayload(BaseModel):
+    item_id: int
+    unit_id: int
+    sale_price_base: float
+    min_price_base: float = 0.0
+    pricing_currency_id: Optional[int] = None
+    pricing_unit_price: Optional[float] = None
+
+
+class SalesLinePayload(BaseModel):
+    item_id: int
+    unit_id: int
+    quantity: float
+    unit_price_foreign: float
+    vat_treatment: Optional[str] = None
+    vat_rate: Optional[float] = None
+    vat_mode: Optional[str] = None
+    is_vat_recoverable: Optional[bool] = None
+
+
+class SalesInvoicePayload(BaseModel):
+    request_id: Optional[str] = Field(None, max_length=36)
+    invoice_date: str
+    due_date: Optional[str] = None
+    customer_id: int
+    branch_id: Optional[int] = None
+    store_id: int
+    cost_center_id: Optional[int] = None
+    currency_id: Optional[int] = None
+    exchange_rate: Optional[float] = None
+    payment_type: str = "CASH"
+    cash_box_id: Optional[int] = None
+    bank_account_id: Optional[int] = None
+    discount_foreign: float = 0.0
+    tax_foreign: float = 0.0
+    vat_mode: Optional[str] = None
+    vat_treatment: Optional[str] = None
+    vat_rate: Optional[float] = None
+    notes: str = ""
+    is_pos: bool = False
+    lines: List[SalesLinePayload]
+
+
+class SalesCancelPayload(BaseModel):
+    cancel_date: str
+    reason: str
+
+
+def _map_err(exc: Exception) -> HTTPException:
+    if isinstance(exc, PolicyDisabledError):
+        return HTTPException(status_code=403, detail=str(exc))
+    if isinstance(exc, KeyError):
+        return HTTPException(status_code=404, detail=str(exc).strip("'\""))
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=400, detail=str(exc))
+    return HTTPException(status_code=500, detail="حدث خطأ غير متوقع في وحدة المبيعات والعملاء.")
+
+
+def build_sales_router(
+    sales_svc: SalesService,
+    get_current_session: Callable,
+) -> APIRouter:
+    router = APIRouter(prefix="/api/sales", tags=["sales"])
+
+    # ---------- CUSTOMERS ----------
+    @router.get("/customers")
+    def api_list_customers(
+        search: str = Query(default=""),
+        include_inactive: bool = Query(default=False),
+        group_id: Optional[int] = Query(default=None),
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions, "Customers", "view")
+        return {"items": sales_svc.list_customers(search=search, include_inactive=include_inactive, group_id=group_id)}
+
+    @router.post("/customers")
+    def api_create_customer(body: CustomerPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Customers", "add")
+        try:
+            return {"ok": True, "item": sales_svc.create_customer(body.dict(), session.user_id)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.put("/customers/{customer_id}")
+    def api_update_customer(customer_id: int, body: CustomerPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Customers", "edit")
+        try:
+            return {"ok": True, "item": sales_svc.update_customer(customer_id, body.dict(), session.user_id)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    # ---------- HYBRID MULTI-UNIT PRICING ----------
+    @router.get("/prices")
+    def api_list_prices(item_id: Optional[int] = Query(default=None), session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "SalesInvoices", "view")
+        return {"items": sales_svc.list_item_prices(item_id=item_id)}
+
+    @router.post("/prices")
+    def api_upsert_price(body: ItemPricePayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "SalesInvoices", "edit")
+        try:
+            return {"ok": True, "item": sales_svc.upsert_item_price(body.item_id, body.unit_id, body.sale_price_base, body.min_price_base, session.user_id, pricing_currency_id=body.pricing_currency_id, pricing_unit_price=body.pricing_unit_price)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.get("/pos-item/{code}")
+    def lookup_pos_item(code: str, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "SalesInvoices", "view")
+        try:
+            return {"item": sales_svc.ops.get_item_by_code(code)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.get("/prices/resolve")
+    def api_resolve_price(item_id: int = Query(...), unit_id: int = Query(...), session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "SalesInvoices", "view")
+        try:
+            return sales_svc.resolve_item_price(item_id, unit_id)
+        except Exception as exc:
+            raise _map_err(exc)
+
+    # ---------- SALES INVOICES & POS ----------
+    @router.get("/invoices")
+    def api_list_sales_invoices(
+        customer_id: Optional[int] = Query(default=None),
+        status_filter: str = Query(default=""),
+        search: str = Query(default=""),
+        page: int = Query(default=1, ge=1),
+        page_size: int = Query(default=25, ge=1, le=200),
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions, "SalesInvoices", "view")
+        return sales_svc.list_sales_invoices(customer_id, status_filter, search, page, page_size)
+
+    @router.get("/invoices/{invoice_id}")
+    def api_get_sales_invoice(invoice_id: int, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "SalesInvoices", "view")
+        try:
+            return sales_svc.get_sales_invoice(invoice_id)
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.post("/invoices")
+    def api_create_sales_invoice(body: SalesInvoicePayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "SalesInvoices", "add")
+        try:
+            return {"ok": True, "invoice": sales_svc.create_sales_invoice(body.dict(), session.user_id)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.post("/invoices/{invoice_id}/cancel")
+    def api_cancel_sales_invoice(invoice_id: int, body: SalesCancelPayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "SalesInvoices", "delete")
+        try:
+            return {"ok": True, "invoice": sales_svc.cancel_sales_invoice(invoice_id, body.cancel_date, body.reason, session.user_id)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    return router

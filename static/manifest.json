@@ -1,0 +1,11 @@
+{
+  "name": "نظام إدارة المخازن والأرشفة الإلكتروني",
+  "short_name": "المخازن والأرشفة",
+  "start_url": "/",
+  "display": "standalone",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#070D19",
+  "theme_color": "#0F172A",
+  "icons": []
+}

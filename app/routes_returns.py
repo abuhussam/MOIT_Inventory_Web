@@ -1,0 +1,145 @@
+"""FastAPI Router for v19.0 Phase 3 — Partial Sales & Purchase Returns."""
+from __future__ import annotations
+
+from typing import Callable, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+
+from .permissions import enforce_permission
+from .policies_store import PolicyDisabledError
+from .returns_store import PartialReturnsService
+
+
+class ReturnLinePayload(BaseModel):
+    original_line_id: int
+    quantity: float
+
+
+class SalesReturnPayload(BaseModel):
+    original_invoice_id: int
+    return_date: Optional[str] = None
+    refund_type: str = "CREDIT_NOTE"
+    cash_box_id: Optional[int] = None
+    bank_account_id: Optional[int] = None
+    reason: str = ""
+    lines: List[ReturnLinePayload]
+
+
+class ReturnReversePayload(BaseModel):
+    reversal_date: str
+    reason: str
+
+
+class PurchaseReturnPayload(BaseModel):
+    original_invoice_id: int
+    return_date: Optional[str] = None
+    refund_type: str = "DEBIT_NOTE"
+    cash_box_id: Optional[int] = None
+    bank_account_id: Optional[int] = None
+    reason: str = ""
+    lines: List[ReturnLinePayload]
+
+
+def _map_err(exc: Exception) -> HTTPException:
+    if isinstance(exc, PolicyDisabledError):
+        return HTTPException(status_code=403, detail=str(exc))
+    if isinstance(exc, LookupError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=400, detail=str(exc))
+    return HTTPException(status_code=500, detail=str(exc))
+
+
+def build_returns_router(
+    returns_svc: PartialReturnsService,
+    get_current_session: Callable,
+) -> APIRouter:
+    router = APIRouter(prefix="/api/returns", tags=["partial-returns"])
+
+    @router.get("/sales")
+    def api_list_sales_returns(
+        invoice_id: Optional[int] = Query(default=None),
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions, "PartialReturns", "view")
+        return {"items": returns_svc.list_sales_returns(invoice_id=invoice_id)}
+
+    @router.get("/sales/eligible/{invoice_id}")
+    def api_sales_return_eligibility(
+        invoice_id: int,
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions, "PartialReturns", "view")
+        try:
+            return returns_svc.get_sales_return_eligibility(invoice_id)
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.post("/sales")
+    def api_create_sales_return(
+        body: SalesReturnPayload,
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions, "PartialReturns", "add")
+        try:
+            return {"ok": True, "item": returns_svc.create_sales_return(body.dict(), session.user_id)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.get("/purchases")
+    def api_list_purchase_returns(
+        invoice_id: Optional[int] = Query(default=None),
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions, "PartialReturns", "view")
+        return {"items": returns_svc.list_purchase_returns(invoice_id=invoice_id)}
+
+    @router.get("/purchases/eligible/{invoice_id}")
+    def api_purchase_return_eligibility(
+        invoice_id: int,
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions, "PartialReturns", "view")
+        try:
+            return returns_svc.get_purchase_return_eligibility(invoice_id)
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.post("/purchases")
+    def api_create_purchase_return(
+        body: PurchaseReturnPayload,
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions, "PartialReturns", "add")
+        try:
+            return {"ok": True, "item": returns_svc.create_purchase_return(body.dict(), session.user_id)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+
+    @router.post("/sales/{return_id}/reverse")
+    def api_reverse_sales_return(
+        return_id: int,
+        body: ReturnReversePayload,
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions, "PartialReturns", "delete")
+        try:
+            return {"ok": True, "item": returns_svc.reverse_sales_return(return_id, body.reversal_date, body.reason, session.user_id)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.post("/purchases/{return_id}/reverse")
+    def api_reverse_purchase_return(
+        return_id: int,
+        body: ReturnReversePayload,
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions, "PartialReturns", "delete")
+        try:
+            return {"ok": True, "item": returns_svc.reverse_purchase_return(return_id, body.reversal_date, body.reason, session.user_id)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    return router

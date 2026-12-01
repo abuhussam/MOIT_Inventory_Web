@@ -1,0 +1,21 @@
+{
+  "app_name": "نظام إدارة المخازن والأرشفة الإلكتروني",
+  "org_name": "نظام إدارة المخازن والأرشفة الإلكترونية",
+  "mode": "sqlserver",
+  "host": "0.0.0.0",
+  "port": 8090,
+  "session_ttl_hours": 12,
+  "cookie_name": "moit_inv_session",
+  "cookie_secure": false,
+  "sql": {
+    "server": "IT\\SQLEXPRESS",
+    "database": "LocalInventoryDB",
+    "driver": "ODBC Driver 17 for SQL Server",
+    "trusted_connection": true,
+    "username": "",
+    "password": "",
+    "encrypt": "no",
+    "trust_server_certificate": "yes",
+    "timeout_seconds": 15
+  }
+}

@@ -1,0 +1,1 @@
+PASS shared click/scan handler, price 137.2500, repeated addition, missing/manual/invalid/offline price preserves cart.

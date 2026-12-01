@@ -1,0 +1,8 @@
+# Install after requirements.txt in a separate Python 3.12 virtual environment.
+fastapi==0.141.1
+pydantic==2.13.4
+starlette==1.6.0
+httpx==0.28.1
+uvicorn==0.52.1
+openpyxl==3.1.5
+cryptography==50.0.0
