@@ -4431,9 +4431,10 @@ tbody tr:hover {
   transform: translateY(-1px);
 }
 .theme-studio-popover {
-  position: absolute;
-  top: calc(100% + 10px);
-  left: 0;
+  position: fixed;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   width: 288px;
   padding: 12px;
   border-radius: 18px;
@@ -4882,17 +4883,7 @@ table tbody tr:hover {
   outline-offset: 2px;
 }
 
-/* Mobile-safe Theme Studio popover positioning (prevents off-screen clipping at 390px) */
-@media (max-width: 640px) {
-  .theme-studio-popover {
-    position: fixed !important;
-    top: 64px !important;
-    left: 12px !important;
-    right: 12px !important;
-    width: auto !important;
-    max-width: calc(100vw - 24px) !important;
-  }
-}
+/* Theme Studio is positioned from the actual button rectangle in app.js at all viewport sizes. */
 
 
 /* ============================================================================

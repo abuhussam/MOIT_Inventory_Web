@@ -1,18 +1,22 @@
 """Navigation/layout gate for an isolated local Demo server, not a CRUD certification."""
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 from urllib.request import urlopen
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = 'http://127.0.0.1:8090'
 OUT = Path(os.environ.get('MOIT_BROWSER_EVIDENCE', 'browser-evidence'))
 OUT.mkdir(parents=True, exist_ok=True)
 rows = []
+expected_cases = 0
+setup_checks = []
+failed_screenshots = 0
 with (OUT/'server.log').open('w', encoding='utf-8') as log:
     server = subprocess.Popen([sys.executable, '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8090'], cwd=ROOT, env={**os.environ, 'MOIT_INV_MODE':'demo'}, stdout=log, stderr=subprocess.STDOUT)
     try:
@@ -44,22 +48,39 @@ with (OUT/'server.log').open('w', encoding='utf-8') as log:
                         page.wait_for_function('typeof window.moitNavigateToScreen === "function"')
                         catalog = page.evaluate("async()=> (await (await fetch('/api/system/screens')).json()).screens")
                         screens = list(dict.fromkeys(s['screen_name'] for s in catalog if s['nav_visible']))
-                        page.locator('#themeToggle').click()
-                        themes = page.locator('[data-theme-id]').evaluate_all('(els)=>els.map(e=>e.dataset.themeId)')
-                        page.locator('#themeToggle').click()
-                        if len(set(themes)) != 5:
+                        toggle = page.locator('#themeToggle')
+                        pop = page.locator('#themeStudioPop')
+                        toggle.click()
+                        expect(pop).to_be_visible()
+                        themes = pop.locator('[data-theme-id]').evaluate_all('(els)=>els.map(e=>e.dataset.themeId)')
+                        if len(themes) != 5 or len(set(themes)) != 5:
                             raise RuntimeError('Theme catalog mismatch')
+                        # Regression: a real second click must work, with no force-click.
+                        toggle.click(timeout=5000)
+                        expect(pop).to_be_hidden()
+                        toggle.click()
+                        page.keyboard.press('Escape')
+                        expect(pop).to_be_hidden()
+                        expect(toggle).to_be_focused()
+                        setup_checks.append(dict(engine=engine,width=width,height=height,theme_toggle='PASS'))
+                        expected_cases += len(screens) * len(themes)
                         for theme in themes:
-                            page.locator('#themeToggle').click()
-                            page.locator('[data-theme-id="'+theme+'"]').click()
+                            toggle.click()
+                            pop.locator('[data-theme-id="'+theme+'"]').click()
+                            expect(pop).to_be_hidden()
+                            expect(page.locator('html')).to_have_attribute('data-theme', theme)
                             for screen in screens:
                                 row = dict(engine=engine,width=width,height=height,theme=theme,screen=screen)
                                 e, a = len(errors), len(api_errors)
                                 try:
-                                    if width < 600 and not page.locator('#navQuickFilter').is_visible():
+                                    if width < 600 and not page.locator('#sidebar.open').count():
                                         page.locator('#mobileMenuBtn').click()
                                     page.locator('#navQuickFilter').fill(screen)
-                                    page.locator('.sidebar .nav-item[data-screen="'+screen+'"]').click(timeout=5000)
+                                    button = page.locator('.sidebar .nav-item[data-screen="'+screen+'"]')
+                                    expected_title = button.locator('.nav-item-txt').inner_text(timeout=5000)
+                                    button.click(timeout=5000)
+                                    expect(button).to_have_class(re.compile(r'\bactive\b'))
+                                    expect(page.locator('#viewTitle')).to_have_text(expected_title)
                                     page.wait_for_load_state('networkidle', timeout=10000)
                                     row.update(page.evaluate("""()=>({title:document.querySelector('#viewTitle').innerText,overflow:Math.max(0,document.documentElement.scrollWidth-innerWidth),themeActual:document.documentElement.dataset.theme,placeholder:!!document.querySelector('#moduleStageView').getClientRects().length,controls:[...document.querySelectorAll('main button,main input,main select')].filter(e=>e.getClientRects().length).map(e=>({id:e.id,text:e.innerText||e.getAttribute('aria-label')||'',disabled:e.disabled}))})"""))
                                     row.update(errors=errors[e:],api_errors=api_errors[a:])
@@ -67,8 +88,9 @@ with (OUT/'server.log').open('w', encoding='utf-8') as log:
                                 except Exception as exc:
                                     row.update(status='FAIL',error=str(exc))
                                 rows.append(row)
-                                if row['status']=='FAIL':
+                                if row['status']=='FAIL' and failed_screenshots < 20:
                                     page.screenshot(path=str(OUT/f'{engine}-{width}-{theme}-{screen}.png'),full_page=True)
+                                    failed_screenshots += 1
                         ctx.close()
                 finally:
                     browser.close()
@@ -77,6 +99,7 @@ with (OUT/'server.log').open('w', encoding='utf-8') as log:
         try: server.wait(timeout=10)
         except subprocess.TimeoutExpired: server.kill()
         (OUT/'navigation.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2),encoding='utf-8')
-if not rows or any(r['status']!='PASS' for r in rows):
+        (OUT/'summary.json').write_text(json.dumps({'setup_checks':setup_checks,'expected':expected_cases,'executed':len(rows),'pass':sum(r['status']=='PASS' for r in rows),'fail':sum(r['status']=='FAIL' for r in rows)},ensure_ascii=False,indent=2),encoding='utf-8')
+if len(setup_checks)!=4 or not rows or len(rows)!=expected_cases or any(r['status']!='PASS' for r in rows):
     raise SystemExit(1)
 print('Navigation/layout checks:',len(rows),'PASS; CRUD and internal controls require separate scenarios.')

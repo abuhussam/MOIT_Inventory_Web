@@ -93,12 +93,41 @@
           </div>
           <span class="theme-swatches">${t.dots.map((c) => `<span class="theme-dot" style="background:${c};"></span>`).join('')}</span>
         </button>`).join('')}`;
-    wrap.appendChild(pop);
+    // Portal outside the horizontally scrolling topbar, whose fixed mobile
+    // offset previously covered the theme button itself.
+    document.body.appendChild(pop);
+    const positionPopover = () => {
+      if (!pop.classList.contains('open')) return;
+      const r = btn.getBoundingClientRect();
+      const margin = 8, gap = 10;
+      const w = Math.min(288, window.innerWidth - 2 * margin);
+      const below = window.innerHeight - r.bottom - gap - margin;
+      const above = r.top - gap - margin;
+      const useAbove = below < 240 && above > below;
+      pop.style.width = `${w}px`;
+      pop.style.left = `${Math.max(margin, Math.min(r.left, window.innerWidth - w - margin))}px`;
+      pop.style.maxHeight = `${Math.max(0, useAbove ? above : below)}px`;
+      pop.style.top = useAbove ? 'auto' : `${r.bottom + gap}px`;
+      pop.style.bottom = useAbove ? `${window.innerHeight - r.top + gap}px` : 'auto';
+    };
+    const closePopover = () => {
+      pop.classList.remove('open');
+      btn.setAttribute('aria-expanded', 'false');
+    };
+    window.addEventListener('resize', positionPopover);
+    window.addEventListener('scroll', positionPopover, true);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && pop.classList.contains('open')) {
+        closePopover();
+        btn.focus();
+      }
+    });
 
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const open = pop.classList.toggle('open');
       btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) positionPopover();
     });
     pop.querySelectorAll('.theme-opt-btn').forEach((opt) => {
       opt.addEventListener('click', () => {
@@ -110,10 +139,7 @@
       });
     });
     document.addEventListener('click', (e) => {
-      if (!wrap.contains(e.target)) {
-        pop.classList.remove('open');
-        btn.setAttribute('aria-expanded', 'false');
-      }
+      if (!wrap.contains(e.target) && !pop.contains(e.target)) closePopover();
     });
   }
 

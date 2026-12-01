@@ -82,9 +82,8 @@ class BackupRestoreService:
         fname = f"{self.settings.sql.database}_{ts}.bak"
         target = self.backup_dir / fname
         sql_store: SqlServerDataStore = self.store  # type: ignore
-        conn = sql_store._connect()
+        conn = sql_store._connect_maintenance()
         try:
-            conn.autocommit = True
             cur = conn.cursor()
             cur.execute(
                 f"BACKUP DATABASE [{db}] TO DISK = ? WITH COPY_ONLY, CHECKSUM, INIT, STATS = 10;",
@@ -131,12 +130,10 @@ class BackupRestoreService:
         if p.parent != self.backup_dir.resolve() or not p.is_file() or p.suffix.lower() != ".bak":
             raise ValueError("اختر ملف .bak من مجلد النسخ الاحتياطية المعتمد.")
         sql_store: SqlServerDataStore = self.store  # type: ignore
-        conn = sql_store._connect()
+        conn = sql_store._connect_maintenance()
         try:
-            conn.autocommit = True
             cur = conn.cursor()
             db = self.settings.sql.database.replace("]", "]]")
-            cur.execute("USE master;")
             # Reject foreign, differential, multi-set or unchecksummed media
             # before touching the destination database or disconnecting users.
             cur.execute("SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128));")
@@ -160,7 +157,7 @@ class BackupRestoreService:
                 pass
             cur.execute(f"ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;")
             try:
-                cur.execute(f"RESTORE DATABASE [{db}] FROM DISK = ? WITH FILE = 1, REPLACE, CHECKSUM;", (str(p),))
+                cur.execute(f"RESTORE DATABASE [{db}] FROM DISK = ? WITH FILE = 1, REPLACE, CHECKSUM, RECOVERY;", (str(p),))
                 while cur.nextset():
                     pass
             finally:

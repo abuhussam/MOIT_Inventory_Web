@@ -1,6 +1,7 @@
 """Run only on a local, isolated SQL Server lab (both ODBC and SQL service see the backup path)."""
 import argparse
 from dataclasses import replace
+from contextlib import closing
 from pathlib import Path
 import sys
 from uuid import uuid4
@@ -20,12 +21,13 @@ def require(condition, message):
 
 def run(server):
     import pyodbc
+    pyodbc.pooling = False  # laboratory only: independent connections for each assertion
     # All destinations are generated here. No production database name is accepted.
     prefix = "ERP_P1_LAB_" + uuid4().hex[:12]
     def config(suffix):
         return lab_config(server, prefix+"_"+suffix)
     def connection(cfg, database):
-        return pyodbc.connect(replace(cfg.sql, database=database).build_connection_string(), autocommit=True)
+        return closing(pyodbc.connect(replace(cfg.sql, database=database).build_connection_string(), autocommit=True))
 
     fresh = config("Fresh")
     with connection(fresh, "master") as db:
@@ -38,18 +40,34 @@ def run(server):
     with connection(fresh, fresh.sql.database) as db:
         cur = db.cursor()
         verify_engine(db, database=True)
+        require(cur.execute("SELECT DB_NAME()").fetchone()[0] == fresh.sql.database, "marker connection database identity")
         cur.execute("CREATE TABLE dbo.PhaseOneLabMarker (Marker int NOT NULL)")
         cur.execute("INSERT dbo.PhaseOneLabMarker VALUES (11)")
+        require(cur.execute("SELECT Marker FROM dbo.PhaseOneLabMarker").fetchone()[0] == 11, "marker inserted")
+    marker_table = f"[{fresh.sql.database}].dbo.PhaseOneLabMarker"
+    def marker(expected, label):
+        # An independent master connection + fully qualified table avoids context ambiguity.
+        with connection(fresh, "master") as db:
+            cur = db.cursor()
+            require(cur.execute("SELECT DB_NAME()").fetchone()[0] == "master", "diagnostic master identity")
+            require(cur.execute(f"SELECT Marker FROM {marker_table}").fetchone()[0] == expected, label)
+        print("PASS", label, flush=True)
+    marker(11, "committed marker before backup")
     service = BackupRestoreService(fresh, SqlServerDataStore(fresh))
     backup = service.create_backup(1)
     backup_path = service.backup_dir / backup["file_name"]
-    require(backup["verified"] and backup_path.is_file(), "physical backup")
+    require(backup["verified"] and backup_path.is_file() and backup_path.stat().st_size > 0, "physical backup")
+    marker(11, "marker after backup")
     with connection(fresh, fresh.sql.database) as db:
         db.cursor().execute("UPDATE dbo.PhaseOneLabMarker SET Marker=22")
+    marker(22, "committed post-backup mutation")
     service.restore_backup(str(backup_path), "RESTORE", 1)
+    marker(11, "restored bytes before bootstrap")
+    with connection(fresh, "master") as db:
+        row = db.cursor().execute("SELECT state_desc, user_access_desc FROM sys.databases WHERE name=?", (fresh.sql.database,)).fetchone()
+        require(tuple(row) == ("ONLINE", "MULTI_USER"), "restored database online and multi-user")
     ensure_database_initialized(fresh)
-    with connection(fresh, fresh.sql.database) as db:
-        require(db.cursor().execute("SELECT Marker FROM dbo.PhaseOneLabMarker").fetchone()[0] == 11, "restored bytes")
+    marker(11, "restored bytes after bootstrap")
     print("PASS backup / restore / marker / MULTI_USER", flush=True)
 
     old = config("Old")
@@ -58,6 +76,7 @@ def run(server):
         cur.execute(f"CREATE DATABASE [{old.sql.database}]")
         for name in BASE_INSTALL + MIGRATIONS[:9]:
             _execute_file(cur, BASE_DIR/"sql"/name, old.sql.database)
+        cur.execute(f"USE [{old.sql.database}]")
         cur.execute("CREATE TABLE dbo.PhaseOneLabMarker (Marker int NOT NULL)")
         cur.execute("INSERT dbo.PhaseOneLabMarker VALUES (33)")
     ensure_database_initialized(old, auto_migrate=True)

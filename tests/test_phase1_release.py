@@ -75,7 +75,7 @@ class StartupTests(unittest.TestCase):
 
     def test_restore_failure_attempts_multi_user_and_closes(self):
         store = Mock()
-        conn = store._connect.return_value
+        conn = store._connect_maintenance.return_value
         cur = conn.cursor.return_value
         def execute(query, *args):
             if query.startswith("RESTORE DATABASE"):

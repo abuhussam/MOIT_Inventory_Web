@@ -10,6 +10,7 @@ SQL queries match LocalInventorySystem C# repositories verbatim:
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import replace
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
@@ -132,6 +133,14 @@ class SqlServerDataStore(DataStore):
         except ImportError as exc:
             raise RuntimeError("مكتبة pyodbc غير مثبتة على الخادم. نفّذ install_deps.bat أولاً.") from exc
         return _AutoCloseConn(pyodbc.connect(self.conn_str, autocommit=False))
+
+    def _connect_maintenance(self):
+        """Dedicated autocommit master connection; never reuse a posting transaction."""
+        if active(self) is not None:
+            raise RuntimeError("Database maintenance is not allowed within a posting transaction.")
+        import pyodbc
+        cfg = replace(self.settings.sql, database="master")
+        return _AutoCloseConn(pyodbc.connect(cfg.build_connection_string(), autocommit=True))
 
     def health_check(self) -> Dict[str, Any]:
         try:

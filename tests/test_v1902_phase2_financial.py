@@ -104,9 +104,9 @@ class FinancialPhase2(unittest.TestCase):
         path.touch()
         with self.assertRaises(ValueError):
             svc.restore_backup(str(path),'RESTORE',1)
-        store._connect.assert_not_called()
+        store._connect_maintenance.assert_not_called()
     def test_restore_rejects_foreign_header_before_single_user(self):
-        store=Mock(); conn=store._connect.return_value; cur=conn.cursor.return_value
+        store=Mock(); conn=store._connect_maintenance.return_value; cur=conn.cursor.return_value
         svc=BackupRestoreService(AppSettings(mode='sqlserver'),store)
         svc.backup_dir=Path(self.tmp.name)
         (svc.backup_dir/'test.bak').touch()
