@@ -2,7 +2,7 @@ name: v19.0.2 verification (candidate)
 on:
   push:
     branches: [fix/v19.0.2-hardening]
-    paths: ['app/**', 'sql/**', 'static/**', 'tests/**', 'acceptance/**.py', 'acceptance/**.sh', '.github/workflows/v1902-phase1.yml']
+    paths: ['app/**', 'sql/**', 'static/**', 'tests/**', 'requirements.txt', 'acceptance/**.py', 'acceptance/**.sh', '.github/workflows/v1902-phase1.yml']
   workflow_dispatch:
 permissions:
   contents: read
