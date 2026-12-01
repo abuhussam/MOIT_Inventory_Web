@@ -321,11 +321,19 @@ class BusinessCycle:
         self.item(f"/api/ops/annual-inventory/{session['inventory_id']}/review")
         inv_id=session['inventory_id']
         original=self.app.state.ops_svc._post_inventory_variance_journal
+        fired=[]
+        rollback_tables=('Transactions','TransactionLines','JournalHeaders','JournalLines','AnnualInventoryAudit','AuditLog')
+        before={t:self.query(f'SELECT COUNT(*) FROM dbo.{t}')[0][0] for t in rollback_tables} if self.sql else None
         def fail_after(*args,**kwargs):
             original(*args,**kwargs)
+            fired.append(True)
             raise RuntimeError('injected count posting failure')
         with patch.object(self.app.state.ops_svc,'_post_inventory_variance_journal',side_effect=fail_after):
             self.call('POST',f'/api/ops/annual-inventory/{inv_id}/approve',status=500,json={'notes':'rollback test'})
+        self.ev.equal('inventory fault fired after actual posting',len(fired),1)
+        if self.sql:
+            after={t:self.query(f'SELECT COUNT(*) FROM dbo.{t}')[0][0] for t in rollback_tables}
+            self.ev.equal('inventory rollback all six table counts',after,before)
         self.check('inventory approval injected failure unchanged GL')
         self.stock(self.i1,{self.s1:145,self.s2:20},18150,110)
         self.ev.equal('inventory rollback leaves review',self.get(f'/api/ops/annual-inventory/{inv_id}')['item']['status'],'REVIEW' if self.sql else 'IN_REVIEW')
@@ -384,6 +392,8 @@ class BusinessCycle:
                 self.ev.equal(table+' orphan journal/movement',len(rows),0)
                 dup=self.query(f'SELECT JournalId FROM dbo.{table} GROUP BY JournalId HAVING COUNT(*)>1')
                 self.ev.equal(table+' duplicate journal links',len(dup),0)
+                dup=self.query(f'SELECT StockTransId FROM dbo.{table} GROUP BY StockTransId HAVING COUNT(*)>1')
+                self.ev.equal(table+' duplicate stock movement links',len(dup),0)
             for item,expected_qty in ((self.i1,154),(self.i2,5)):
                 rows=self.query('''SELECT COALESCE(SUM(CASE WHEN T.TransType='IN' THEN L.BaseQuantity WHEN T.TransType='OUT' THEN -L.BaseQuantity ELSE 0 END),0) FROM dbo.TransactionLines L JOIN dbo.Transactions T ON T.TransId=L.TransId WHERE L.ItemId=? AND T.IsCancelled=0''',item)
                 self.ev.amount('independent movement total',rows[0][0],expected_qty)
