@@ -705,10 +705,9 @@ class SalesService:
                     f"تجاوز حد الائتمان للعميل ({cus['customer_name']}): الرصيد المتوقع ({projected:,.2f}) يتجاوز الحد المسموح ({cus['credit_limit_base']:,.2f})."
                 )
 
-        # Allocate net_b proportionally across lines
-        weights = [line["line_total_foreign"] for line in prepared_lines]
-        for line, amount in zip(prepared_lines, allocate_amount(net_b, weights)):
-            line["line_total_base"] = amount
+        # Store the exact line net rather than reallocate mixed VAT proportionally.
+        for line in prepared_lines:
+            line["line_total_base"] = float(quant(decimal_value(line["line_taxable_base"]) + decimal_value(line["line_vat_base"])))
 
         # 1. Post Linked 'OUT' Stock Transaction FIRST (strict anti-negative-stock guard!)
         notes = str(data.get("notes") or "").strip()[:400]
@@ -847,13 +846,16 @@ class SalesService:
                     """
                     INSERT INTO dbo.SalesInvoiceLines
                         (InvoiceId, [LineNo], ItemId, UnitId, Quantity, ConversionFactor, BaseQuantity,
-                         UnitPriceForeign, LineTotalForeign, LineTotalBase, UnitWacBase, LineCogsBase)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                         UnitPriceForeign, LineTotalForeign, LineTotalBase, UnitWacBase, LineCogsBase,
+                         VatTreatment, VatRate, VatMode, LineDiscountForeign, LineTaxableForeign, LineVatForeign, LineTaxableBase, LineVatBase, VatSnapshotRecorded)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1);
                     """,
                     (
                         new_id, pl["line_no"], pl["item_id"], pl["unit_id"], pl["quantity"],
                         pl["conversion_factor"], pl["base_quantity"], pl["unit_price_foreign"],
                         pl["line_total_foreign"], pl["line_total_base"], pl["unit_wac_base"], pl["line_cogs_base"],
+                        pl["vat_treatment"], pl["vat_rate"], pl["vat_mode"], pl["line_discount_foreign"],
+                        pl["line_taxable_foreign"], pl["line_vat_foreign"], pl["line_taxable_base"], pl["line_vat_base"],
                     ),
                 )
             conn.commit()
@@ -974,7 +976,7 @@ class SalesService:
                        CustomerId, BranchId, StoreId, CostCenterId, CurrencyId, ExchangeRate, PaymentType,
                        CashBoxId, BankAccountId, SubtotalForeign, DiscountForeign, TaxForeign,
                        NetTotalForeign, NetTotalBase, PaidAmountBase, TotalCogsBase, GrossProfitBase,
-                       Status, StockTransId, JournalId, ReversalJournalId, Notes
+                       Status, StockTransId, JournalId, ReversalJournalId, Notes, VatMode, VatTreatment, VatRate, TaxableBase, VatAmountBase
                 FROM dbo.SalesInvoices WHERE InvoiceId = ?;
                 """,
                 (int(invoice_id),),
@@ -995,11 +997,14 @@ class SalesService:
                 "stock_trans_id": int(r[22]) if r[22] is not None else None,
                 "journal_id": int(r[23]), "reversal_journal_id": int(r[24]) if r[24] is not None else None,
                 "notes": str(r[25] or ""),
+                "vat_mode": str(r[26]), "vat_treatment": str(r[27]), "vat_rate": float(r[28]),
+                "taxable_base": float(r[29]), "vat_amount_base": float(r[30]),
             }
             cur.execute(
                 """
                 SELECT LineId, [LineNo], ItemId, UnitId, Quantity, ConversionFactor, BaseQuantity,
-                       UnitPriceForeign, LineTotalForeign, LineTotalBase, UnitWacBase, LineCogsBase
+                       UnitPriceForeign, LineTotalForeign, LineTotalBase, UnitWacBase, LineCogsBase,
+                       VatSnapshotRecorded, VatTreatment, VatRate, VatMode, LineDiscountForeign, LineTaxableForeign, LineVatForeign, LineTaxableBase, LineVatBase
                 FROM dbo.SalesInvoiceLines WHERE InvoiceId = ? ORDER BY [LineNo];
                 """,
                 (int(invoice_id),),
@@ -1013,6 +1018,7 @@ class SalesService:
                     "quantity": float(lr[4]), "conversion_factor": float(lr[5]), "base_quantity": float(lr[6]),
                     "unit_price_foreign": float(lr[7]), "line_total_foreign": float(lr[8]),
                     "line_total_base": float(lr[9]), "unit_wac_base": float(lr[10]), "line_cogs_base": float(lr[11]),
+                    **({"vat_treatment": str(lr[13]), "vat_rate": float(lr[14]), "vat_mode": str(lr[15]), "line_discount_foreign": float(lr[16]), "line_taxable_foreign": float(lr[17]), "line_vat_foreign": float(lr[18]), "line_taxable_base": float(lr[19]), "line_vat_base": float(lr[20])} if lr[12] else {}),
                 }
                 for lr in cur.fetchall()
             ]

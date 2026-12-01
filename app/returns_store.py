@@ -211,6 +211,11 @@ class PartialReturnsService:
             raise ValueError("يجب إدخال سطر واحد على الأقل في مرتجع المبيعات.")
 
         orig_line_map = {int(ln["line_id"]): ln for ln in inv.get("lines") or []}
+        # Older SQL releases omitted line tax snapshots. Do not silently guess
+        # allocations of historical multi-line taxable documents from header totals.
+        if len(orig_line_map) > 1 and inv.get("vat_mode", "DISABLED") != "DISABLED" and any(
+                "line_taxable_base" not in ln for ln in orig_line_map.values()):
+            raise ValueError("لا تتوفر تفاصيل الضريبة التاريخية لجميع سطور الفاتورة؛ يلزم تدقيق المستند الأصلي قبل الإرجاع.")
         prev_ret_map = self._returned_qty_map("SALES", orig_inv_id)
         seen_orig_lines = set()
 
@@ -542,6 +547,11 @@ class PartialReturnsService:
             raise ValueError("يجب إدخال سطر واحد على الأقل في مرتجع المشتريات.")
 
         orig_line_map = {int(ln["line_id"]): ln for ln in inv.get("lines") or []}
+        # Older SQL releases omitted line tax snapshots. Do not silently guess
+        # allocations of historical multi-line taxable documents from header totals.
+        if len(orig_line_map) > 1 and inv.get("vat_mode", "DISABLED") != "DISABLED" and any(
+                "line_taxable_base" not in ln for ln in orig_line_map.values()):
+            raise ValueError("لا تتوفر تفاصيل الضريبة التاريخية لجميع سطور الفاتورة؛ يلزم تدقيق المستند الأصلي قبل الإرجاع.")
         prev_ret_map = self._returned_qty_map("PURCHASE", orig_inv_id)
         seen_orig_lines = set()
 
@@ -588,7 +598,10 @@ class PartialReturnsService:
 
             if oln.get("vat_treatment") in ("STANDARD", "ZERO_RATED", "EXEMPT") or oln.get("line_taxable_base") is not None:
                 orig_l_tax_b = quant(decimal_value(oln.get("line_taxable_base", 0)), 4)
-                orig_l_vat_b = quant(decimal_value(oln.get("line_vat_base", 0)), 4) if oln.get("is_vat_recoverable", True) else Decimal("0.0000")
+                recorded_vat = quant(decimal_value(oln.get("line_vat_base", 0)), 4)
+                orig_l_vat_b = recorded_vat if oln.get("is_vat_recoverable", True) else Decimal("0.0000")
+                if not oln.get("is_vat_recoverable", True):
+                    orig_l_tax_b += recorded_vat  # non-recoverable tax is inventory cost and supplier liability
                 orig_l_net_b = quant(orig_l_tax_b + orig_l_vat_b, 4)
                 line_net_b = quant(orig_l_net_b * l_ratio, 4)
                 line_vat_b = quant(orig_l_vat_b * l_ratio, 4)

@@ -578,10 +578,11 @@ class PurchasingService:
                 "credit_account_id": cr_acc, "notes": str(lc.get("notes") or "").strip()[:250],
             })
 
-        # Allocate Net Base & Landed Cost proportionally across lines
+        # Preserve exact VAT-adjusted line costs; allocate only landed cost proportionally.
         weights = [line["line_total_foreign"] for line in prepared_lines]
-        for line, net, landed in zip(prepared_lines, allocate_amount(inventory_goods_b, weights), allocate_amount(total_lc_b, weights)):
-            line["line_total_base"] = net
+        for line, landed in zip(prepared_lines, allocate_amount(total_lc_b, weights)):
+            net = quant(decimal_value(line["line_taxable_base"]) + (decimal_value(line["line_vat_base"]) if not line["is_vat_recoverable"] else 0))
+            line["line_total_base"] = float(net)
             line["allocated_landed_cost_base"] = landed
             cost = decimal_value(net) + decimal_value(landed)
             line["effective_unit_cost_base"] = float(quant(cost / decimal_value(line["base_quantity"]), 6))
@@ -720,14 +721,18 @@ class PurchasingService:
                     """
                     INSERT INTO dbo.PurchaseInvoiceLines
                         (InvoiceId, [LineNo], ItemId, UnitId, Quantity, ConversionFactor, BaseQuantity,
-                         UnitPriceForeign, LineTotalForeign, LineTotalBase, AllocatedLandedCostBase, EffectiveUnitCostBase)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                         UnitPriceForeign, LineTotalForeign, LineTotalBase, AllocatedLandedCostBase, EffectiveUnitCostBase,
+                         VatTreatment, VatRate, VatMode, LineDiscountForeign, LineTaxableForeign, LineVatForeign, LineTaxableBase, LineVatBase, IsVatRecoverable, VatSnapshotRecorded)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1);
                     """,
                     (
                         new_id, pl["line_no"], pl["item_id"], pl["unit_id"], pl["quantity"],
                         pl["conversion_factor"], pl["base_quantity"], pl["unit_price_foreign"],
                         pl["line_total_foreign"], pl["line_total_base"], pl["allocated_landed_cost_base"],
                         pl["effective_unit_cost_base"],
+                        pl["vat_treatment"], pl["vat_rate"], pl["vat_mode"], pl["line_discount_foreign"],
+                        pl["line_taxable_foreign"], pl["line_vat_foreign"], pl["line_taxable_base"], pl["line_vat_base"],
+                        pl["is_vat_recoverable"],
                     ),
                 )
             for lc in prepared_lcs:
@@ -866,7 +871,7 @@ class PurchasingService:
                 SELECT InvoiceId, InvoiceNo, SupplierInvoiceNo, CONVERT(NVARCHAR(10), InvoiceDate, 23),
                        CONVERT(NVARCHAR(10), DueDate, 23), SupplierId, BranchId, StoreId, CurrencyId, ExchangeRate,
                        PaymentType, CashBoxId, BankAccountId, SubtotalForeign, DiscountForeign, TaxForeign,
-                       LandedCostBase, NetTotalForeign, NetTotalBase, PaidAmountBase, Status, StockTransId, JournalId, ReversalJournalId, Notes
+                       LandedCostBase, NetTotalForeign, NetTotalBase, PaidAmountBase, Status, StockTransId, JournalId, ReversalJournalId, Notes, VatMode, VatTreatment, VatRate, TaxableBase, VatAmountBase
                 FROM dbo.PurchaseInvoices WHERE InvoiceId = ?;
                 """,
                 (int(invoice_id),),
@@ -887,11 +892,14 @@ class PurchasingService:
                 "stock_trans_id": int(r[21]) if r[21] is not None else None,
                 "journal_id": int(r[22]), "reversal_journal_id": int(r[23]) if r[23] is not None else None,
                 "notes": str(r[24] or ""),
+                "vat_mode": str(r[25]), "vat_treatment": str(r[26]), "vat_rate": float(r[27]),
+                "taxable_base": float(r[28]), "vat_amount_base": float(r[29]),
             }
             cur.execute(
                 """
                 SELECT LineId, [LineNo], ItemId, UnitId, Quantity, ConversionFactor, BaseQuantity,
-                       UnitPriceForeign, LineTotalForeign, LineTotalBase, AllocatedLandedCostBase, EffectiveUnitCostBase
+                       UnitPriceForeign, LineTotalForeign, LineTotalBase, AllocatedLandedCostBase, EffectiveUnitCostBase,
+                       VatSnapshotRecorded, VatTreatment, VatRate, VatMode, LineDiscountForeign, LineTaxableForeign, LineVatForeign, LineTaxableBase, LineVatBase, IsVatRecoverable
                 FROM dbo.PurchaseInvoiceLines WHERE InvoiceId = ? ORDER BY [LineNo];
                 """,
                 (int(invoice_id),),
@@ -906,6 +914,7 @@ class PurchasingService:
                     "unit_price_foreign": float(lr[7]), "line_total_foreign": float(lr[8]),
                     "line_total_base": float(lr[9]), "allocated_landed_cost_base": float(lr[10]),
                     "effective_unit_cost_base": float(lr[11]),
+                    **({"vat_treatment": str(lr[13]), "vat_rate": float(lr[14]), "vat_mode": str(lr[15]), "line_discount_foreign": float(lr[16]), "line_taxable_foreign": float(lr[17]), "line_vat_foreign": float(lr[18]), "line_taxable_base": float(lr[19]), "line_vat_base": float(lr[20]), "is_vat_recoverable": bool(lr[21])} if lr[12] else {}),
                 }
                 for lr in cur.fetchall()
             ]

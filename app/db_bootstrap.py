@@ -61,6 +61,7 @@ MIGRATIONS = (
     "024_v1901_Patch.sql",
     "025_v1902_Security.sql",
     "026_InitialAdminCatalog.sql",
+    "027_VatSnapshotRecorded.sql",
 )
 
 

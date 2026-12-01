@@ -168,6 +168,15 @@ class BusinessCycle:
             self.ev.equal(name+' persistent links',len(rows),1)
             self.ev.amount(name+' SQL total',rows[0][0],total)
             self.ev.equal(name+' journal and movement present',bool(rows[0][1] and rows[0][2] and rows[0][1]==rows[0][3] and rows[0][2]==rows[0][4]),True)
+            vat_account=self.codes['1107' if kind=='purchasing' else '210401']
+            expected_vat=abs(sum(dec(v) for a,v in entries if a==vat_account))
+            vat_expr='CASE WHEN IsVatRecoverable=1 THEN LineVatBase ELSE 0 END' if kind=='purchasing' else 'LineVatBase'
+            snapshots=self.query(f'SELECT COUNT(*), COALESCE(SUM({vat_expr}),0), MIN(CAST(VatSnapshotRecorded AS int)) FROM dbo.{table[:-1]}Lines WHERE InvoiceId=?',out['invoice_id'])[0]
+            self.ev.equal(name+' all SQL tax snapshots recorded',snapshots[2],1)
+            self.ev.equal(name+' SQL line count',snapshots[0],len(out['lines']))
+            self.ev.amount(name+' SQL snapshot VAT',snapshots[1],expected_vat)
+            self.ev.amount(name+' header VAT',out['vat_amount_base'],expected_vat)
+
         return out
 
     def voucher(self,name,kind,account,amount,entries,invoice=None,method='CASH',**extra):
@@ -273,9 +282,13 @@ class BusinessCycle:
         self.check('transfer no net GL');self.stock(self.i1,{self.s1:145,self.s2:20},18150,110)
         self.policies(mod_vat=True,vat_mode='EXCLUSIVE',default_vat_rate='15.0000')
         pv=self.invoice('purchasing',self.invoice_body('purchasing',self.i2,10,100,'CREDIT'),'VAT purchase',[(inv,1000),(a['1107'],150),(ap,-1150)],1150)
+        self.ev.amount('VAT purchase snapshot taxable',pv['lines'][0]['line_taxable_base'],1000)
+        self.ev.amount('VAT purchase snapshot VAT',pv['lines'][0]['line_vat_base'],150)
         pr=self.item('/api/returns/purchases',original_invoice_id=pv['invoice_id'],return_date=self.today,refund_type='DEBIT_NOTE',lines=[dict(original_line_id=pv['lines'][0]['line_id'],quantity=2)])
         self.ev.amount('purchase return total',pr['net_total_base'],230);self.check('VAT purchase return',[(ap,230),(inv,-200),(a['1107'],-30)])
         sv=self.invoice('sales',self.invoice_body('sales',self.i2,4,200,'CREDIT'),'VAT sale',[(ar,920),(rev,-800),(a['210401'],-120),(cogs,400),(inv,-400)],920,400)
+        self.ev.amount('VAT sale snapshot taxable',sv['lines'][0]['line_taxable_base'],800)
+        self.ev.amount('VAT sale snapshot VAT',sv['lines'][0]['line_vat_base'],120)
         sr=self.item('/api/returns/sales',original_invoice_id=sv['invoice_id'],return_date=self.today,refund_type='CREDIT_NOTE',lines=[dict(original_line_id=sv['lines'][0]['line_id'],quantity=1)])
         self.ev.amount('VAT sales return total',sr['net_total_base'],230);self.check('VAT sales return',[(ret,200),(a['210401'],30),(ar,-230),(inv,100),(cogs,-100)])
         self.stock(self.i2,{self.s1:5,self.s2:0},500,100)
