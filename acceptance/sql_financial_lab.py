@@ -2,6 +2,10 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from contextlib import closing
+from time import perf_counter
+from statistics import median
+from threading import Barrier
 from pathlib import Path
 import sys
 from unittest.mock import patch
@@ -25,7 +29,7 @@ def run(server):
     name = "ERP_P23_LAB_" + uuid4().hex[:12]
     cfg = lab_config(server,name)
     import pyodbc
-    with pyodbc.connect(replace(cfg.sql,database="master").build_connection_string(),autocommit=True) as probe:
+    with closing(pyodbc.connect(replace(cfg.sql,database="master").build_connection_string(),autocommit=True)) as probe:
         verify_engine(probe)
     ensure_database_initialized(cfg,install=True)
     password=secrets.token_urlsafe(24)
@@ -37,11 +41,24 @@ def run(server):
     require(state.schema_ready,"SQL schema check")
     with state.store._connect() as db:
         verify_engine(db,database=True)
+    today = date.today().isoformat()
     with TestClient(app) as client:
         health=client.get("/api/health")
         require(health.status_code==200 and health.json()["database"]["mode"]=="sqlserver" and health.json()["database"]["ok"],"live SQL HTTP health")
         require(client.post("/api/auth/login",json={"username":"admin","password":password}).status_code==200,"live SQL HTTP login")
         require(client.get("/api/auth/me").status_code==200,"live SQL HTTP session")
+        years = client.get('/api/accounting/fiscal-years')
+        require(years.status_code==200, 'list fiscal years')
+        if not any(y['start_date'] <= today <= y['end_date'] for y in years.json()['items']):
+            year = date.today().year
+            response = client.post('/api/accounting/fiscal-years', json={
+                'year_code': str(year), 'year_name': f'Synthetic SQL laboratory {year}',
+                'start_date': f'{year}-01-01', 'end_date': f'{year}-12-31'})
+            require(response.status_code==200, 'create fiscal year fixture: '+response.text)
+            require(len(response.json()['item']['periods'])==12, '12 fiscal periods created')
+        fy, period = state.gl_svc._resolve_open_period(today)
+        require(fy>0 and period>0, 'active fiscal period fixture')
+        print('PASS live SQL HTTP login and fiscal period fixture', flush=True)
     svc = state.purchasing_svc
     store = state.master_svc
     sid = store.create_store("مختبر مالي",None,1)["store_id"]
@@ -49,7 +66,6 @@ def run(server):
     uid = store.create_unit("وحدة مختبر",1)["unit_id"]
     iid = store.create_item("صنف مختبر",category,uid,1)["item_id"]
     supplier = svc.create_supplier(dict(supplier_name="مورد مختبر"),1)["supplier_id"]
-    today = date.today().isoformat()
     purchase = dict(request_id=str(uuid4()),supplier_id=supplier,store_id=sid,invoice_date=today,
                     payment_type="CREDIT",lines=[dict(item_id=iid,unit_id=uid,quantity=10,unit_price_foreign=120)])
     def counts():
@@ -87,7 +103,45 @@ def run(server):
         cur=conn.cursor()
         cur.execute("SELECT COUNT(*) FROM dbo.JournalLines GROUP BY JournalId HAVING SUM(DebitBase)<>SUM(CreditBase);")
         require(not cur.fetchall(),"independent journal line balance")
-    print("PASS rollback, 20 replays, WAC, aging and independent journal balance on",name)
+    print("PASS rollback, 20 replays, WAC, aging and independent journal balance on",name,flush=True)
+
+    # Distinct authenticated sessions (same lab administrator; no claim of distinct roles).
+    # Sequential login isolates financial concurrency from authentication rate limits.
+    clients=[]
+    try:
+        for _ in range(20):
+            client=TestClient(app)
+            clients.append(client)
+            require(client.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'independent session login')
+        require(len({c.cookies.get(cfg.cookie_name) for c in clients})==20,'20 distinct authenticated sessions')
+        before_distinct=counts()
+        barrier=Barrier(20,timeout=30)
+        def post_distinct(client):
+            payload=dict(purchase,request_id=str(uuid4()),lines=[dict(purchase['lines'][0],quantity=1)])
+            barrier.wait()
+            start=perf_counter()
+            response=client.post('/api/purchasing/invoices',json=payload)
+            elapsed=perf_counter()-start
+            require(response.status_code==200,'concurrent posting: '+response.text)
+            return response.json()['invoice']['invoice_id'],elapsed
+        start=perf_counter()
+        with ThreadPoolExecutor(max_workers=20) as pool:
+            posted=list(pool.map(post_distinct,clients))
+        wall=perf_counter()-start
+        require(len({x[0] for x in posted})==20,'20 distinct posted invoices')
+        after_distinct=counts()
+        require([after_distinct[i]-before_distinct[i] for i in (0,1,2,3,6)]==[20]*5,'one document, movement, journal and request per independent session')
+        c=svc.get_item_cost(iid)
+        require((c['carrying_value_base'],c['avg_cost_base'],c['total_qty_on_hand'])==(3600,120,30),'independent expected quantity/value after concurrent invoices')
+        aging=state.fin_svc.get_aging_report('SUPPLIERS',today)
+        require(next(r['total'] for r in aging['rows'] if r['party_id']==supplier)==3600,'independent expected AP after concurrent invoices')
+        with state.store._connect() as conn:
+            require(not conn.cursor().execute('SELECT JournalId FROM dbo.JournalLines GROUP BY JournalId HAVING SUM(DebitBase)<>SUM(CreditBase)').fetchall(),'all SQL journals balanced after concurrent postings')
+        times=sorted(x[1] for x in posted)
+        print(f'PASS 20 distinct authenticated sessions, 20 invoices, 20 journals; P50={median(times):.3f}s P95={times[18]:.3f}s throughput={20/wall:.3f}/s (single scenario, no baseline)',flush=True)
+    finally:
+        for client in clients:
+            client.close()
 
 
 if __name__=="__main__":
