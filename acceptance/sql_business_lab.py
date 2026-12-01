@@ -1,0 +1,387 @@
+"""Deterministic integrated business simulation. Expected ledger is independent of ERP code.
+Synthetic data only; SQL mode requires the existing isolated laboratory guard.
+Demo rehearsal is not SQL certification. Evidence is written even on failure.
+"""
+import argparse
+import base64
+import json
+import secrets
+import sys
+import tempfile
+from collections import defaultdict
+from contextlib import closing
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from uuid import uuid4
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from acceptance.lab_settings import lab_config, verify_engine
+
+D = Decimal
+ZERO = D('0.0000')
+
+
+def dec(value):
+    return D(str(value))
+
+
+class Evidence:
+    def __init__(self, path, mode):
+        self.path = Path(path)
+        self.data = {'mode': mode, 'status': 'FAIL', 'checks': [], 'steps': [], 'date': date.today().isoformat()}
+
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(self.data, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
+
+    def equal(self, name, actual, expected):
+        ok = actual == expected
+        self.data['checks'].append(dict(name=name, actual=actual, expected=expected, status='PASS' if ok else 'FAIL'))
+        self.save()
+        if not ok:
+            raise AssertionError(f'{name}: expected {expected!r}, got {actual!r}')
+
+    def amount(self, name, actual, expected):
+        # No epsilon and no rounding of actual values to make a mismatch disappear.
+        self.equal(name, dec(actual), dec(expected))
+
+
+class BusinessCycle:
+    def __init__(self, app, client, ev):
+        self.app, self.client, self.ev = app, client, ev
+        self.store = app.state.store
+        self.sql = app.state.settings.mode == 'sqlserver'
+        self.today = date.today().isoformat()
+        self.year = date.today().year
+        self.start, self.end = f'{self.year}-01-01', f'{self.year}-12-31'
+        self.expected = defaultdict(lambda: ZERO)
+        self.roots = {}
+
+    def call(self, method, url, status=200, client=None, **kwargs):
+        r = (client or self.client).request(method, url, **kwargs)
+        if r.status_code != status: print(method,url,r.status_code,r.text[:1000],flush=True)
+        self.ev.equal(f'{method} {url} HTTP', r.status_code, status)
+        if r.status_code != 200:
+            return None
+        return r.json()
+
+    def get(self, url, **params):
+        return self.call('GET', url, params=params)
+
+    def post(self, url, **body):
+        return self.call('POST', url, json=body)
+
+    def item(self, url, **body):
+        return self.post(url, **body)['item']
+
+    def query(self, sql, *args):
+        with self.store._connect() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(sql, args)
+                return [tuple(r) for r in cur.fetchall()]
+            finally:
+                cur.close()
+
+    def accounts(self):
+        a = self.get('/api/accounting/accounts')['items']
+        self.roots = {r['account_id']:r['root_type'] for r in a if r['is_posting']}
+        return {r['account_code']:r['account_id'] for r in a}
+
+    def refresh(self):
+        self.codes = self.accounts()
+
+    def ledger(self):
+        if self.sql:
+            rows = self.query("SELECT L.AccountId,SUM(L.DebitBase-L.CreditBase) FROM dbo.JournalLines L JOIN dbo.JournalHeaders H ON H.JournalId=L.JournalId WHERE H.Status IN (N'POSTED',N'REVERSED') GROUP BY L.AccountId")
+            bad = self.query("SELECT H.JournalId FROM dbo.JournalHeaders H LEFT JOIN dbo.JournalLines L ON L.JournalId=H.JournalId WHERE H.Status IN (N'POSTED',N'REVERSED') GROUP BY H.JournalId,H.TotalDebitBase,H.TotalCreditBase HAVING COUNT(L.LineId)=0 OR SUM(L.DebitBase)<>SUM(L.CreditBase) OR SUM(L.DebitBase)<>H.TotalDebitBase OR SUM(L.CreditBase)<>H.TotalCreditBase")
+            self.ev.equal('independent SQL unbalanced/empty/header mismatch journals', len(bad), 0)
+            return {int(a):dec(v) for a,v in rows if v != 0}
+        rows = self.get('/api/fin-reports/trial-balance',date_from=self.start,date_to=self.end,hide_zero=False)['rows']
+        return {r['account_id']: dec(r['closing_debit'])-dec(r['closing_credit']) for r in rows if dec(r['closing_debit'])!=dec(r['closing_credit'])}
+
+    def check(self, step, entries=()):
+        entries = [(int(a),dec(v)) for a,v in entries]
+        self.ev.amount(step+' expected entry balanced',sum(v for _,v in entries),ZERO)
+        for a,v in entries:
+            self.expected[a] += v
+        expected = {a:v for a,v in self.expected.items() if v}
+        actual = self.ledger()
+        self.ev.data['steps'].append({'name':step,'expected':expected,'actual':actual})
+        self.ev.equal(step+' all account balances',actual,expected)
+        self.ev.amount(step+' ledger total',sum(actual.values()),ZERO)
+        tb = self.get('/api/fin-reports/trial-balance',date_from=self.start,date_to=self.end)
+        api = {r['account_id']:dec(r['closing_debit'])-dec(r['closing_credit']) for r in tb['rows'] if dec(r['closing_debit'])!=dec(r['closing_credit'])}
+        self.ev.equal(step+' trial balance report',api,expected)
+        self.ev.equal(step+' trial balance flag',tb['is_balanced'],True)
+        self.ev.amount(step+' trial balance debit-credit',dec(tb['totals']['closing_debit'])-dec(tb['totals']['closing_credit']),ZERO)
+        self.ev.save()
+        print('PASS business step:',step,flush=True)
+
+    def stock(self, item, stores, value, average):
+        total = sum(dec(v) for v in stores.values())
+        for sid,q in stores.items():
+            self.ev.amount('stock API', self.get('/api/ops/stock-balance',store_id=sid,item_id=item)['balance'],q)
+            if self.sql:
+                r=self.query('SELECT Quantity FROM dbo.StockBalances WHERE StoreId=? AND ItemId=?',sid,item)
+                self.ev.amount('stock SQL', r[0][0] if r else ZERO,q)
+        c=self.app.state.purchasing_svc.get_item_cost(item)
+        for k,v in [('total_qty_on_hand',total),('carrying_value_base',value),('avg_cost_base',average)]:
+            self.ev.amount('cost API '+k,c[k],v)
+        if self.sql:
+            rows=self.query('SELECT TotalQtyOnHand,CarryingValueBase,AvgCostBase FROM dbo.ItemCosts WHERE ItemId=?',item)
+            self.ev.equal('cost SQL rows',len(rows),1)
+            for k,a,b in zip(('quantity','value','average'),rows[0],(total,value,average)):
+                self.ev.amount('cost SQL '+k,a,b)
+
+    def policies(self, **values):
+        rev=self.get('/api/policies/effective')['revision']
+        self.call('PUT','/api/policies',json={'expected_revision':rev,'values':values})
+
+    def journal_body(self, name, pairs):
+        return dict(request_id=str(uuid4()), journal_date=self.today, description=name,branch_id=self.branch,lines=[dict(account_id=a,currency_id=self.base,exchange_rate=1,debit_foreign=str(max(dec(v),ZERO)),credit_foreign=str(max(-dec(v),ZERO))) for a,v in pairs])
+
+    def journal(self,name,pairs):
+        out=self.post('/api/gl/journals',**self.journal_body(name,pairs))
+        self.check(name,pairs)
+        return out
+
+    def invoice_body(self,kind,item,qty,price,pay,**extra):
+        b=dict(request_id=str(uuid4()),invoice_date=self.today,due_date=self.today,branch_id=self.branch,store_id=self.s1,currency_id=self.base,exchange_rate=1,payment_type=pay,lines=[dict(item_id=item,unit_id=self.unit,quantity=qty,unit_price_foreign=price)])
+        b.update({('supplier_id' if kind=='purchasing' else 'customer_id'): self.sup['supplier_id'] if kind=='purchasing' else self.cus['customer_id']})
+        if pay=='CASH': b['cash_box_id']=self.box['cash_box_id']
+        if kind=='sales': b['cost_center_id']=self.cc
+        b.update(extra)
+        return b
+
+    def invoice(self,kind,body,name,entries,total,cogs=None):
+        out=self.post('/api/'+kind+'/invoices',**body)['invoice']
+        self.ev.amount(name+' invoice amount',out['net_total_base'],total)
+        if cogs is not None:self.ev.amount(name+' invoice cost',out['total_cogs_base'],cogs)
+        self.check(name,entries)
+        if self.sql:
+            table='PurchaseInvoices' if kind=='purchasing' else 'SalesInvoices'
+            rows=self.query(f'SELECT I.NetTotalBase, I.JournalId, I.StockTransId, J.JournalId, T.TransId FROM dbo.{table} I LEFT JOIN dbo.JournalHeaders J ON J.JournalId=I.JournalId LEFT JOIN dbo.Transactions T ON T.TransId=I.StockTransId WHERE I.InvoiceId=?',out['invoice_id'])
+            self.ev.equal(name+' persistent links',len(rows),1)
+            self.ev.amount(name+' SQL total',rows[0][0],total)
+            self.ev.equal(name+' journal and movement present',bool(rows[0][1] and rows[0][2] and rows[0][1]==rows[0][3] and rows[0][2]==rows[0][4]),True)
+        return out
+
+    def voucher(self,name,kind,account,amount,entries,invoice=None,method='CASH',**extra):
+        b=dict(request_id=str(uuid4()),voucher_type=kind,payment_method=method,voucher_date=self.today,branch_id=self.branch,counter_account_id=account,currency_id=self.base,exchange_rate=1,amount_foreign=amount,description=name)
+        if method=='CASH':b['cash_box_id']=self.box['cash_box_id']
+        if method=='BANK':b['bank_account_id']=self.bank['bank_account_id']
+        if invoice:b['party_id']=self.cus['customer_id'] if kind=='RECEIPT' else self.sup['supplier_id']
+        if invoice:b['allocations']=[dict(invoice_type='SALES' if kind=='RECEIPT' else 'PURCHASE',invoice_id=invoice['invoice_id'],allocated_foreign=amount)]
+        b.update(extra)
+        v=self.post('/api/treasury/vouchers',**b)['voucher']
+        self.check(name,entries)
+        return v
+
+    def reports(self,name):
+        inc=self.get('/api/fin-reports/income-statement',date_from=self.start,date_to=self.end)
+        rev=-sum(v for a,v in self.expected.items() if self.roots[a]=='REVENUE')
+        exp=sum(v for a,v in self.expected.items() if self.roots[a]=='EXPENSE')
+        pnl=rev-exp
+        assets=sum(v for a,v in self.expected.items() if self.roots[a]=='ASSET')
+        liabilities=-sum(v for a,v in self.expected.items() if self.roots[a]=='LIABILITY')
+        equity=-sum(v for a,v in self.expected.items() if self.roots[a]=='EQUITY')
+        self.ev.amount(name+' independent P&L',inc['net_income'],pnl)
+        self.ev.amount(name+' independent revenue',inc['total_revenue'],rev)
+        bs=self.get('/api/fin-reports/balance-sheet',as_of_date=self.end)
+        self.ev.amount(name+' assets',bs['total_assets'],assets)
+        self.ev.amount(name+' liabilities',bs['total_liabilities'],liabilities)
+        self.ev.amount(name+' liabilities + equity',bs['total_liabilities_and_equity'],liabilities+equity+pnl)
+        self.ev.amount(name+' independent balance sheet difference',assets-liabilities-equity-pnl,ZERO)
+        self.ev.equal(name+' BS flag',bs['is_balanced'],True)
+        return pnl
+
+    def run(self,password):
+        self.call('POST','/api/auth/login',json=dict(username='admin',password=password))
+        health=self.get('/api/health')['database'];self.ev.equal('configured database mode',health['mode'],'sqlserver' if self.sql else 'demo');self.ev.equal('database healthy',health['ok'],True)
+        years=self.get('/api/accounting/fiscal-years')['items']
+        fy=next((y for y in years if y['start_date']<=self.today<=y['end_date']),None)
+        if fy is None:fy=self.item('/api/accounting/fiscal-years',year_code=str(self.year),year_name='Synthetic fiscal year',start_date=self.start,end_date=self.end)
+        self.fy=fy['fiscal_year_id']
+        self.base=next(x['currency_id'] for x in self.get('/api/accounting/currencies')['items'] if x['is_base'])
+        master=self.app.state.master_svc
+        self.s1=master.create_store('UAT Store A',None,1)['store_id'];self.s2=master.create_store('UAT Store B',None,1)['store_id']
+        self.branch=self.item('/api/accounting/branches',branch_name='UAT Branch',branch_code='UAT',store_ids=[self.s1,self.s2])['branch_id']
+        self.cc=self.item('/api/accounting/cost-centers',center_name='UAT Trading',center_code='UATCC',branch_id=self.branch)['cost_center_id']
+        cat=master.create_category('UAT goods',None,1)['category_id'];self.unit=master.create_unit('UAT unit',1)['unit_id']
+        self.i1=master.create_item('UAT item A',cat,self.unit,1)['item_id'];self.i2=master.create_item('UAT item VAT',cat,self.unit,1)['item_id']
+        self.sup=self.item('/api/purchasing/suppliers',supplier_name='UAT supplier');self.cus=self.item('/api/sales/customers',customer_name='UAT customer')
+        self.box=self.item('/api/treasury/cash-boxes',box_name='UAT Cash',branch_id=self.branch,currency_id=self.base)
+        self.bank=self.item('/api/treasury/bank-accounts',bank_name='UAT Bank',branch_id=self.branch,currency_id=self.base)
+        self.refresh();a=self.codes;cash=self.box['account_id'];bank=self.bank['account_id'];ap=self.sup['account_id'];ar=self.cus['account_id'];inv=a['1105'];cap=a['3101'];rev=a['4101'];ret=a['4102'];cogs=a['5101']
+        self.policies(mod_vat=False,mod_returns=True,mod_cheques=True,mod_fixed_assets=True,mod_maker_checker=False)
+        self.check('empty opening ledger')
+        self.journal('opening capital',[(cash,30000),(bank,5000),(cap,-35000)])
+        self.invoice('purchasing',self.invoice_body('purchasing',self.i1,100,100,'CASH'),'cash purchase',[(inv,10000),(cash,-10000)],10000)
+        self.stock(self.i1,{self.s1:100,self.s2:0},10000,100)
+        pbody=self.invoice_body('purchasing',self.i1,100,120,'CREDIT')
+        p=self.invoice('purchasing',pbody,'credit purchase',[(inv,12000),(ap,-12000)],12000)
+        self.ev.equal('same purchase replay ID',self.post('/api/purchasing/invoices',**pbody)['invoice']['invoice_id'],p['invoice_id']);self.check('purchase replay unchanged')
+        self.stock(self.i1,{self.s1:200,self.s2:0},22000,110)
+        if self.sql:
+            linked=self.query('SELECT StockTransId FROM dbo.PurchaseInvoices WHERE InvoiceId=?',p['invoice_id'])[0][0]
+        else:
+            linked=p['stock_trans_id']
+        doc=b'UAT synthetic receiving document 12000.0000'
+        attachment=self.post(f'/api/ops/transactions/{linked}/attachments',file_name='receiving.txt',content_base64=base64.b64encode(doc).decode())['attachment']
+        fetched=self.client.get(f"/api/ops/attachments/{attachment['attachment_id']}")
+        self.ev.equal('receipt attachment HTTP',fetched.status_code,200)
+        self.ev.equal('receipt attachment bytes',fetched.content.hex(),doc.hex())
+        if self.sql:
+            linked_rows=self.query('SELECT TransId,FileData FROM dbo.TransactionAttachments WHERE AttachmentId=?',attachment['attachment_id'])
+            self.ev.equal('receipt attachment SQL link',linked_rows[0][0],linked)
+            self.ev.equal('receipt attachment SQL bytes',bytes(linked_rows[0][1]).hex(),doc.hex())
+        self.check('financial document attachment unchanged GL')
+        s=self.invoice('sales',self.invoice_body('sales',self.i1,40,150,'CREDIT'),'credit sale',[(ar,6000),(rev,-6000),(cogs,4400),(inv,-4400)],6000,4400)
+        self.stock(self.i1,{self.s1:160,self.s2:0},17600,110)
+        rbody=dict(original_invoice_id=s['invoice_id'],return_date=self.today,refund_type='CREDIT_NOTE',reason='UAT return',lines=[dict(original_line_id=s['lines'][0]['line_id'],quantity=10)])
+        r=self.item('/api/returns/sales',**rbody);self.ev.amount('sales return amount',r['net_total_base'],1500)
+        self.check('sales return',[(ret,1500),(ar,-1500),(inv,1100),(cogs,-1100)])
+        self.stock(self.i1,{self.s1:170,self.s2:0},18700,110)
+        self.call('POST','/api/returns/sales',status=400,json=dict(rbody,lines=[dict(original_line_id=s['lines'][0]['line_id'],quantity=31)]));self.check('over return rejected')
+        self.voucher('supplier payment','PAYMENT',ap,4000,[(ap,4000),(cash,-4000)],p)
+        self.voucher('customer receipt','RECEIPT',ar,2000,[(cash,2000),(ar,-2000)],s)
+        for party,party_id,expected in [('CUSTOMERS',self.cus['customer_id'],2500),('SUPPLIERS',self.sup['supplier_id'],8000)]:
+            age=self.get('/api/fin-reports/aging',party_type=party,as_of_date=self.today)
+            self.ev.amount(party+' aging',next(r['total'] for r in age['rows'] if r['party_id']==party_id),expected)
+        self.reports('core')
+        self.invoice('sales',self.invoice_body('sales',self.i1,5,150,'CASH',is_pos=True),'cash POS',[(cash,750),(rev,-750),(cogs,550),(inv,-550)],750,550)
+        self.stock(self.i1,{self.s1:165,self.s2:0},18150,110)
+        self.call('POST','/api/sales/invoices',status=400,json=self.invoice_body('sales',self.i1,166,150,'CASH'));self.check('negative stock rejected')
+        self.item('/api/ops/transactions',trans_type='TRANSFER',from_store_id=self.s1,to_store_id=self.s2,trans_date=self.today,lines=[dict(item_id=self.i1,unit_id=self.unit,quantity=20)])
+        self.check('transfer no net GL');self.stock(self.i1,{self.s1:145,self.s2:20},18150,110)
+        self.policies(mod_vat=True,vat_mode='EXCLUSIVE',default_vat_rate='15.0000')
+        pv=self.invoice('purchasing',self.invoice_body('purchasing',self.i2,10,100,'CREDIT'),'VAT purchase',[(inv,1000),(a['1107'],150),(ap,-1150)],1150)
+        pr=self.item('/api/returns/purchases',original_invoice_id=pv['invoice_id'],return_date=self.today,refund_type='DEBIT_NOTE',lines=[dict(original_line_id=pv['lines'][0]['line_id'],quantity=2)])
+        self.ev.amount('purchase return total',pr['net_total_base'],230);self.check('VAT purchase return',[(ap,230),(inv,-200),(a['1107'],-30)])
+        sv=self.invoice('sales',self.invoice_body('sales',self.i2,4,200,'CREDIT'),'VAT sale',[(ar,920),(rev,-800),(a['210401'],-120),(cogs,400),(inv,-400)],920,400)
+        sr=self.item('/api/returns/sales',original_invoice_id=sv['invoice_id'],return_date=self.today,refund_type='CREDIT_NOTE',lines=[dict(original_line_id=sv['lines'][0]['line_id'],quantity=1)])
+        self.ev.amount('VAT sales return total',sr['net_total_base'],230);self.check('VAT sales return',[(ret,200),(a['210401'],30),(ar,-230),(inv,100),(cogs,-100)])
+        self.stock(self.i2,{self.s1:5,self.s2:0},500,100)
+        vat=self.get('/api/vat/return',date_from=self.today,date_to=self.today)
+        for k,v in [('input_vat_base',120),('output_vat_base',90),('net_vat_payable_base',-30)]:self.ev.amount('VAT '+k,vat['net_position'][k],v)
+        self.ev.equal('VAT report reconciled',vat['gl_reconciliation']['is_reconciled'],True)
+        self.policies(mod_vat=False)
+        ch=self.voucher('incoming cheque','RECEIPT',ar,500,[(a['1103'],500),(ar,-500)],s,method='CHEQUE',cheque_no='UAT-CH1',cheque_due_date=self.today,cheque_bank_name='UAT Bank')
+        self.post(f"/api/treasury/cheques/{ch['cheque_id']}/clear",bank_account_id=self.bank['bank_account_id'],clear_date=self.today)
+        self.check('cheque cleared',[(bank,500),(a['1103'],-500)])
+        self.call('POST',f"/api/treasury/cheques/{ch['cheque_id']}/clear",status=400,json=dict(bank_account_id=self.bank['bank_account_id'],clear_date=self.today));self.check('double clear rejected')
+        asset=self.item('/api/assets',asset_name='UAT machine',purchase_date=self.today,depreciation_start_date=self.today,acquisition_cost_base=12000,salvage_value_base=1200,useful_life_months=12,post_acquisition_journal=True,credit_account_id=cash,branch_id=self.branch,cost_center_id=self.cc)
+        self.check('asset acquisition',[(a['1201'],12000),(cash,-12000)])
+        dep=self.post('/api/assets/depreciate',period_ym=self.today[:7],run_date=self.today,asset_id=asset['asset_id']);self.ev.amount('depreciation amount',dep['total_depreciation_base'],900)
+        self.check('depreciation',[(a['5205'],900),(a['1202'],-900)])
+        self.ev.equal('depreciation replay',self.post('/api/assets/depreciate',period_ym=self.today[:7],run_date=self.today,asset_id=asset['asset_id'])['posted_count'],0);self.check('depreciation replay unchanged')
+        disp=self.post(f"/api/assets/{asset['asset_id']}/dispose",disposal_date=self.today,proceeds_base=11200,debit_account_id=cash);self.ev.amount('disposal gain',disp['gain_or_loss_base'],100)
+        self.check('asset disposal',[(cash,11200),(a['1202'],900),(a['1201'],-12000),(a['4201'],-100)])
+        self.reports('before inventory count')
+        # Count actual stock, deliberately one shortage. Verify quantity and monetary posting.
+        session=self.item('/api/ops/annual-inventory',inventory_year=self.year,store_id=self.s2,inventory_date=self.today)
+        self.ev.equal('count fixture lines',len(session['lines']),1)
+        for ln in session['lines']:
+            self.call('PUT',f"/api/ops/annual-inventory/lines/{ln['inventory_line_id']}",json={'counted_quantity':19,'notes':'UAT shortage'})
+        self.item(f"/api/ops/annual-inventory/{session['inventory_id']}/review")
+        inv_id=session['inventory_id']
+        original=self.app.state.ops_svc._post_inventory_variance_journal
+        def fail_after(*args,**kwargs):
+            original(*args,**kwargs)
+            raise RuntimeError('injected count posting failure')
+        with patch.object(self.app.state.ops_svc,'_post_inventory_variance_journal',side_effect=fail_after):
+            self.call('POST',f'/api/ops/annual-inventory/{inv_id}/approve',status=500,json={'notes':'rollback test'})
+        self.check('inventory approval injected failure unchanged GL')
+        self.stock(self.i1,{self.s1:145,self.s2:20},18150,110)
+        self.ev.equal('inventory rollback leaves review',self.get(f'/api/ops/annual-inventory/{inv_id}')['item']['status'],'IN_REVIEW')
+        self.item(f'/api/ops/annual-inventory/{inv_id}/approve')
+        self.check('inventory shortage',[(cogs,110),(inv,-110)])
+        self.stock(self.i1,{self.s1:145,self.s2:19},18040,110)
+        self.reports('after inventory count')
+        # Independent approval maker/checker.
+        from fastapi.testclient import TestClient
+        pw=secrets.token_urlsafe(24)
+        uid=self.item('/api/master/users',username='uat_checker',full_name='UAT independent checker',password=pw,is_active=True)['user_id']
+        mat=self.get(f'/api/master/users/{uid}/permissions')['items']
+        for row in mat:
+            if row['screen_name'] in ('Dashboard','ApprovalsCenter','GeneralJournal'):row.update(can_view=True,can_edit=True)
+        self.call('PUT',f'/api/master/users/{uid}/permissions',json={'permissions':mat})
+        self.policies(mod_maker_checker=True,maker_checker_threshold='1000.0000')
+        body=self.journal_body('additional approved capital',[(cash,1000),(cap,-1000)])
+        draft=self.post('/api/gl/journals',**body);self.ev.equal('maker holds draft',draft['journal']['status'],'DRAFT');self.check('draft not posted')
+        rid=draft['approval_request']['request_id']
+        self.call('POST',f'/api/approvals/{rid}/approve',status=403,json={'decision_note':'self approval'});self.check('self approval rejected')
+        with TestClient(self.app) as checker:
+            self.call('POST','/api/auth/login',client=checker,json={'username':'uat_checker','password':pw})
+            self.call('POST',f'/api/approvals/{rid}/approve',client=checker,json={'decision_note':'independent approved'})
+        self.check('independent approval',[(cash,1000),(cap,-1000)])
+        self.policies(mod_maker_checker=False)
+        # Currency revaluation using a foreign monetary account balance; independent expected gain.
+        fx=next(x for x in self.get('/api/accounting/currencies')['items'] if not x['is_base'])
+        fxid=fx['currency_id'];rate=500
+        fs=self.invoice('sales',self.invoice_body('sales',self.i1,10,2,'CREDIT',currency_id=fxid,exchange_rate=500),'foreign credit sale',[(ar,10000),(rev,-10000),(cogs,1100),(inv,-1100)],10000,1100)
+        fv=self.voucher('foreign receipt at new rate','RECEIPT',ar,20,[(cash,11000),(ar,-10000),(a['4202'],-1000)],fs,currency_id=fxid,exchange_rate=550)
+        self.ev.amount('realized FX gain',fv['realized_fx_diff_base'],1000)
+        self.stock(self.i1,{self.s1:135,self.s2:19},16940,110)
+        self.reports('foreign settlement')
+        self.post('/api/gl/journals',request_id=str(uuid4()),journal_date=self.today,description='FX deposit',branch_id=self.branch,lines=[dict(account_id=bank,currency_id=fxid,exchange_rate=rate,debit_foreign=100),dict(account_id=cap,currency_id=fxid,exchange_rate=rate,credit_foreign=100)])
+        self.check('FX capital deposit',[(bank,50000),(cap,-50000)])
+        prev=self.get('/api/closing/fx-reval/preview',currency_id=fxid,reval_date=self.today,closing_rate=550,branch_id=self.branch)
+        self.ev.amount('FX independent gain preview',prev['total_gain_loss_base'],5000)
+        self.post('/api/closing/fx-reval/execute',currency_id=fxid,reval_date=self.today,closing_rate=550,branch_id=self.branch,auto_reverse=False)
+        self.check('FX revaluation',[(bank,5000),(a['4202'],-5000)])
+        pnl=self.reports('pre-close')
+        prev=self.get('/api/closing/year-end/preview',fiscal_year_id=self.fy);self.ev.amount('closing preview',prev['net_income_base'],pnl)
+        close_entries=[(aid,-amt) for aid,amt in self.expected.items() if amt and self.roots[aid] in ('REVENUE','EXPENSE')]+[(a['3103'],-pnl)]
+        self.post('/api/closing/year-end/execute',fiscal_year_id=self.fy,notes='UAT year close');self.check('year closing',close_entries);self.ev.amount('post-close income',self.reports('closed'),ZERO)
+        self.call('POST','/api/gl/journals',status=400,json=self.journal_body('blocked closed posting',[(cash,1),(cap,-1)]));self.check('closed period rejection')
+        self.call('POST','/api/closing/year-end/execute',status=400,json={'fiscal_year_id':self.fy});self.check('duplicate closing rejected')
+        if self.sql:
+            for table in ('PurchaseInvoices','SalesInvoices','SalesReturns','PurchaseReturns'):
+                rows=self.query(f'SELECT I.JournalId,I.StockTransId FROM dbo.{table} I LEFT JOIN dbo.JournalHeaders J ON J.JournalId=I.JournalId LEFT JOIN dbo.Transactions T ON T.TransId=I.StockTransId WHERE J.JournalId IS NULL OR T.TransId IS NULL')
+                self.ev.equal(table+' orphan journal/movement',len(rows),0)
+                dup=self.query(f'SELECT JournalId FROM dbo.{table} GROUP BY JournalId HAVING COUNT(*)>1')
+                self.ev.equal(table+' duplicate journal links',len(dup),0)
+            for item,expected_qty in ((self.i1,154),(self.i2,5)):
+                rows=self.query('''SELECT COALESCE(SUM(CASE WHEN T.TransType='IN' THEN L.BaseQuantity WHEN T.TransType='OUT' THEN -L.BaseQuantity ELSE 0 END),0) FROM dbo.TransactionLines L JOIN dbo.Transactions T ON T.TransId=L.TransId WHERE L.ItemId=? AND T.IsCancelled=0''',item)
+                self.ev.amount('independent movement total',rows[0][0],expected_qty)
+            self.ev.equal('negative stock rows',len(self.query('SELECT ItemId FROM dbo.StockBalances WHERE Quantity<0')),0)
+            self.ev.amount('inventory GL vs total valued item cost',self.expected[inv],self.query('SELECT SUM(CarryingValueBase) FROM dbo.ItemCosts')[0][0])
+
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--server');p.add_argument('--demo-rehearsal',action='store_true');p.add_argument('--evidence',required=True);args=p.parse_args()
+    if bool(args.server)==args.demo_rehearsal:p.error('Choose exactly one explicit isolated SQL server or Demo rehearsal')
+    ev=Evidence(args.evidence,'demo-rehearsal' if args.demo_rehearsal else 'real-sql')
+    try:
+        from app.config import AppSettings,SecurityStateStore
+        from app.db import DemoDataStore
+        from app.db_bootstrap import ensure_database_initialized
+        from app.provision_admin import provision
+        from app.main import create_app
+        from fastapi.testclient import TestClient
+        with tempfile.TemporaryDirectory() as td:
+            state=SecurityStateStore(Path(td)/'state.json')
+            if args.demo_rehearsal:
+                app=create_app(AppSettings(mode='demo'),DemoDataStore(),state);password='Admin@2026'
+            else:
+                import pyodbc
+                name='ERP_P23_LAB_'+uuid4().hex[:12];ev.data['database']=name
+                cfg=lab_config(args.server,name)
+                with closing(pyodbc.connect(replace(cfg.sql,database='master').build_connection_string(),autocommit=True)) as conn:verify_engine(conn)
+                ensure_database_initialized(cfg,install=True);password=secrets.token_urlsafe(24);provision(cfg,password)
+                app=create_app(settings=cfg,security_state=state)
+                ev.equal('real SQL schema ready',app.state.schema_ready,True)
+                with app.state.store._connect() as conn:verify_engine(conn,database=True)
+            with TestClient(app) as client:BusinessCycle(app,client,ev).run(password)
+        ev.data['status']='PASS'
+    except Exception as exc:
+        ev.data['error']=str(exc);raise
+    finally:ev.save()
+
+
+if __name__=='__main__':main()

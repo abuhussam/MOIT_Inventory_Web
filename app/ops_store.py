@@ -5,6 +5,8 @@ and full transactional DemoDataStore for instant preview and automated testing.
 """
 from __future__ import annotations
 from .posting_transaction import financial_operation, finish_sql_cursor
+from .amounts import decimal_value, quant, legacy_exact_number
+from decimal import Decimal
 
 import base64
 import datetime as dt
@@ -141,40 +143,39 @@ class OperationsService:
         if not (self._posting_svc and self._gl_svc and self._purchasing_svc):
             return None
         items_map = {int(i["item_id"]): i for i in self.master.list_items(include_inactive=True)}
-        dr_by_acc: Dict[int, float] = {}
-        cr_by_acc: Dict[int, float] = {}
+        dr_by_acc: Dict[int, Decimal] = {}
+        cr_by_acc: Dict[int, Decimal] = {}
 
-        # Shortage: DR Variance (Expense/COGS), CR Inventory Asset
-        for ln in shortage_lines:
-            iid = int(ln["item_id"])
-            qty = float(ln["quantity"])
-            wac = float(self._purchasing_svc.get_item_cost(iid).get("avg_cost_base") or 0.0)
-            val = round(qty * wac, 2)
-            if val <= 0:
-                continue
-            cat_id = items_map.get(iid, {}).get("category_id")
-            res = self._posting_svc.resolve_inventory_and_cogs_accounts(category_id=cat_id, store_id=int(store_id))
-            inv_acc = res.get("inventory", {}).get("account_id")
-            var_acc = res.get("variance", {}).get("account_id")
-            if inv_acc and var_acc:
-                dr_by_acc[int(var_acc)] = round(dr_by_acc.get(int(var_acc), 0.0) + val, 2)
-                cr_by_acc[int(inv_acc)] = round(cr_by_acc.get(int(inv_acc), 0.0) + val, 2)
-
-        # Surplus: DR Inventory Asset, CR Variance (Gain/Offset)
-        for ln in surplus_lines:
-            iid = int(ln["item_id"])
-            qty = float(ln["quantity"])
-            wac = float(self._purchasing_svc.get_item_cost(iid).get("avg_cost_base") or 0.0)
-            val = round(qty * wac, 2)
-            if val <= 0:
-                continue
-            cat_id = items_map.get(iid, {}).get("category_id")
-            res = self._posting_svc.resolve_inventory_and_cogs_accounts(category_id=cat_id, store_id=int(store_id))
-            inv_acc = res.get("inventory", {}).get("account_id")
-            var_acc = res.get("variance", {}).get("account_id")
-            if inv_acc and var_acc:
-                dr_by_acc[int(inv_acc)] = round(dr_by_acc.get(int(inv_acc), 0.0) + val, 2)
-                cr_by_acc[int(var_acc)] = round(cr_by_acc.get(int(var_acc), 0.0) + val, 2)
+        # The stock movement and its valuation belong to one posting transaction.
+        # Legacy unvalued stock stays unvalued; never invent a cost for it.
+        for lines, sign in ((shortage_lines, -1), (surplus_lines, 1)):
+            for ln in lines:
+                iid = int(ln["item_id"])
+                qty = quant(ln["quantity"], 3)
+                if qty <= 0:
+                    continue
+                cost = self._purchasing_svc.get_item_cost(iid)
+                old_qty = quant(cost["total_qty_on_hand"])
+                old_value = quant(cost["carrying_value_base"])
+                wac = quant(cost["avg_cost_base"], 6)
+                if not old_qty and not old_value and not wac:
+                    continue
+                delta = qty * sign
+                if old_qty + delta < 0:
+                    raise ValueError("كمية الجرد تتجاوز رصيد المخزون المقيم؛ يلزم تسوية الرصيد الافتتاحي أولاً.")
+                val = old_value if sign < 0 and qty == old_qty else quant(qty * wac)
+                if val < 0 or (sign < 0 and val > old_value):
+                    raise ValueError("تسوية الجرد غير مطابقة لقيمة المخزون.")
+                res = self._posting_svc.resolve_inventory_and_cogs_accounts(category_id=items_map.get(iid, {}).get("category_id"), store_id=int(store_id))
+                inv_acc = res.get("inventory", {}).get("account_id")
+                var_acc = res.get("variance", {}).get("account_id")
+                if val and (not inv_acc or not var_acc):
+                    raise ValueError("لم يتم تهيئة حسابات تسوية الجرد.")
+                self._purchasing_svc._update_item_wac(iid, legacy_exact_number(delta), legacy_exact_number(val * sign), cost["last_purchase_cost_base"])
+                if val:
+                    dr, cr = (var_acc, inv_acc) if sign < 0 else (inv_acc, var_acc)
+                    dr_by_acc[int(dr)] = quant(dr_by_acc.get(int(dr), Decimal(0)) + val)
+                    cr_by_acc[int(cr)] = quant(cr_by_acc.get(int(cr), Decimal(0)) + val)
 
         if not dr_by_acc or not cr_by_acc:
             return None
@@ -1413,18 +1414,41 @@ class OperationsService:
             return self.get_annual_session_detail(inventory_id)
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
+        variance = None
         with sql_store._connect() as conn:
             cur = conn.cursor()
             if action == "review":
                 cur.execute("EXEC dbo.usp_AnnualInventory_SendToReview @InventoryId=?, @UserId=?;", (inventory_id, actor_id))
+                finish_sql_cursor(cur)
             elif action == "approve":
+                # The legacy procedure computes deltas from the current stock under
+                # the outer SERIALIZABLE posting transaction, not from stale counts.
                 cur.execute("EXEC dbo.usp_AnnualInventory_ApproveAndClose @InventoryId=?, @UserId=?, @CloseNotes=?;", (inventory_id, actor_id, notes or None))
+                finish_sql_cursor(cur)
+                cur = conn.cursor()
+                cur.execute("SELECT InventoryNo, StoreId, CONVERT(nvarchar(10),InventoryDate,23) FROM dbo.AnnualInventorySessions WHERE InventoryId=?", (inventory_id,))
+                header = cur.fetchone()
+                finish_sql_cursor(cur)
+                if not header:
+                    raise KeyError("جلسة الجرد غير موجودة.")
+                cur = conn.cursor()
+                cur.execute("SELECT ItemId, UnitId, AdjustmentQuantity FROM dbo.AnnualInventoryLines WHERE InventoryId=? AND AdjustmentQuantity<>0", (inventory_id,))
+                changes = cur.fetchall()
+                finish_sql_cursor(cur)
+                surplus = [{"item_id": int(i), "unit_id": int(u), "quantity": float(q)} for i,u,q in changes if q>0]
+                shortage = [{"item_id": int(i), "unit_id": int(u), "quantity": float(-q)} for i,u,q in changes if q<0]
+                variance = self._post_inventory_variance_journal(inventory_id, str(header[0]), int(header[1]), str(header[2]), surplus, shortage, actor_id)
             elif action == "cancel":
                 cur.execute("EXEC dbo.usp_AnnualInventory_Cancel @InventoryId=?, @CancelReason=?, @UserId=?;", (inventory_id, notes or "إلغاء من الويب", actor_id))
+                finish_sql_cursor(cur)
             else:
                 raise ValueError("إجراء غير معروف.")
             conn.commit()
-        return self.get_annual_session_detail(inventory_id)
+        detail = self.get_annual_session_detail(inventory_id)
+        if variance:
+            detail["variance_journal_id"] = variance["journal_id"]
+            detail["variance_journal_no"] = variance["journal_no"]
+        return detail
 
     # ------------------------------------------------------------------ #
     # v11.0 MOBILE BARCODE LOOKUP & ATOMIC SCAN-INCREMENT INVENTORY

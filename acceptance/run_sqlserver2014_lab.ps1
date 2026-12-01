@@ -27,4 +27,9 @@ finally:
     if ($LASTEXITCODE -ne 0) { throw 'Financial transaction lab failed.' }
     python acceptance/sql_archive_lab.py --server $Server
     if ($LASTEXITCODE -ne 0) { throw 'Archive authorization lab failed.' }
+    New-Item -ItemType Directory -Force -Path 'sql-evidence' | Out-Null
+    foreach ($cycle in 1,2) {
+        python acceptance/sql_business_lab.py --server $Server --evidence "sql-evidence/business-cycle-$cycle.json"
+        if ($LASTEXITCODE -ne 0) { throw "Business simulation $cycle failed." }
+    }
 } finally { Remove-Item Env:MOIT_LAB_SERVER,Env:MOIT_SQL_LAB_KIND,Env:MOIT_INV_MODE -ErrorAction SilentlyContinue }

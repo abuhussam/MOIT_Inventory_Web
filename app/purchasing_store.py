@@ -13,7 +13,7 @@ Enforces strict accounting & inventory invariants in both SQL Server & Demo Mode
     then posts Reversal Journal via GeneralLedgerService, then marks invoice CANCELLED.
 """
 from __future__ import annotations
-from .posting_transaction import financial_operation
+from .posting_transaction import financial_operation, finish_sql_cursor
 from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value
 
 import datetime as dt
@@ -345,6 +345,7 @@ class PurchasingService:
             cur = active_conn.cursor()
             cur.execute(f"SELECT AvgCostBase, LastPurchaseCostBase, TotalQtyOnHand, CarryingValueBase FROM dbo.ItemCosts{hint} WHERE ItemId = ?;", (int(item_id),))
             r = cur.fetchone()
+            finish_sql_cursor(cur)
             if r:
                 return {"carrying_value_base": float(r[3]) if r[3] is not None else product(r[0],r[2]), "avg_cost_base": float(r[0]), "last_purchase_cost_base": float(r[1]), "total_qty_on_hand": float(r[2])}
             return {"carrying_value_base": 0.0, "avg_cost_base": 0.0, "last_purchase_cost_base": 0.0, "total_qty_on_hand": 0.0}
@@ -393,6 +394,7 @@ class PurchasingService:
                 """,
                 (int(item_id), new_value, new_wac, round(effective_unit_cost, 6), new_qty, int(item_id), int(item_id), new_value, new_wac, round(effective_unit_cost, 6), new_qty),
             )
+            finish_sql_cursor(cur)
             if owns_conn:
                 active_conn.commit()
         except Exception:

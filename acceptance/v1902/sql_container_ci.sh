@@ -42,3 +42,7 @@ python acceptance/sql_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidenc
 python acceptance/sql_financial_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/financial.log
 
 python acceptance/sql_archive_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/archive.log
+# Two independent, fresh databases; no reuse of financial state between cycles.
+for cycle in 1 2; do
+  python acceptance/sql_business_lab.py --server tcp:127.0.0.1,14333 --evidence "sql-evidence/business-cycle-${cycle}.json" 2>&1 | tee "sql-evidence/business-cycle-${cycle}.log"
+done
