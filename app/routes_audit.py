@@ -11,7 +11,7 @@ from .security import build_content_disposition
 
 
 def _enforce_audit_view(permissions: Dict[str, Dict[str, Any]]) -> None:
-    if not (has_permission(permissions, "Users", "view") or has_permission(permissions, "Reports", "view")):
+    if not has_permission(permissions, "AuditLog", "view"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="ليس لديك صلاحية استعراض سجل التدقيق الأمني الشامل.",
@@ -64,7 +64,7 @@ def build_audit_router(svc: AuditService, get_current_session: Callable) -> APIR
         session=Depends(get_current_session),
     ) -> Response:
         _enforce_audit_view(session.permissions)
-        if not (has_permission(session.permissions, "Users", "print") or has_permission(session.permissions, "Reports", "print")):
+        if not has_permission(session.permissions, "AuditLog", "print"):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="ليس لديك صلاحية تصدير سجل التدقيق الأمني إلى Excel.",

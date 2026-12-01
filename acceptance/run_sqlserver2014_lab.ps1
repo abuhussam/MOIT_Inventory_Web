@@ -4,6 +4,8 @@ param([Parameter(Mandatory=$true)][string]$Server,
 $ErrorActionPreference = 'Stop'
 if (!$ConfirmIsolatedLab) { throw 'Dedicated isolated lab confirmation required.' }
 $env:MOIT_LAB_SERVER = $Server
+$env:MOIT_SQL_LAB_KIND = "windows2014"
+$env:MOIT_INV_MODE = "demo"
 try {
     $probe = @'
 import os, pyodbc
@@ -23,4 +25,4 @@ finally:
     if ($LASTEXITCODE -ne 0) { throw 'Install/upgrade/restore lab failed.' }
     python acceptance/sql_financial_lab.py --server $Server
     if ($LASTEXITCODE -ne 0) { throw 'Financial transaction lab failed.' }
-} finally { Remove-Item Env:MOIT_LAB_SERVER -ErrorAction SilentlyContinue }
+} finally { Remove-Item Env:MOIT_LAB_SERVER,Env:MOIT_SQL_LAB_KIND,Env:MOIT_INV_MODE -ErrorAction SilentlyContinue }

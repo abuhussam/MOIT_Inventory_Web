@@ -449,8 +449,8 @@ class ArchiveDmsService:
                 (new_id, file_name, ext, file_bytes, len(file_bytes), actor_id),
             )
             new_fid = int(cur.fetchone()[0])
+            cur.execute("INSERT INTO dbo.ArchiveDocumentAudit (DocumentId, ActionType, ActionDescription, PerformedBy, PerformedAt) VALUES (?, ?, ?, ?, GETDATE());", (new_id, "CREATED", "أرشفة وثيقة", actor_id))
             conn.commit()
-        self._log_archive_audit(new_id, "CREATED", f"أرشفة وثيقة {doc_no}: {title}", actor_id)
         return {"document_id": new_id, "document_no": doc_no, "file_id": new_fid, "is_protected": bool(ph)}
 
     def get_document_file(self, file_id: int, password: str, can_view_secret: bool, actor_id: int, *, authorize_only=False, grant=None):
@@ -553,8 +553,8 @@ class ArchiveDmsService:
             acl.require_folder(target_folder_id, 'add')
             cur = conn.cursor()
             cur.execute("EXEC dbo.usp_Archive_MoveDocumentToFolder @DocumentId=?, @FolderId=?, @UserId=?;", (document_id, target_folder_id, actor_id))
+            cur.execute("INSERT INTO dbo.ArchiveDocumentAudit (DocumentId, ActionType, ActionDescription, PerformedBy, PerformedAt) VALUES (?, ?, ?, ?, GETDATE());", (document_id, "MOVED", "نقل وثيقة", actor_id))
             conn.commit()
-        self._log_archive_audit(document_id, "MOVED", f"نقل الوثيقة {document_id} إلى المجلد {target_folder_id}", actor_id)
 
     def set_folder_password(self, folder_id: int, new_password: Optional[str], actor_id: int) -> bool:
         ph, ps = create_archive_password_hash(new_password) if (new_password and new_password.strip()) else ("", "")
@@ -572,6 +572,7 @@ class ArchiveDmsService:
             ArchiveACL(self.store, actor_id, conn).require_folder(folder_id, 'edit')
             cur = conn.cursor()
             cur.execute("UPDATE dbo.ArchiveFolders SET PasswordHash=?, PasswordSalt=?, UpdatedBy=?, UpdatedAt=GETDATE() WHERE FolderId=?;", (ph or None, ps or None, actor_id, folder_id))
+            self.store.write_audit_log("ArchiveFolders", folder_id, "PASSWORD", "تحديث/إزالة كلمة مرور مجلد", actor_id, conn=conn)
             conn.commit()
         return bool(ph)
 
@@ -591,8 +592,8 @@ class ArchiveDmsService:
             ArchiveACL(self.store, actor_id, conn).require_document(document_id, 'edit')
             cur = conn.cursor()
             cur.execute("UPDATE dbo.ArchiveDocuments SET DocumentPasswordHash=?, DocumentPasswordSalt=?, UpdatedBy=?, UpdatedAt=GETDATE() WHERE DocumentId=?;", (ph or None, ps or None, actor_id, document_id))
+            cur.execute("INSERT INTO dbo.ArchiveDocumentAudit (DocumentId, ActionType, ActionDescription, PerformedBy, PerformedAt) VALUES (?, ?, ?, ?, GETDATE());", (document_id, "PASSWORD", "تحديث/إزالة كلمة مرور الوثيقة", actor_id))
             conn.commit()
-        self._log_archive_audit(document_id, "PASSWORD", "تحديث/إزالة كلمة مرور الوثيقة", actor_id)
         return bool(ph)
 
     def list_folder_group_permissions(self, folder_id: int) -> List[Dict[str, Any]]:

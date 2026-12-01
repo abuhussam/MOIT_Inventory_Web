@@ -8470,7 +8470,7 @@ GO
 /* ============================================================
    Seed / update default admin user
    Username: admin
-   Password: 123456
+   Account disabled pending explicit local provisioning
    Hash algorithm used by the C# project:
    Rfc2898DeriveBytes / PBKDF2-HMACSHA1, 10000 iterations, 32 bytes
    ============================================================ */
@@ -8478,18 +8478,11 @@ USE [LocalInventoryDB]
 GO
 
 DECLARE @AdminUserId INT;
-DECLARE @PasswordSalt NVARCHAR(100) = N'ABEiM0RVZneImaq7zN3u/w==';
-DECLARE @PasswordHash NVARCHAR(256) = N'mXzUZnnUMX8ifHcO2/nBHOPxNcq9K7PYu6I0AThukdM=';
+DECLARE @PasswordSalt NVARCHAR(100) = NULL;
+DECLARE @PasswordHash NVARCHAR(256) = N'!MOIT_UNPROVISIONED!';
 
 IF EXISTS (SELECT 1 FROM dbo.Users WHERE Username = N'admin')
 BEGIN
-    UPDATE dbo.Users
-    SET
-        PasswordHash = @PasswordHash,
-        PasswordSalt = @PasswordSalt,
-        FullName = N'مدير النظام',
-        IsActive = 1
-    WHERE Username = N'admin';
 
     SELECT @AdminUserId = UserId
     FROM dbo.Users
@@ -8512,7 +8505,7 @@ BEGIN
         @PasswordHash,
         @PasswordSalt,
         N'مدير النظام',
-        1,
+        0,
         GETDATE()
     );
 
@@ -8568,7 +8561,7 @@ FROM dbo.Users
 WHERE UserId = @AdminUserId;
 GO
 
-PRINT N'Default admin user has been created or updated. Username=admin Password=123456';
+PRINT N'Admin seed is disabled until explicitly provisioned; existing credentials unchanged';
 GO
 
 
@@ -9403,25 +9396,18 @@ GO
 /* ============================================================
    FINAL ADMIN USER + ALL PERMISSIONS
    Username: admin
-   Password: 123456
+   Account disabled pending explicit local provisioning
    Ensures the administrator has all old and new permissions.
    ============================================================ */
 USE [LocalInventoryDB]
 GO
 
 DECLARE @FinalAdminUserId INT;
-DECLARE @FinalPasswordSalt NVARCHAR(100) = N'ABEiM0RVZneImaq7zN3u/w==';
-DECLARE @FinalPasswordHash NVARCHAR(256) = N'mXzUZnnUMX8ifHcO2/nBHOPxNcq9K7PYu6I0AThukdM=';
+DECLARE @FinalPasswordSalt NVARCHAR(100) = NULL;
+DECLARE @FinalPasswordHash NVARCHAR(256) = N'!MOIT_UNPROVISIONED!';
 
 IF EXISTS (SELECT 1 FROM dbo.Users WHERE Username = N'admin')
 BEGIN
-    UPDATE dbo.Users
-    SET
-        PasswordHash = @FinalPasswordHash,
-        PasswordSalt = @FinalPasswordSalt,
-        FullName = N'مدير النظام',
-        IsActive = 1
-    WHERE Username = N'admin';
 
     SELECT @FinalAdminUserId = UserId FROM dbo.Users WHERE Username = N'admin';
 END
@@ -9442,7 +9428,7 @@ BEGIN
         @FinalPasswordHash,
         @FinalPasswordSalt,
         N'مدير النظام',
-        1,
+        0,
         GETDATE()
     );
 
@@ -9502,7 +9488,7 @@ FROM dbo.Users
 WHERE UserId = @FinalAdminUserId;
 GO
 
-PRINT N'FINAL FULL DATABASE SCRIPT completed. Admin user: admin / 123456';
+PRINT N'FINAL FULL DATABASE SCRIPT completed; provision admin locally if new';
 GO
 
 /* ===== BEGIN Advanced summary item/category/store filters ===== */

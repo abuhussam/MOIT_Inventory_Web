@@ -10,6 +10,7 @@ from app.config import AppSettings, SqlServerConfig, BASE_DIR
 from app.db_bootstrap import BASE_INSTALL, MIGRATIONS, _execute_file, ensure_database_initialized
 from app.db import SqlServerDataStore
 from app.backup_store import BackupRestoreService
+from acceptance.lab_settings import lab_config, verify_engine
 
 
 def require(condition, message):
@@ -22,11 +23,13 @@ def run(server):
     # All destinations are generated here. No production database name is accepted.
     prefix = "ERP_P1_LAB_" + uuid4().hex[:12]
     def config(suffix):
-        return AppSettings(mode="sqlserver", sql=SqlServerConfig(server=server, database=prefix+"_"+suffix))
+        return lab_config(server, prefix+"_"+suffix)
     def connection(cfg, database):
         return pyodbc.connect(replace(cfg.sql, database=database).build_connection_string(), autocommit=True)
 
     fresh = config("Fresh")
+    with connection(fresh, "master") as db:
+        verify_engine(db)
     result = ensure_database_initialized(fresh, install=True)
     require(result["status"] == "initialized_fresh", "fresh install")
     ensure_database_initialized(fresh)
@@ -34,7 +37,7 @@ def run(server):
 
     with connection(fresh, fresh.sql.database) as db:
         cur = db.cursor()
-        require(cur.execute("SELECT compatibility_level FROM sys.databases WHERE name=DB_NAME()").fetchone()[0] == 120, "compatibility 120")
+        verify_engine(db, database=True)
         cur.execute("CREATE TABLE dbo.PhaseOneLabMarker (Marker int NOT NULL)")
         cur.execute("INSERT dbo.PhaseOneLabMarker VALUES (11)")
     service = BackupRestoreService(fresh, SqlServerDataStore(fresh))

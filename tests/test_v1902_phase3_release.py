@@ -27,7 +27,7 @@ class ReleaseContracts(unittest.TestCase):
         self.assertEqual(h['version'], __version__)
         self.assertEqual(h['release_checkpoint'], 'v'+__version__)
         version = h['asset_version']
-        self.assertRegex(version, r'^19\.0\.2-rc1-[a-f0-9]{16}$')
+        self.assertRegex(version, r'^19\.0\.2-rc2-[a-f0-9]{16}$')
         self.login()
         for page in ('/', '/login'):
             r = self.client.get(page)

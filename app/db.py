@@ -177,11 +177,6 @@ class SqlServerDataStore(DataStore):
             }
 
     def get_active_user_by_id(self, user_id: int) -> Optional[Dict[str, Any]]:
-        import time as _t
-        _now = _t.monotonic()
-        _hit = self._sess_cache.get(int(user_id))
-        if _hit and (_now - _hit[0]) < 5.0:
-            return dict(_hit[1]) if _hit[1] else None
         sql = """
         SELECT TOP 1 UserId, Username, FullName, PasswordHash, PasswordSalt
         FROM dbo.Users
@@ -200,7 +195,6 @@ class SqlServerDataStore(DataStore):
                 "password_hash": str(row[3] or ""),
                 "password_salt": str(row[4] or ""),
             }
-            self._sess_cache[int(user_id)] = (_now, _res)
             return dict(_res)
 
     def invalidate_user_cache(self, user_id: Optional[int] = None) -> None:
@@ -226,11 +220,6 @@ class SqlServerDataStore(DataStore):
             return affected > 0
 
     def get_user_permissions(self, user_id: int) -> Dict[str, Dict[str, bool]]:
-        import time as _t
-        _now = _t.monotonic()
-        _hit = self._perm_cache.get(int(user_id))
-        if _hit and (_now - _hit[0]) < 5.0:
-            return dict(_hit[1])
         sql = """
         SELECT ScreenName, CanView, CanAdd, CanEdit, CanDelete, CanPrint
         FROM dbo.UserPermissions
@@ -250,7 +239,6 @@ class SqlServerDataStore(DataStore):
                     "can_delete": bool(row[4]),
                     "can_print": bool(row[5]),
                 }
-        self._perm_cache[int(user_id)] = (_now, perms)
         return dict(perms)
 
     def write_audit_log(
@@ -440,8 +428,8 @@ class DemoDataStore(DataStore):
         super().__setattr__(name, value)
 
     def __init__(self) -> None:
-        admin_hash, admin_salt = create_user_password_hash("Admin@2026")
-        clerk_hash, clerk_salt = create_user_password_hash("Clerk@2026")
+        admin_hash, admin_salt = create_user_password_hash("Admin@2026", modern=False)
+        clerk_hash, clerk_salt = create_user_password_hash("Clerk@2026", modern=False)
 
         self.users: Dict[int, Dict[str, Any]] = {
             1: {

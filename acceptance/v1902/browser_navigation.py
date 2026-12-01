@@ -43,7 +43,7 @@ with (OUT/'server.log').open('w', encoding='utf-8') as log:
                         page.locator('#submitBtn').click()
                         page.wait_for_function('typeof window.moitNavigateToScreen === "function"')
                         catalog = page.evaluate("async()=> (await (await fetch('/api/system/screens')).json()).screens")
-                        screens = [s['screen_name'] for s in catalog if s['nav_visible']] + ['AuditLog']
+                        screens = list(dict.fromkeys(s['screen_name'] for s in catalog if s['nav_visible']))
                         page.locator('#themeToggle').click()
                         themes = page.locator('[data-theme-id]').evaluate_all('(els)=>els.map(e=>e.dataset.themeId)')
                         page.locator('#themeToggle').click()

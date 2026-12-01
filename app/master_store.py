@@ -934,10 +934,10 @@ class MasterDataService:
         if not user_id:
             if not password:
                 raise ValueError("كلمة المرور مطلوبة عند إنشاء مستخدم جديد.")
-            validate_password_policy(password)
+            validate_password_policy(password, minimum=4 if self.is_demo else 12)
             p_hash, p_salt = create_user_password_hash(password)
         elif password:
-            validate_password_policy(password)
+            validate_password_policy(password, minimum=4 if self.is_demo else 12)
             p_hash, p_salt = create_user_password_hash(password)
 
         if self.is_demo:
@@ -972,16 +972,16 @@ class MasterDataService:
                     cur.execute("UPDATE dbo.Users SET Username=?, FullName=?, IsActive=?, PasswordHash=?, PasswordSalt=? WHERE UserId=?;", (uname, fname, 1 if is_active else 0, p_hash, p_salt, user_id))
                 else:
                     cur.execute("UPDATE dbo.Users SET Username=?, FullName=?, IsActive=? WHERE UserId=?;", (uname, fname, 1 if is_active else 0, user_id))
+                self.store.write_audit_log("Users", user_id, "EDIT", f"تعديل بيانات المستخدم: {uname}", actor_id, conn=conn)
                 conn.commit()
-                self.store.write_audit_log("Users", user_id, "EDIT", f"تعديل بيانات المستخدم: {uname}", actor_id)
                 return {"user_id": user_id, "username": uname, "full_name": fname, "is_active": bool(is_active)}
             cur.execute(
                 "INSERT INTO dbo.Users (Username, PasswordHash, PasswordSalt, FullName, IsActive) OUTPUT INSERTED.UserId VALUES (?, ?, ?, ?, ?);",
                 (uname, p_hash, p_salt, fname, 1 if is_active else 0),
             )
             new_id = int(cur.fetchone()[0])
+            self.store.write_audit_log("Users", new_id, "ADD", f"إنشاء مستخدم جديد: {uname}", actor_id, conn=conn)
             conn.commit()
-        self.store.write_audit_log("Users", new_id, "ADD", f"إنشاء مستخدم جديد: {uname}", actor_id)
         return {"user_id": new_id, "username": uname, "full_name": fname, "is_active": bool(is_active)}
 
     def get_user_permissions_matrix(self, user_id: int) -> List[Dict[str, Any]]:
@@ -1034,5 +1034,5 @@ class MasterDataService:
                         "INSERT INTO dbo.UserPermissions (UserId, ScreenName, CanView, CanAdd, CanEdit, CanDelete, CanPrint) VALUES (?, ?, ?, ?, ?, ?, ?);",
                         (user_id, sname, int(p["can_view"]), int(p["can_add"]), int(p["can_edit"]), int(p["can_delete"]), int(p["can_print"])),
                     )
+            self.store.write_audit_log("UserPermissions", user_id, "EDIT", f"تحديث مصفوفة الصلاحيات للمستخدم رقم {user_id}", actor_id, conn=conn)
             conn.commit()
-        self.store.write_audit_log("UserPermissions", user_id, "EDIT", f"تحديث مصفوفة الصلاحيات للمستخدم رقم {user_id}", actor_id)

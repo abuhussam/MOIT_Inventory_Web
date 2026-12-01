@@ -101,7 +101,7 @@ class TestV181ForensicRemediation(unittest.TestCase):
         self.assertEqual(str(_d4("0.1") + _d4("0.2")), "0.3000")
         self.assertEqual(str(_d4("100.00005")), "100.0001")
 
-    def test_f11_https_forwarded_proto_sets_secure_cookie(self) -> None:
+    def test_f11_https_secure_cookie_requires_trusted_transport(self) -> None:
         app = create_app(AppSettings(mode="demo", cookie_secure=False))
         with TestClient(app) as client:
             r = client.post(
@@ -111,7 +111,15 @@ class TestV181ForensicRemediation(unittest.TestCase):
             )
             self.assertEqual(r.status_code, 200)
             set_cookie = r.headers.get("set-cookie", "")
-            self.assertIn("Secure", set_cookie)
+            self.assertNotIn("; Secure", set_cookie)
+        with TestClient(app, base_url="https://testserver") as client:
+            r = client.post("/api/auth/login", json={"username":"admin","password":"Admin@2026"})
+            self.assertEqual(r.status_code,200)
+            self.assertIn("; Secure",r.headers["set-cookie"])
+        with TestClient(create_app(AppSettings(mode="demo",cookie_secure=True))) as client:
+            r = client.post("/api/auth/login",json={"username":"admin","password":"Admin@2026"})
+            self.assertEqual(r.status_code,200)
+            self.assertIn("; Secure",r.headers["set-cookie"])
 
 
 if __name__ == "__main__":

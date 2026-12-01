@@ -18,19 +18,22 @@ from typing import Any, Dict, Optional, Tuple
 USER_SALT_SIZE = 16
 USER_HASH_SIZE = 32
 USER_ITERATIONS = 10_000
+MODERN_USER_ITERATIONS = 600_000
+MODERN_PREFIX = "pbkdf2-sha256$600000$"
+UNPROVISIONED = "!MOIT_UNPROVISIONED!"
 
 ARCHIVE_SALT_SIZE = 16
 ARCHIVE_HASH_SIZE = 32
 ARCHIVE_ITERATIONS = 100_000
 
 
-def create_user_password_hash(password: str) -> Tuple[str, str]:
-    """Returns (password_hash_b64, password_salt_b64) byte-compatible with C# PasswordHasher."""
+def create_user_password_hash(password: str, *, modern: bool = True) -> Tuple[str, str]:
+    """Modern tagged hash; legacy format is reserved for synthetic Demo seeds."""
     if password is None:
         raise ValueError("كلمة المرور مطلوبة.")
     salt = secrets.token_bytes(USER_SALT_SIZE)
-    dk = hashlib.pbkdf2_hmac("sha1", password.encode("utf-8"), salt, USER_ITERATIONS, dklen=USER_HASH_SIZE)
-    return base64.b64encode(dk).decode("ascii"), base64.b64encode(salt).decode("ascii")
+    dk = hashlib.pbkdf2_hmac("sha256" if modern else "sha1", password.encode("utf-8"), salt, MODERN_USER_ITERATIONS if modern else USER_ITERATIONS, dklen=USER_HASH_SIZE)
+    return (MODERN_PREFIX if modern else "") + base64.b64encode(dk).decode("ascii"), base64.b64encode(salt).decode("ascii")
 
 
 def verify_user_password(password: str, stored_hash: Optional[str], stored_salt: Optional[str]) -> Tuple[bool, bool]:
@@ -38,22 +41,28 @@ def verify_user_password(password: str, stored_hash: Optional[str], stored_salt:
 
     Returns (is_valid, needs_legacy_upgrade).
     """
-    if not password or not stored_hash:
+    if not password or not stored_hash or stored_hash == UNPROVISIONED:
         return False, False
 
     # Legacy fallback matching PasswordHasher.cs when PasswordSalt is NULL/empty
     if not stored_salt:
+        if stored_hash.startswith(MODERN_PREFIX):
+            return False, False
         matched = hmac.compare_digest(password.encode("utf-8"), stored_hash.encode("utf-8"))
         return matched, matched
 
+    modern = stored_hash.startswith(MODERN_PREFIX)
     try:
         salt = base64.b64decode(stored_salt, validate=True)
-        expected = base64.b64decode(stored_hash, validate=True)
+        expected = base64.b64decode(stored_hash[len(MODERN_PREFIX):] if modern else stored_hash, validate=True)
     except Exception:
         return False, False
 
-    actual = hashlib.pbkdf2_hmac("sha1", password.encode("utf-8"), salt, USER_ITERATIONS, dklen=USER_HASH_SIZE)
-    return hmac.compare_digest(expected, actual), False
+    if len(salt) != USER_SALT_SIZE or len(expected) != USER_HASH_SIZE:
+        return False, False
+    actual = hashlib.pbkdf2_hmac("sha256" if modern else "sha1", password.encode("utf-8"), salt, MODERN_USER_ITERATIONS if modern else USER_ITERATIONS, dklen=USER_HASH_SIZE)
+    matched = hmac.compare_digest(expected, actual)
+    return matched, matched and not modern
 
 
 def create_archive_password_hash(password: str) -> Tuple[str, str]:
@@ -78,10 +87,10 @@ def verify_archive_password(password: str, stored_hash: Optional[str], stored_sa
     return hmac.compare_digest(expected, actual)
 
 
-def validate_password_policy(password: str) -> None:
+def validate_password_policy(password: str, *, minimum: int = 4) -> None:
     """Matches UsersRepository.ValidatePasswordPolicy minimum hygiene rules."""
-    if not password or len(password.strip()) < 4:
-        raise ValueError("يجب ألا تقل كلمة المرور عن 4 أحرف.")
+    if not password or len(password.strip()) < minimum:
+        raise ValueError(f"يجب ألا تقل كلمة المرور عن {minimum} أحرف.")
     if len(password) > 128:
         raise ValueError("كلمة المرور طويلة جداً.")
 

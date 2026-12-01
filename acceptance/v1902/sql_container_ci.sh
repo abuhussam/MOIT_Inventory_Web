@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Run only on an ephemeral Linux GitHub-hosted runner, never on an internal host.
+test "${GITHUB_ACTIONS:-}" = true
+test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+export MOIT_SQL_LAB_KIND=container2022 MOIT_INV_MODE=demo
+export MOIT_SQL_LAB_PASSWORD="Aa1_$(python -c 'import secrets; print(secrets.token_hex(24))')"
+echo "::add-mask::$MOIT_SQL_LAB_PASSWORD"
+export MSSQL_SA_PASSWORD="$MOIT_SQL_LAB_PASSWORD"
+name="moit-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+mkdir -p backups sql-evidence
+chmod 0777 backups
+cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; unset MSSQL_SA_PASSWORD MOIT_SQL_LAB_PASSWORD; }
+trap cleanup EXIT
+# Resolve the official image to an immutable digest for this run; record it for replay.
+docker pull mcr.microsoft.com/mssql/server:2022-latest
+image=$(docker image inspect mcr.microsoft.com/mssql/server:2022-latest --format '{{index .RepoDigests 0}}')
+case "$image" in mcr.microsoft.com/mssql/server@sha256:*) ;; *) exit 1;; esac
+printf '%s\n' "$image" > sql-evidence/image.txt
+docker run -d --name "$name" -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD \
+  -p 127.0.0.1:14333:1433 -v "$PWD/backups:$PWD/backups" "$image" >/dev/null
+python - <<'PY'
+import os,time,pyodbc
+from dataclasses import replace
+from acceptance.lab_settings import lab_config,verify_engine
+cfg=lab_config('tcp:127.0.0.1,14333','ERP_P1_LAB_abcdef012345_Fresh')
+for _ in range(60):
+    try:
+        conn=pyodbc.connect(replace(cfg.sql,database='master',timeout_seconds=2).build_connection_string(),autocommit=True)
+    except pyodbc.Error:
+        time.sleep(2)
+        continue
+    try:
+        verify_engine(conn)
+    finally:
+        conn.close()
+    break
+else:
+    raise RuntimeError('SQL readiness timeout')
+PY
+python acceptance/sql_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/install-upgrade-restore.log
+python acceptance/sql_financial_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/financial.log

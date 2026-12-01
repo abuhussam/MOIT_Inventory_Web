@@ -68,19 +68,20 @@ class TestV1901RC3Sql2014UiPerf(unittest.TestCase):
         c3.close()
         c3._conn.close.assert_called_once()
 
-    def test_03_sql_session_and_permission_cache_ttl_and_invalidation(self):
+    def test_03_sql_session_and_permission_reads_reflect_cross_worker_revocation(self):
         store = SqlServerDataStore(AppSettings())
         connect_calls = {"n": 0}
+        database = {"active": True, "view": True}
 
         class _MockCur:
             def execute(self, sql, params=()):
                 self._sql = sql
 
             def fetchone(self):
-                return (1, "admin", "مدير النظام", "hash", "salt")
+                return (1, "admin", "مدير النظام", "hash", "salt") if database["active"] else None
 
             def fetchall(self):
-                return [("Dashboard", 1, 1, 1, 1, 1)]
+                return [("Dashboard", int(database["view"]), 1, 1, 1, 1)]
 
         class _MockConn:
             def cursor(self):
@@ -98,19 +99,18 @@ class TestV1901RC3Sql2014UiPerf(unittest.TestCase):
 
         store._connect = fake_connect  # type: ignore
 
-        # 3 back-to-back calls hit SQL only ONCE for user and ONCE for permissions
+        # Every call reads current SQL state; a different worker may revoke rights.
         for _ in range(3):
             u = store.get_active_user_by_id(1)
             p = store.get_user_permissions(1)
             self.assertEqual(u["username"], "admin")
             self.assertTrue(p["Dashboard"]["can_view"])
-        self.assertEqual(connect_calls["n"], 2)
+        self.assertEqual(connect_calls["n"], 6)
 
-        # Instant invalidation forces fresh SQL lookup on next call
-        store.invalidate_user_cache(1)
-        store.get_active_user_by_id(1)
-        store.get_user_permissions(1)
-        self.assertEqual(connect_calls["n"], 4)
+        database.update(active=False,view=False)
+        self.assertIsNone(store.get_active_user_by_id(1))
+        self.assertFalse(store.get_user_permissions(1)["Dashboard"]["can_view"])
+        self.assertEqual(connect_calls["n"], 8)
 
     def test_04_light_and_cyber_prism_erp_subtab_active_contrast_and_skeleton_debounce(self):
         css = (ROOT / "static/css/theme.css").read_text(encoding="utf-8")

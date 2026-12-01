@@ -24,7 +24,7 @@ from .config import AppSettings, BASE_DIR, SecurityStateStore, load_settings
 from .db_bootstrap import ensure_database_initialized
 from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .master_store import MasterDataService
-from .permissions import SCREEN_CATALOG, build_navigation_menu, enforce_permission
+from .permissions import SCREEN_CATALOG, build_navigation_menu, enforce_permission, has_permission
 from .ops_store import OperationsService
 from .routes_master import build_master_router
 from .reports_store import ReportsService
@@ -96,48 +96,13 @@ class SessionContext(BaseModel):
 
 
 
-# F-04: Thread-safe Sliding-Window Login Brute-Force Rate Limiter & Lockout (COSO / OWASP)
-import threading as _rl_threading
-import time as _rl_time
-
-class _LoginRateLimiter:
-    def __init__(self, max_attempts: int = 5, window_seconds: int = 900):
-        self.max_attempts = max_attempts
-        self.window_seconds = window_seconds
-        self._lock = _rl_threading.Lock()
-        self._fails: Dict[str, List[float]] = {}
-
-    def _prune(self, key: str, now: float) -> List[float]:
-        cutoff = now - self.window_seconds
-        arr = [t for t in self._fails.get(key, []) if t >= cutoff]
-        if arr:
-            self._fails[key] = arr
-        else:
-            self._fails.pop(key, None)
-        return arr
-
-    def is_locked(self, key: str) -> bool:
-        now = _rl_time.monotonic()
-        with self._lock:
-            return len(self._prune(key, now)) >= self.max_attempts
-
-    def record_failure(self, key: str) -> int:
-        now = _rl_time.monotonic()
-        with self._lock:
-            arr = self._prune(key, now)
-            arr.append(now)
-            self._fails[key] = arr
-            return len(arr)
-
-    def clear(self, key: str) -> None:
-        with self._lock:
-            self._fails.pop(key, None)
+from .login_guard import LoginGuard
+from .body_limit import AttachmentBodyLimit
 
 def _is_https_request(request: Request, cfg_secure: bool) -> bool:
     if cfg_secure:
         return True
-    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
-    return proto == "https" or str(request.url.scheme).lower() == "https"
+    return str(request.url.scheme).lower() == "https"
 
 
 def create_app(
@@ -157,7 +122,7 @@ def create_app(
     state = security_state or SecurityStateStore()
     data_store: DataStore = store or (DemoDataStore() if cfg.mode == "demo" else SqlServerDataStore(cfg))
 
-    login_limiter = _LoginRateLimiter(max_attempts=5, window_seconds=900)
+    login_limiter = LoginGuard(None if cfg.mode == "demo" else state.state_path.with_suffix(".login.sqlite3"))
     app = FastAPI(
         title=cfg.app_name,
         version=__version__,
@@ -169,6 +134,7 @@ def create_app(
     app.state.store = data_store
     app.state.security_state = state
     app.add_middleware(GZipMiddleware, minimum_size=1024)
+    app.add_middleware(AttachmentBodyLimit)
 
     static_dir = BASE_DIR / "static"
     # A content fingerprint changes even when a candidate version is rebuilt.
@@ -244,11 +210,11 @@ def create_app(
             referer = (request.headers.get("referer") or "").strip()
             req_host = (request.headers.get("host") or "").strip().lower()
             src_hdr = origin or referer
-            if src_hdr and src_hdr.lower() != "null" and req_host:
+            if src_hdr:
                 from urllib.parse import urlparse as _urlparse
                 parsed_src = _urlparse(src_hdr)
                 src_host = (parsed_src.netloc or "").strip().lower()
-                if src_host and src_host != req_host:
+                if parsed_src.scheme not in ("http", "https") or not src_host or src_host != req_host:
                     return JSONResponse(
                         status_code=status.HTTP_403_FORBIDDEN,
                         content={"detail": "تم رفض الطلب لأسباب أمنية (تحقق CSRF لمصدر الطلب)."},
@@ -339,9 +305,9 @@ def create_app(
 
     @app.post("/api/auth/login")
     def api_login(body: LoginRequest, response: Response, request: Request) -> Dict[str, Any]:
-        client_ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "local")).split(",")[0].strip()
-        rl_key = f"{client_ip}:{body.username.strip().lower()}"
-        if login_limiter.is_locked(rl_key):
+        client_ip = request.client.host if request.client else "local"
+        reservation = login_limiter.begin(body.username, client_ip, wait_seconds=2)
+        if reservation is None:
             data_store.write_audit_log("Users", 0, "LOGIN_LOCKED", f"حظر مؤقت لتكرار محاولات الدخول الفاشلة ({body.username}) من {client_ip}", None)
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -350,23 +316,23 @@ def create_app(
 
         user = data_store.get_active_user_by_username(body.username)
         if not user:
-            login_limiter.record_failure(rl_key)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="اسم المستخدم أو كلمة المرور غير صحيحة.")
 
         is_valid, needs_upgrade = verify_user_password(
             body.password, user["password_hash"], user["password_salt"]
         )
         if not is_valid:
-            login_limiter.record_failure(rl_key)
             data_store.write_audit_log("Users", user["user_id"], "LOGIN_FAILED", f"محاولة دخول فاشلة للمستخدم {user['username']}", None)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="اسم المستخدم أو كلمة المرور غير صحيحة.")
-        login_limiter.clear(rl_key)
+        login_limiter.succeed(reservation)
 
-        # Seamless upgrade of legacy empty-salt plaintext records (matches LoginForm.cs)
+        # Demo seeds are intentionally inexpensive; real accounts migrate on successful login.
+        needs_upgrade = needs_upgrade and (cfg.mode != "demo" or not user["password_salt"])
         if needs_upgrade:
             new_hash, new_salt = create_user_password_hash(body.password)
-            data_store.update_user_password(user["user_id"], new_hash, new_salt)
-            data_store.write_audit_log("Users", user["user_id"], "PASSWORD_UPGRADED", "ترقية تلقائية لتشفير كلمة المرور إلى PBKDF2-SHA1", user["user_id"])
+            if not data_store.update_user_password(user["user_id"], new_hash, new_salt):
+                raise HTTPException(status_code=503, detail="تعذر تحديث حماية الحساب.")
+            data_store.write_audit_log("Users", user["user_id"], "PASSWORD_UPGRADED", "ترقية تلقائية لتشفير كلمة المرور إلى PBKDF2-SHA256", user["user_id"])
 
         ver = state.get_token_version(user["user_id"])
         token = issue_session_token(
@@ -448,7 +414,7 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="كلمة المرور الحالية غير صحيحة.")
 
         try:
-            validate_password_policy(body.new_password)
+            validate_password_policy(body.new_password, minimum=4 if cfg.mode == "demo" else 12)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
@@ -489,7 +455,7 @@ def create_app(
         return {
             "ok": True,
             "stats": stats,
-            "recent_audit": data_store.get_recent_audit_logs(limit=6),
+            "recent_audit": data_store.get_recent_audit_logs(limit=6) if has_permission(session.permissions, "AuditLog", "view") else [],
         }
 
     @app.get("/api/system/screens")

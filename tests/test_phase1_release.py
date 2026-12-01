@@ -82,6 +82,7 @@ class StartupTests(unittest.TestCase):
                 raise RuntimeError("restore fault")
         cur.execute.side_effect = execute
         # Restore is reached only after validating the approved backup media.
+        cur.fetchone.return_value = ("12.0.6024.0",)
         cur.description = [(n,) for n in ("DatabaseName", "BackupType", "Position", "HasBackupChecksums", "IsDamaged", "SoftwareVersionMajor")]
         cur.fetchall.side_effect = [[(self.cfg.sql.database, 1, 1, True, False, 12)], [("data",)]]
         cur.nextset.return_value = False

@@ -100,7 +100,7 @@ class TestPhase2MasterDataAndRbac(unittest.TestCase):
 
         # Grant Stores view permission only
         mat = self.admin.get(f"/api/master/users/{uid}/permissions").json()["items"]
-        self.assertEqual(len(mat), 46)
+        self.assertEqual(len(mat), 47)
         for row in mat:
             if row["screen_name"] in ("Dashboard", "Stores"):
                 row["can_view"] = True

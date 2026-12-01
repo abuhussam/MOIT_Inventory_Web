@@ -184,9 +184,11 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
                 content=raw,
                 media_type=mime,
                 headers={
-                    "Content-Disposition": build_content_disposition("inline", fname),
+                    "Content-Disposition": build_content_disposition("inline" if mime in ("application/pdf","image/jpeg","image/png","image/gif","image/webp") else "attachment", fname),
+                    "Content-Security-Policy": "sandbox; default-src 'none'",
+                    "X-Content-Type-Options": "nosniff",
                     "ETag": f'"{etag}"',
-                    "Cache-Control": "private, max-age=300",
+                    "Cache-Control": "private, no-store",
                 },
             )
         except Exception as exc:

@@ -110,6 +110,7 @@ class FinancialPhase2(unittest.TestCase):
         svc=BackupRestoreService(AppSettings(mode='sqlserver'),store)
         svc.backup_dir=Path(self.tmp.name)
         (svc.backup_dir/'test.bak').touch()
+        cur.fetchone.return_value = ("12.0.6024.0",)
         cur.description=[(n,) for n in ('DatabaseName','BackupType','Position','HasBackupChecksums','IsDamaged','SoftwareVersionMajor')]
         cur.fetchall.return_value=[('ForeignLab',1,1,True,False,12)]
         with self.assertRaises(ValueError):

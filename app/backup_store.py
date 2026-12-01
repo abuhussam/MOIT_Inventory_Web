@@ -139,6 +139,8 @@ class BackupRestoreService:
             cur.execute("USE master;")
             # Reject foreign, differential, multi-set or unchecksummed media
             # before touching the destination database or disconnecting users.
+            cur.execute("SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128));")
+            destination_major = int(str(cur.fetchone()[0]).split(".")[0])
             cur.execute("RESTORE HEADERONLY FROM DISK = ?;", (str(p),))
             cols = [c[0] for c in cur.description]
             headers = [dict(zip(cols, row)) for row in cur.fetchall()]
@@ -148,7 +150,7 @@ class BackupRestoreService:
             if (str(header.get("DatabaseName", "")).casefold() != self.settings.sql.database.casefold()
                     or header.get("BackupType") != 1 or header.get("Position") != 1
                     or not header.get("HasBackupChecksums") or header.get("IsDamaged")
-                    or int(header.get("SoftwareVersionMajor") or 0) > 12):
+                    or not 1 <= int(header.get("SoftwareVersionMajor") or 0) <= destination_major):
                 raise ValueError("النسخة غير مطابقة لقاعدة البيانات أو غير صالحة للاستعادة الآمنة.")
             cur.execute("RESTORE FILELISTONLY FROM DISK = ? WITH FILE = 1;", (str(p),))
             if not cur.fetchall():

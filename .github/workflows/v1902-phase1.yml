@@ -1,58 +1,86 @@
-name: v19.0.2 phase 1 verification
+name: v19.0.2 verification (candidate)
 on:
   push:
     branches: [fix/v19.0.2-hardening]
+    paths: ['app/**', 'sql/**', 'static/**', 'tests/**', 'acceptance/**.py', 'acceptance/**.sh', '.github/workflows/v1902-phase1.yml']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: v1902-phase1-${{ github.ref }}
+  group: v1902-final-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   regression:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       MOIT_INV_MODE: demo
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - name: Install
-        run: python -m pip install -r requirements.txt httpx
-      - name: Security contracts
-        run: python -m unittest discover -s tests -p test_v1902_security_checkpoint.py -v
-      - name: Syntax and POS
+      - run: python -m pip install -r requirements.txt httpx
+      - name: Syntax and contracts
         run: |
-          python -m compileall -q app tests
+          python -m compileall -q app tests acceptance
           find static/js -name '*.js' -print0 | xargs -0 -n1 node --check
           node acceptance/pos_contract.cjs
           node acceptance/v1902/phase3_sw_contract.cjs
-      - name: Full regression
-        run: python -m unittest discover -s tests -v
+      - name: Regression
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -v 2>&1 | tee regression.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: regression-evidence
+          path: regression.log
+          retention-days: 7
+  sql2022:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - name: Install Microsoft ODBC
+        run: |
+          curl -fsSLo /tmp/packages-microsoft-prod.deb https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb
+          sudo dpkg -i /tmp/packages-microsoft-prod.deb
+          sudo apt-get update -qq
+          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc-dev
+          python -m pip install -r requirements.txt httpx
+      - name: SQL Server 2022 compatibility 120 (actual Docker engine)
+        run: bash acceptance/v1902/sql_container_ci.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: sql2022-evidence
+          path: sql-evidence/
+          retention-days: 7
   browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       MOIT_INV_MODE: demo
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'
-      - name: Install browser dependencies
-        run: |
+      - run: |
           python -m pip install -r requirements.txt playwright==1.51.0 httpx
           python -m playwright install --with-deps chromium firefox
-      - name: Navigation and layout gate
+      - name: Navigation and layout only (not full UI certification)
         run: python acceptance/v1902/browser_navigation.py
-      - name: Upload navigation evidence
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: rc1-navigation-evidence
+          name: navigation-evidence
           path: browser-evidence/
+          retention-days: 7

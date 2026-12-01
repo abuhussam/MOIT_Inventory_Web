@@ -3,32 +3,26 @@
    003_AdminAndPermissions_Final.sql
    Purpose: Ensure admin user and final screen permissions exist.
    Username: admin
-   Password: 123456
+   Account disabled pending explicit local provisioning
    ============================================================ */
 USE [LocalInventoryDB]
 GO
 
 DECLARE @AdminUserId INT;
-DECLARE @PasswordSalt NVARCHAR(100) = N'ABEiM0RVZneImaq7zN3u/w==';
-DECLARE @PasswordHash NVARCHAR(256) = N'mXzUZnnUMX8ifHcO2/nBHOPxNcq9K7PYu6I0AThukdM=';
+DECLARE @PasswordSalt NVARCHAR(100) = NULL;
+DECLARE @PasswordHash NVARCHAR(256) = N'!MOIT_UNPROVISIONED!';
 
 IF OBJECT_ID(N'dbo.Users', N'U') IS NOT NULL
 BEGIN
     IF EXISTS (SELECT 1 FROM dbo.Users WHERE Username = N'admin')
     BEGIN
-        UPDATE dbo.Users
-        SET PasswordHash = @PasswordHash,
-            PasswordSalt = @PasswordSalt,
-            FullName = N'مدير النظام',
-            IsActive = 1
-        WHERE Username = N'admin';
 
         SELECT @AdminUserId = UserId FROM dbo.Users WHERE Username = N'admin';
     END
     ELSE
     BEGIN
         INSERT INTO dbo.Users (Username, PasswordHash, PasswordSalt, FullName, IsActive, CreatedAt)
-        VALUES (N'admin', @PasswordHash, @PasswordSalt, N'مدير النظام', 1, GETDATE());
+        VALUES (N'admin', @PasswordHash, @PasswordSalt, N'مدير النظام', 0, GETDATE());
 
         SET @AdminUserId = SCOPE_IDENTITY();
     END

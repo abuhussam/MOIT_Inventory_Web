@@ -59,6 +59,7 @@ MIGRATIONS = (
     "022_FixedAssets.sql",
     "023_MakerChecker.sql",
     "024_v1901_Patch.sql",
+    "025_v1902_Security.sql",
 )
 
 

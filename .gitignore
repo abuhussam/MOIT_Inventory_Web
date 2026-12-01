@@ -12,3 +12,7 @@ venv/
 *.pem
 *.key
 .session-*
+
+*.login.sqlite3
+*.login.sqlite3-*
+/backups/

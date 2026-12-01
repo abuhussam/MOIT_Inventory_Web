@@ -197,7 +197,7 @@ def build_archive_router(archive_svc: ArchiveDmsService, get_current_session: Ca
                 content=raw,
                 media_type=mime,
                 headers={
-                    "Content-Disposition": build_content_disposition("inline", fname),
+                    "Content-Disposition": build_content_disposition("inline" if mime in ("application/pdf","image/jpeg","image/png","image/gif","image/webp") else "attachment", fname),
                     **({"Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"}
                        if mime != "application/pdf" else {}),
                     "X-Content-Type-Options": "nosniff",

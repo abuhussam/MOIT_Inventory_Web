@@ -999,7 +999,7 @@
       state.user = me.user;
       state.navigation = me.navigation || [];
       const perms = me.permissions || {};
-      const canAudit = Boolean((perms.Users && perms.Users.can_view) || (perms.Reports && perms.Reports.can_view));
+      const canAudit = Boolean(perms.AuditLog && perms.AuditLog.can_view);
       if (canAudit) {
         let sysGrp = state.navigation.find((g) => g.group_ar === 'إدارة النظام');
         if (!sysGrp) {
@@ -1016,7 +1016,7 @@
             can_add: false,
             can_edit: false,
             can_delete: false,
-            can_print: true,
+            can_print: Boolean(perms.AuditLog.can_print),
           });
         }
       }
@@ -1053,6 +1053,7 @@
       });
 
       if (fullAuditBtn) {
+        fullAuditBtn.hidden = !canAudit;
         fullAuditBtn.addEventListener('click', () => window.moitNavigateToScreen('AuditLog'));
       }
       const refAlertsBtn = document.getElementById('refreshAlertsDashBtn');

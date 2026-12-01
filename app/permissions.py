@@ -58,6 +58,7 @@ SCREEN_CATALOG: List[ScreenDefinition] = [
     ScreenDefinition("Currencies", "العملات وأسعار الصرف", "النظام المحاسبي والمالي", 6, "coins", True),
     ScreenDefinition("FiscalPeriods", "السنوات والفترات المحاسبية", "النظام المحاسبي والمالي", 6, "calendar", True),
     ScreenDefinition("Branches", "الفروع والربط بالمخازن", "النظام المحاسبي والمالي", 6, "building", True),
+    ScreenDefinition("AuditLog", "سجل التدقيق والرقابة", "إدارة النظام", 6, "shield", True),
     ScreenDefinition("BackupRestore", "النسخ الاحتياطي والاستعادة", "إدارة النظام", 5, "database", True),
     ScreenDefinition("OrganizationSettings", "إعدادات المنشأة والسياسات", "إدارة النظام", 1, "settings", True),
     ScreenDefinition("VatReturn", "إقرار ضريبة القيمة المضافة", "التقارير المالية", 2, "receipt", True),

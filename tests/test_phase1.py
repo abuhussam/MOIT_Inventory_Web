@@ -43,7 +43,7 @@ class TestPhase1SecurityAndApi(unittest.TestCase):
             base64.b64encode(salt).decode("ascii"),
         )
         self.assertTrue(ok)
-        self.assertFalse(upgraded)
+        self.assertTrue(upgraded)
 
         h, s = create_user_password_hash("Admin@2026")
         ok2, _ = verify_user_password("Admin@2026", h, s)
@@ -68,13 +68,13 @@ class TestPhase1SecurityAndApi(unittest.TestCase):
         self.assertNotEqual(after["password_salt"], "")
         self.assertNotEqual(after["password_hash"], "legacy123")
 
-        # Subsequent login succeeds with newly upgraded PBKDF2-SHA1 hash
+        # Subsequent login succeeds with newly upgraded PBKDF2-SHA256 hash
         res2 = self.client.post("/api/auth/login", json={"username": "legacy_user", "password": "legacy123"})
         self.assertEqual(res2.status_code, 200)
         self.assertFalse(res2.json()["upgraded_legacy_password"])
 
     def test_21_screens_rbac_and_403_enforcement(self) -> None:
-        self.assertEqual(len(SCREEN_CATALOG), 46)
+        self.assertEqual(len(SCREEN_CATALOG), 47)
 
         # Login as limited clerk (no Users permission)
         res = self.client.post("/api/auth/login", json={"username": "store_clerk", "password": "Clerk@2026"})
