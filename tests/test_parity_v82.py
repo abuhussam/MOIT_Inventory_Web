@@ -68,9 +68,9 @@ class TestPhase4ParityV82(unittest.TestCase):
         self.assertIn("openDetail(savedId)", o_js)
 
         idx = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("?v=15.0", idx)
+        self.assertIn("?v=__ASSET_VERSION__", idx)
         sw = (ROOT / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn("inv-sys-v15-0-tier1-gold-master", sw)
+        self.assertIn("inv-sys-__ASSET_VERSION__", sw)
 
 
 if __name__ == "__main__":

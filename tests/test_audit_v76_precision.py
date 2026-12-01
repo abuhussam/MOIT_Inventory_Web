@@ -118,11 +118,11 @@ class TestAuditV76Precision(unittest.TestCase):
         self.assertNotIn("dbo.AuditLog", idx)
         self.assertNotIn("dbo.Transactions", idx)
         self.assertIn("dash-grid-2", idx)
-        self.assertIn("?v=15.0", idx)
+        self.assertIn("?v=__ASSET_VERSION__", idx)
         self.assertNotIn("?v=7.5", idx)
 
         sw = (ROOT / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn("inv-sys-v15-0-tier1-gold-master", sw)
+        self.assertIn("inv-sys-__ASSET_VERSION__", sw)
 
         app_js = (ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
         self.assertIn("window.withSubmitLock", app_js)

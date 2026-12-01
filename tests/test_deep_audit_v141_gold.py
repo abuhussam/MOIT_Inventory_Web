@@ -79,7 +79,8 @@ class TestDeepAuditV141Gold(unittest.TestCase):
         r = self.client.get("/api/health")
         self.assertEqual(r.status_code, 200)
         j = r.json()
-        self.assertEqual(j["version"], "15.0.0-tier1-gold-master")
+        from app import __version__
+        self.assertEqual(j["version"], __version__)
         self.assertEqual(j["engine_states"]["rbac_40_screens"], "جاهز")
         self.assertEqual(j["engine_states"]["erp_8_phases_complete"], "جاهز")
 

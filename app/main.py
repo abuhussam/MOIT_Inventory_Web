@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import mimetypes
+import hashlib
 
 mimetypes.add_type('application/javascript', '.js')
 mimetypes.add_type('text/css', '.css')
@@ -13,7 +14,7 @@ from typing import Any, Dict, Optional
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -170,6 +171,19 @@ def create_app(
     app.add_middleware(GZipMiddleware, minimum_size=1024)
 
     static_dir = BASE_DIR / "static"
+    # A content fingerprint changes even when a candidate version is rebuilt.
+    digest = hashlib.sha256()
+    for asset in sorted(static_dir.rglob("*")):
+        if asset.is_file():
+            digest.update(asset.relative_to(static_dir).as_posix().encode())
+            digest.update(b"\0")
+            digest.update(hashlib.sha256(asset.read_bytes()).digest())
+    asset_version = f"{__version__}-{digest.hexdigest()[:16]}"
+
+    def serve_html(name):
+        source = (static_dir / name).read_text(encoding="utf-8")
+        source = source.replace("__ASSET_VERSION__", asset_version)
+        return HTMLResponse(source, headers={"Cache-Control": "no-store"})
 
     _EN_HTTP_AR = {
         "not found": "المسار أو السجل المطلوب غير موجود.",
@@ -182,7 +196,8 @@ def create_app(
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException):
         raw = str(exc.detail or "").strip()
-        msg = _EN_HTTP_AR.get(raw.lower(), raw or "تعذر تنفيذ الطلب.")
+        msg = (_EN_HTTP_AR["internal server error"] if exc.status_code >= 500
+               else _EN_HTTP_AR.get(raw.lower(), raw or "تعذر تنفيذ الطلب."))
         return JSONResponse(status_code=exc.status_code, content={"detail": msg})
 
     @app.exception_handler(RequestValidationError)
@@ -246,6 +261,8 @@ def create_app(
         elif path_l.endswith(".css"):
             response.headers["content-type"] = "text/css; charset=utf-8"
             response.headers["cache-control"] = "no-cache"
+        if path_l.startswith("/api/") or path_l in ("/", "/login", "/manifest.json", "/sw.js") or path_l.endswith(".html"):
+            response.headers["cache-control"] = "no-store"
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "same-origin")
@@ -292,7 +309,8 @@ def create_app(
         return {
             "status": "ok" if db_health.get("ok") else "degraded",
             "version": __version__,
-            "release_checkpoint": "v19.0.1-rc5",
+            "release_checkpoint": f"v{__version__}",
+            "asset_version": asset_version,
             "schema_ready": app.state.schema_ready,
             "app_name": cfg.app_name,
             "org_name": cfg.org_name,
@@ -676,23 +694,27 @@ def create_app(
 
     @app.get("/")
     def serve_index(request: Request):
-        token = request.cookies.get(cfg.cookie_name)
-        payload = decode_and_verify_token(token, state.signing_secret) if token else None
-        if not payload:
+        try:
+            get_current_session(request)
+        except HTTPException:
             return RedirectResponse(url="/login", status_code=302)
-        return FileResponse(str(static_dir / "index.html"))
+        return serve_html("index.html")
 
     @app.get("/login")
     def serve_login():
-        return FileResponse(str(static_dir / "login.html"))
+        return serve_html("login.html")
 
     @app.get("/manifest.json")
     def serve_manifest():
-        return FileResponse(str(static_dir / "manifest.json"), media_type="application/manifest+json")
+        import json
+        manifest = json.loads((static_dir / "manifest.json").read_text(encoding="utf-8"))
+        manifest["version"] = __version__
+        return JSONResponse(manifest, media_type="application/manifest+json")
 
     @app.get("/sw.js")
     def serve_sw():
-        return FileResponse(str(static_dir / "sw.js"), media_type="application/javascript")
+        source = (static_dir / "sw.js").read_text(encoding="utf-8").replace("__ASSET_VERSION__", asset_version)
+        return Response(source, media_type="application/javascript")
 
     return app
 

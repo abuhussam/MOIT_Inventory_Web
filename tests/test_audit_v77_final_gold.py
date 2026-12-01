@@ -51,11 +51,11 @@ class TestAuditV77FinalGold(unittest.TestCase):
         self.assertIn("validateDateRangeUI", aud_js)
 
         idx = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("?v=15.0", idx)
+        self.assertIn("?v=__ASSET_VERSION__", idx)
         self.assertNotIn("?v=7.6", idx)
 
         sw = (ROOT / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn("inv-sys-v15-0-tier1-gold-master", sw)
+        self.assertIn("inv-sys-__ASSET_VERSION__", sw)
 
     def test_turbo_search_invalidates_immediately_after_write(self):
         # Create a brand new item and verify instant search immediately sees it

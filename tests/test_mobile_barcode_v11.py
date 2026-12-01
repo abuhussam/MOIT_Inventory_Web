@@ -83,8 +83,8 @@ class TestMobileBarcodeV11(unittest.TestCase):
 
     def test_v11_frontend_wiring_and_crlf_https_launcher(self):
         idx = (self.base / "static/index.html").read_text(encoding="utf-8")
-        self.assertIn("barcode-pro.js?v=15.0", idx)
-        self.assertIn("camera-scanner.js?v=15.0", idx)
+        self.assertIn("barcode-pro.js?v=__ASSET_VERSION__", idx)
+        self.assertIn("camera-scanner.js?v=__ASSET_VERSION__", idx)
         self.assertIn('id="mobileBottomNav"', idx)
         bc = (self.base / "static/js/barcode-pro.js").read_text(encoding="utf-8")
         self.assertIn('shape-rendering="crispEdges"', bc)

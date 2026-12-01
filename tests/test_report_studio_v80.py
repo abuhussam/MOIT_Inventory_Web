@@ -48,9 +48,9 @@ class TestReportStudioV80(unittest.TestCase):
             self.assertIn(cls_name, css, f"Missing Report Studio CSS: {cls_name}")
 
         idx = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("?v=15.0", idx)
+        self.assertIn("?v=__ASSET_VERSION__", idx)
         sw = (ROOT / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn("inv-sys-v15-0-tier1-gold-master", sw)
+        self.assertIn("inv-sys-__ASSET_VERSION__", sw)
 
     def test_column_customization_persists_and_applies_to_excel(self):
         # Hide one column and verify /api/reports/print-settings reflects it and Excel still exports 200
