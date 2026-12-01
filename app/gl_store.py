@@ -10,7 +10,7 @@ Enforces strict accounting invariants in both SQL Server & Demo Mode:
 """
 from __future__ import annotations
 from .posting_transaction import financial_operation
-from .amounts import quant, product, stock_quantity, decimal_value
+from .amounts import quant, product, stock_quantity, decimal_value, legacy_exact_number
 
 import datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
@@ -143,8 +143,8 @@ class GeneralLedgerService:
         ccs = {int(c["cost_center_id"]): c for c in self.acct.list_cost_centers(include_inactive=True)}
 
         prepared: List[Dict[str, Any]] = []
-        tot_dr = 0.0
-        tot_cr = 0.0
+        tot_dr = Decimal(0)
+        tot_cr = Decimal(0)
 
         for idx, ln in enumerate(raw_lines, start=1):
             aid = int(ln.get("account_id") or 0)
@@ -173,26 +173,28 @@ class GeneralLedgerService:
             else:
                 raw_rate = ln.get("exchange_rate")
                 if raw_rate not in (None, "", 0):
-                    rate = float(validate_finite_number(raw_rate, f"سعر الصرف (السطر {idx})", strictly_positive=True) or 1.0)
+                    rate = decimal_value(raw_rate)
                 else:
                     rate = self.acct.get_effective_rate(cid, jdate)
 
-            dr_f = float(validate_finite_number(ln.get("debit_foreign", ln.get("debit", 0)) or 0, f"مدين (السطر {idx})", min_val=0) or 0.0)
-            cr_f = float(validate_finite_number(ln.get("credit_foreign", ln.get("credit", 0)) or 0, f"دائن (السطر {idx})", min_val=0) or 0.0)
+            dr_f = decimal_value(ln.get("debit_foreign", ln.get("debit", 0)) or 0)
+            cr_f = decimal_value(ln.get("credit_foreign", ln.get("credit", 0)) or 0)
+            if dr_f < 0 or cr_f < 0:
+                raise ValueError(f"السطر {idx}: مبالغ المدين والدائن لا تقبل السالب.")
 
             if dr_f > 0 and cr_f > 0:
                 raise ValueError(f"السطر {idx}: لا يمكن إدخال مبلغ مدين ودائن في نفس السطر.")
             if dr_f <= 0 and cr_f <= 0:
                 raise ValueError(f"السطر {idx}: يجب إدخال مبلغ أكبر من صفر في المدين أو الدائن.")
 
-            rate = float(quant(rate, 6))
-            dr_f, cr_f = float(quant(dr_f)), float(quant(cr_f))
+            rate = quant(rate, 6)
+            dr_f, cr_f = quant(dr_f), quant(cr_f)
             if rate <= 0 or not (dr_f or cr_f):
                 raise ValueError("مبلغ السطر أو سعره يساوي صفراً بعد التقريب.")
-            dr_b = float(_d4(Decimal(str(dr_f)) * Decimal(str(rate))))
-            cr_b = float(_d4(Decimal(str(cr_f)) * Decimal(str(rate))))
-            tot_dr = float(_d4(Decimal(str(tot_dr)) + Decimal(str(dr_b))))
-            tot_cr = float(_d4(Decimal(str(tot_cr)) + Decimal(str(cr_b))))
+            dr_b = quant(dr_f * rate)
+            cr_b = quant(cr_f * rate)
+            tot_dr = quant(tot_dr + dr_b)
+            tot_cr = quant(tot_cr + cr_b)
 
             if not (dr_b or cr_b):
                 raise ValueError("مبلغ السطر بالعملة الأساسية يساوي صفراً بعد التقريب.")
@@ -201,11 +203,11 @@ class GeneralLedgerService:
                 "account_id": aid,
                 "cost_center_id": cc_id,
                 "currency_id": cid,
-                "exchange_rate": round(rate, 6),
-                "debit_foreign": round(dr_f, 4),
-                "credit_foreign": round(cr_f, 4),
-                "debit_base": dr_b,
-                "credit_base": cr_b,
+                "exchange_rate": legacy_exact_number(rate, 6),
+                "debit_foreign": legacy_exact_number(dr_f),
+                "credit_foreign": legacy_exact_number(cr_f),
+                "debit_base": legacy_exact_number(dr_b),
+                "credit_base": legacy_exact_number(cr_b),
                 "line_notes": str(ln.get("line_notes") or "").strip()[:300],
             })
 
@@ -214,7 +216,7 @@ class GeneralLedgerService:
             raise ValueError(
                 f"القيد غير متوازن: إجمالي المدين ({tot_dr:,.4f}) لا يساوي إجمالي الدائن ({tot_cr:,.4f}) — الفرق ({diff:,.4f})."
             )
-        return prepared, tot_dr, tot_cr
+        return prepared, legacy_exact_number(tot_dr), legacy_exact_number(tot_cr)
 
     # ---------------- CREATE & POST JOURNAL ----------------
     @financial_operation
@@ -305,7 +307,7 @@ class GeneralLedgerService:
                     """,
                     (
                         jno, jdate, fy_id, per_id, int(branch_id), source_module, source_ref_id,
-                        desc, st_val, tot_dr, tot_cr, actor_id, actor_id if st_val == "POSTED" else None, st_val,
+                        desc, st_val, quant(tot_dr), quant(tot_cr), actor_id, actor_id if st_val == "POSTED" else None, st_val,
                     ),
                 )
                 new_id = int(cur.fetchone()[0])
@@ -319,8 +321,8 @@ class GeneralLedgerService:
                         """,
                         (
                             new_id, ln["line_no"], ln["account_id"], ln["cost_center_id"], ln["currency_id"],
-                            ln["exchange_rate"], ln["debit_foreign"], ln["credit_foreign"],
-                            ln["debit_base"], ln["credit_base"], ln["line_notes"],
+                            quant(ln["exchange_rate"], 6), quant(ln["debit_foreign"]), quant(ln["credit_foreign"]),
+                            quant(ln["debit_base"]), quant(ln["credit_base"]), ln["line_notes"],
                         ),
                     )
                 self.store.write_audit_log("JournalHeaders", new_id, "ADD", f"قيد يومية {jno} ({st_val}) بمبلغ {tot_dr:,.2f}", actor_id, conn=active_conn)

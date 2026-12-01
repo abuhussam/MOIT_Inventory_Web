@@ -163,6 +163,10 @@ class ApprovalsAndGuideService:
 
     def _post_draft_journal(self, journal_id: int, checker_user_id: int) -> Dict[str, Any]:
         """Promote a DRAFT GL journal to POSTED upon Maker-Checker approval."""
+        detail = self.gl.get_journal_detail(journal_id)
+        self.gl._resolve_open_period(detail["journal_date"], skip_window=True)
+        if detail["status"] != "DRAFT":
+            raise ValueError("القيد المرتبط ليس في حالة مسودة (DRAFT).")
         if self.is_demo:
             s: DemoDataStore = self.store  # type: ignore
             for j in s.journal_headers:  # type: ignore

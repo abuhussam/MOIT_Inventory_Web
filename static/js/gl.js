@@ -189,6 +189,7 @@
     const FREQ_AR = { MONTHLY: 'شهري', QUARTERLY: 'ربع سنوي', YEARLY: 'سنوي', ON_DEMAND: 'عند الطلب' };
 
     async function openCreateJournalModal() {
+      const requestId = window.newPostingId();
       const [acctsRes, cursRes, ccsRes, brRes] = await Promise.all([
         apiFetch('/api/accounting/accounts'),
         apiFetch('/api/accounting/currencies'),
@@ -318,6 +319,7 @@
         const resp = await apiFetch('/api/gl/journals', {
           method: 'POST',
           body: JSON.stringify({
+            request_id: requestId,
             journal_date: String(fd.get('journal_date') || '').trim(),
             branch_id: fd.get('branch_id') ? Number(fd.get('branch_id')) : null,
             status: String(fd.get('status') || 'POSTED'),

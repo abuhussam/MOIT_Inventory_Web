@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from .gl_store import GeneralLedgerService
+from .posting_transaction import financial_operation, PostingConflict
+from pydantic import Field
 from .permissions import enforce_permission
 from .security import build_content_disposition
 
@@ -15,9 +18,9 @@ class JournalLinePayload(BaseModel):
     account_id: int
     cost_center_id: Optional[int] = None
     currency_id: Optional[int] = None
-    exchange_rate: Optional[float] = None
-    debit_foreign: float = 0.0
-    credit_foreign: float = 0.0
+    exchange_rate: Optional[Decimal] = None
+    debit_foreign: Decimal = Decimal(0)
+    credit_foreign: Decimal = Decimal(0)
     line_notes: str = ""
 
 
@@ -29,6 +32,7 @@ class JournalCreatePayload(BaseModel):
     status: str = "POSTED"
     allow_soft_close: bool = False
     lines: List[JournalLinePayload]
+    request_id: Optional[str] = Field(None, max_length=36)
 
 
 class JournalReversePayload(BaseModel):
@@ -37,11 +41,48 @@ class JournalReversePayload(BaseModel):
 
 
 def _map_err(exc: Exception) -> HTTPException:
+    if isinstance(exc, PostingConflict):
+        return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, KeyError):
         return HTTPException(status_code=404, detail=str(exc).strip("'\""))
     if isinstance(exc, ValueError):
         return HTTPException(status_code=400, detail=str(exc))
     return HTTPException(status_code=500, detail="حدث خطأ غير متوقع في وحدة اليومية العامة.")
+
+
+class ManualJournalPosting:
+    def __init__(self, gl, approvals):
+        self.gl = gl
+        self.approvals = approvals
+        self.store = gl.store
+
+    @financial_operation
+    def post_manual_journal(self, data, actor_id):
+        body = JournalCreatePayload(**data)
+        if str(body.source_module or "").strip().upper() != "MANUAL":
+            raise ValueError("مصدر القيود الآلية يحدده النظام فقط.")
+        # Use the same account, FX, precision and balancing rules as posting.
+        lines = [ln.model_dump() for ln in body.lines]
+        _, amount, _ = self.gl._prepare_and_validate_lines(body.journal_date, lines)
+        needs_approval = (self.approvals is not None
+                          and str(body.status).strip().upper() == "POSTED"
+                          and self.approvals.requires_approval(amount))
+        journal = self.gl.create_journal(
+            journal_date=body.journal_date, description=body.description, lines=lines,
+            actor_id=actor_id, branch_id=body.branch_id, source_module="MANUAL",
+            status_val="DRAFT" if needs_approval else body.status,
+            allow_soft_close=body.allow_soft_close,
+        )
+        result = {"ok": True, "journal": journal}
+        if needs_approval:
+            req = self.approvals.submit_request(
+                module_code="GENERAL_LEDGER", entity_type="GL_JOURNAL",
+                entity_id=int(journal["journal_id"]), document_no=str(journal.get("journal_no") or ""),
+                amount_base=amount, summary_ar=f"قيد يومية يدوي بانتظار الاعتماد: {body.description}",
+                maker_user_id=actor_id,
+            )
+            result.update(pending_approval=True, approval_request=req)
+        return result
 
 
 def build_gl_router(
@@ -50,6 +91,7 @@ def build_gl_router(
     approvals_svc=None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/gl", tags=["general-ledger"])
+    manual_posting = ManualJournalPosting(gl_svc, approvals_svc)
 
     @router.get("/journals")
     def api_list_journals(
@@ -80,40 +122,12 @@ def build_gl_router(
         enforce_permission(session.permissions, "GeneralJournal", "add")
         if body.allow_soft_close:
             enforce_permission(session.permissions, "FiscalPeriods", "edit")
+        if str(body.source_module or "").strip().upper() != "MANUAL":
+            raise HTTPException(status_code=400, detail="مصدر القيود الآلية يحدده النظام فقط.")
+        if not gl_svc.is_demo and not body.request_id:
+            raise HTTPException(status_code=400, detail="معرف طلب الترحيل مطلوب. حدّث التطبيق.")
         try:
-            eff_status = body.status
-            needs_approval = False
-            tot_dr_base = sum(float(ln.debit_foreign or 0) * float(ln.exchange_rate or 1) for ln in body.lines)
-            if (
-                approvals_svc is not None
-                and str(body.status or "").upper() == "POSTED"
-                and str(body.source_module or "MANUAL").upper() == "MANUAL"
-                and approvals_svc.requires_approval(tot_dr_base)
-            ):
-                eff_status = "DRAFT"
-                needs_approval = True
-            res = gl_svc.create_journal(
-                journal_date=body.journal_date,
-                description=body.description,
-                lines=[ln.dict() for ln in body.lines],
-                actor_id=session.user_id,
-                branch_id=body.branch_id,
-                source_module=body.source_module,
-                status_val=eff_status,
-                allow_soft_close=body.allow_soft_close,
-            )
-            if needs_approval:
-                req = approvals_svc.submit_request(
-                    module_code="GENERAL_LEDGER",
-                    entity_type="GL_JOURNAL",
-                    entity_id=int(res["journal_id"]),
-                    document_no=str(res.get("journal_no") or ""),
-                    amount_base=tot_dr_base,
-                    summary_ar=f"قيد يومية يدوي بانتظار الاعتماد: {body.description}",
-                    maker_user_id=session.user_id,
-                )
-                return {"ok": True, "pending_approval": True, "journal": res, "approval_request": req}
-            return {"ok": True, "journal": res}
+            return manual_posting.post_manual_journal(body.model_dump(), session.user_id)
         except Exception as exc:
             raise _map_err(exc)
 

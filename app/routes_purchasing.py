@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .permissions import enforce_permission
+from .posting_transaction import PostingConflict
 from .purchasing_store import PurchasingService
 
 
@@ -69,6 +70,8 @@ class PurchaseCancelPayload(BaseModel):
 
 
 def _map_err(exc: Exception) -> HTTPException:
+    if isinstance(exc, PostingConflict):
+        return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, KeyError):
         return HTTPException(status_code=404, detail=str(exc).strip("'\""))
     if isinstance(exc, ValueError):
@@ -139,6 +142,8 @@ def build_purchasing_router(
     @router.post("/invoices")
     def api_create_invoice(body: PurchaseInvoicePayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "PurchaseInvoices", "add")
+        if not purchasing_svc.is_demo and not body.request_id:
+            raise HTTPException(status_code=400, detail="معرف طلب الترحيل مطلوب. حدّث التطبيق.")
         try:
             return {"ok": True, "invoice": purchasing_svc.create_purchase_invoice(body.dict(), session.user_id)}
         except Exception as exc:

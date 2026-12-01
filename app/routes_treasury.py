@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .permissions import enforce_permission
+from .posting_transaction import PostingConflict
 from .policies_store import PolicyDisabledError
 from .treasury_store import TreasuryService
 
@@ -76,6 +77,8 @@ class ChequeBouncePayload(BaseModel):
 
 
 def _map_err(exc: Exception) -> HTTPException:
+    if isinstance(exc, PostingConflict):
+        return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, PolicyDisabledError):
         return HTTPException(status_code=403, detail=str(exc))
     if isinstance(exc, KeyError):
@@ -184,6 +187,8 @@ def build_treasury_router(
     @router.post("/vouchers")
     def api_create_voucher(body: VoucherCreatePayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "TreasuryVouchers", "add")
+        if not treasury_svc.is_demo and not body.request_id:
+            raise HTTPException(status_code=400, detail="معرف طلب الترحيل مطلوب. حدّث التطبيق.")
         if policies_svc and str(body.payment_method or "").strip().upper() == "CHEQUE":
             try: policies_svc.assert_module_enabled("mod_cheques")
             except Exception as exc: raise _map_err(exc)

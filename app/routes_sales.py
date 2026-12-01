@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .permissions import enforce_permission
+from .posting_transaction import PostingConflict
 from .policies_store import PolicyDisabledError
 from .sales_store import SalesService
 
@@ -73,6 +74,8 @@ class SalesCancelPayload(BaseModel):
 
 
 def _map_err(exc: Exception) -> HTTPException:
+    if isinstance(exc, PostingConflict):
+        return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, PolicyDisabledError):
         return HTTPException(status_code=403, detail=str(exc))
     if isinstance(exc, KeyError):
@@ -169,6 +172,8 @@ def build_sales_router(
     @router.post("/invoices")
     def api_create_sales_invoice(body: SalesInvoicePayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "SalesInvoices", "add")
+        if not sales_svc.is_demo and not body.request_id:
+            raise HTTPException(status_code=400, detail="معرف طلب الترحيل مطلوب. حدّث التطبيق.")
         try:
             return {"ok": True, "invoice": sales_svc.create_sales_invoice(body.dict(), session.user_id)}
         except Exception as exc:

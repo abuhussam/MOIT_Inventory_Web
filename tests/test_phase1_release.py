@@ -81,11 +81,17 @@ class StartupTests(unittest.TestCase):
             if query.startswith("RESTORE DATABASE"):
                 raise RuntimeError("restore fault")
         cur.execute.side_effect = execute
+        # Restore is reached only after validating the approved backup media.
+        cur.description = [(n,) for n in ("DatabaseName", "BackupType", "Position", "HasBackupChecksums", "IsDamaged", "SoftwareVersionMajor")]
+        cur.fetchall.side_effect = [[(self.cfg.sql.database, 1, 1, True, False, 12)], [("data",)]]
+        cur.nextset.return_value = False
         with tempfile.TemporaryDirectory() as td:
             path = Path(td)/"test.bak"
             path.touch()
+            service = BackupRestoreService(self.cfg, store)
+            service.backup_dir = Path(td)
             with self.assertRaisesRegex(RuntimeError, "restore fault"):
-                BackupRestoreService(self.cfg, store).restore_backup(str(path), "RESTORE", 1)
+                service.restore_backup(str(path), "RESTORE", 1)
         self.assertIn("MULTI_USER", cur.execute.call_args.args[0])
         conn.close.assert_called_once()
         store.write_audit_log.assert_not_called()

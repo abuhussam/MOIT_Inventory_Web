@@ -78,6 +78,7 @@ class BackupRestoreService:
             self.store.write_audit_log("BackupRestore", None, "BACKUP", f"إنشاء نسخة احتياطية تجريبية: {fname}", actor_id)
             return rec
 
+        db = self.settings.sql.database.replace("]", "]]")
         fname = f"{self.settings.sql.database}_{ts}.bak"
         target = self.backup_dir / fname
         sql_store: SqlServerDataStore = self.store  # type: ignore
@@ -86,12 +87,12 @@ class BackupRestoreService:
             conn.autocommit = True
             cur = conn.cursor()
             cur.execute(
-                f"BACKUP DATABASE [{self.settings.sql.database}] TO DISK = ? WITH INIT, STATS = 10;",
+                f"BACKUP DATABASE [{db}] TO DISK = ? WITH COPY_ONLY, CHECKSUM, INIT, STATS = 10;",
                 (str(target),),
             )
             while cur.nextset():
                 pass
-            cur.execute("RESTORE VERIFYONLY FROM DISK = ?;", (str(target),))
+            cur.execute("RESTORE VERIFYONLY FROM DISK = ? WITH CHECKSUM;", (str(target),))
             while cur.nextset():
                 pass
         finally:
@@ -109,6 +110,8 @@ class BackupRestoreService:
             "exported_at": dt.datetime.now().isoformat(timespec="seconds"),
             "mode": self.settings.mode,
             "database": self.settings.sql.database,
+            "kind": "statistical_summary",
+            "restorable": False,
             "summary": self.store.get_dashboard_stats(),
         }
         return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
@@ -123,9 +126,10 @@ class BackupRestoreService:
             return {"ok": True, "message": f"تمت محاكاة الاستعادة بنجاح من {backup_path}"}
 
         # Real SQL Server restore with SINGLE_USER lock & immediate MULTI_USER recovery
-        p = Path(backup_path).resolve()
-        if not p.exists() or p.suffix.lower() != ".bak":
-            raise ValueError("ملف .bak غير موجود على الخادم.")
+        candidate = Path(backup_path)
+        p = (candidate if candidate.is_absolute() else self.backup_dir / candidate).resolve()
+        if p.parent != self.backup_dir.resolve() or not p.is_file() or p.suffix.lower() != ".bak":
+            raise ValueError("اختر ملف .bak من مجلد النسخ الاحتياطية المعتمد.")
         sql_store: SqlServerDataStore = self.store  # type: ignore
         conn = sql_store._connect()
         try:
@@ -133,9 +137,28 @@ class BackupRestoreService:
             cur = conn.cursor()
             db = self.settings.sql.database.replace("]", "]]")
             cur.execute("USE master;")
+            # Reject foreign, differential, multi-set or unchecksummed media
+            # before touching the destination database or disconnecting users.
+            cur.execute("RESTORE HEADERONLY FROM DISK = ?;", (str(p),))
+            cols = [c[0] for c in cur.description]
+            headers = [dict(zip(cols, row)) for row in cur.fetchall()]
+            if len(headers) != 1:
+                raise ValueError("يجب أن يحتوي الملف على نسخة كاملة واحدة.")
+            header = headers[0]
+            if (str(header.get("DatabaseName", "")).casefold() != self.settings.sql.database.casefold()
+                    or header.get("BackupType") != 1 or header.get("Position") != 1
+                    or not header.get("HasBackupChecksums") or header.get("IsDamaged")
+                    or int(header.get("SoftwareVersionMajor") or 0) > 12):
+                raise ValueError("النسخة غير مطابقة لقاعدة البيانات أو غير صالحة للاستعادة الآمنة.")
+            cur.execute("RESTORE FILELISTONLY FROM DISK = ? WITH FILE = 1;", (str(p),))
+            if not cur.fetchall():
+                raise ValueError("لا توجد ملفات بيانات صالحة في النسخة.")
+            cur.execute("RESTORE VERIFYONLY FROM DISK = ? WITH FILE = 1, CHECKSUM;", (str(p),))
+            while cur.nextset():
+                pass
             cur.execute(f"ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;")
             try:
-                cur.execute(f"RESTORE DATABASE [{db}] FROM DISK = ? WITH REPLACE;", (str(p),))
+                cur.execute(f"RESTORE DATABASE [{db}] FROM DISK = ? WITH FILE = 1, REPLACE, CHECKSUM;", (str(p),))
                 while cur.nextset():
                     pass
             finally:
@@ -169,7 +192,7 @@ def build_backup_router(backup_svc: BackupRestoreService, get_current_session: C
     def api_download_local_snapshot(session=Depends(get_current_session)):
         enforce_permission(session.permissions, "BackupRestore", "print")
         raw = backup_svc.export_local_json_bytes()
-        fname = f"Inventory_Snapshot_{dt.datetime.now().strftime('%Y%m%d_%H%M')}.json"
+        fname = f"Inventory_Statistical_Summary_{dt.datetime.now().strftime('%Y%m%d_%H%M')}.json"
         return Response(
             content=raw,
             media_type="application/json",

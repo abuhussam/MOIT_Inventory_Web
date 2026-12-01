@@ -80,6 +80,14 @@ class _AutoCloseConn:
             except Exception:
                 pass
 
+    @property
+    def autocommit(self):
+        return self._conn.autocommit
+
+    @autocommit.setter
+    def autocommit(self, value):
+        self._conn.autocommit = value
+
     def __getattr__(self, name: str):
         return getattr(self._conn, name)
 

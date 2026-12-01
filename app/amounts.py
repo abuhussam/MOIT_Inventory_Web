@@ -24,8 +24,17 @@ def quant(value, scale=4):
         return result
 
 
+def legacy_exact_number(value, scale=4):
+    """Keep numeric API compatibility; refuse precision loss at the float boundary."""
+    exact = quant(value, scale)
+    number = float(exact)
+    if Decimal(str(number)) != exact:
+        raise ValueError("القيمة لا يمكن تمثيلها بدقة في الواجهة الرقمية الحالية.")
+    return number
+
+
 def product(a, b, scale=4):
-    return float(quant(decimal_value(a) * decimal_value(b), scale))
+    return legacy_exact_number(decimal_value(a) * decimal_value(b), scale)
 
 
 def stock_quantity(value):

@@ -7,6 +7,11 @@ import hashlib
 import json
 from threading import RLock
 from uuid import UUID
+from inspect import signature
+
+
+class PostingConflict(ValueError):
+    """A previously committed request ID was reused with a different payload."""
 
 _current = ContextVar("posting_transaction", default=None)
 _demo_lock = RLock()
@@ -54,7 +59,14 @@ def active(store):
 def transaction(store):
     nested = active(store)
     if nested is not None:
-        yield nested
+        try:
+            yield nested
+        except BaseException:
+            if isinstance(nested, dict):
+                nested["rollback_only"] = True
+            else:
+                nested.failed = True
+            raise
         return
     from .db import DemoDataStore
     if isinstance(store, DemoDataStore):
@@ -66,6 +78,8 @@ def transaction(store):
             marker = _current.set((store, shadow))
             try:
                 yield shadow
+                if shadow.pop("rollback_only", False):
+                    raise ValueError("تعذّر إتمام المستند. أُلغيت جميع آثاره.")
                 logs = shadow.pop("audit_pending")
                 for entry in logs:
                     store._append_audit(*entry)
@@ -106,9 +120,14 @@ def transaction(store):
 
 
 def financial_operation(method):
+    parameters = signature(method)
+
     @wraps(method)
     def execute(self, *args, **kwargs):
-        data = args[0] if args else kwargs.get("data")
+        bound = parameters.bind(self, *args, **kwargs)
+        payload_name = next((name for name in ("data", "payload")
+                             if isinstance(bound.arguments.get(name), dict)), None)
+        data = bound.arguments.get(payload_name) if payload_name else None
         key = data.get("request_id") if isinstance(data, dict) else None
         with transaction(self.store) as unit:
             if not key:
@@ -117,9 +136,12 @@ def financial_operation(method):
                 key = str(UUID(str(key)))
             except ValueError:
                 raise ValueError("معرف طلب الترحيل غير صالح.") from None
-            actor = kwargs.get("actor_id", args[1] if len(args) > 1 else None)
+            actor = bound.arguments.get("actor_id")
             identity = (method.__name__, int(actor), key)
-            digest = hashlib.sha256(json.dumps(data, sort_keys=True, default=str, ensure_ascii=False).encode()).hexdigest()
+            # Preserve the historical digest contract; include target identity for
+            # update methods whose document ID is a separate argument.
+            hash_data = data if "trans_id" not in bound.arguments else {"trans_id": bound.arguments["trans_id"], "payload": data}
+            digest = hashlib.sha256(json.dumps(hash_data, sort_keys=True, default=str, ensure_ascii=False, allow_nan=False).encode()).hexdigest()
             if isinstance(unit, dict):
                 cached = unit["posting_requests"].get(identity)
             else:
@@ -128,7 +150,7 @@ def financial_operation(method):
                 cached = cur.fetchone()
             if cached:
                 if cached[0] != digest:
-                    raise ValueError("استُخدم معرف الطلب مع بيانات مختلفة.")
+                    raise PostingConflict("استُخدم معرف الطلب مع بيانات مختلفة.")
                 return json.loads(cached[1])
             result = method(self, *args, **kwargs)
             encoded = json.dumps(result, default=str, ensure_ascii=False)
