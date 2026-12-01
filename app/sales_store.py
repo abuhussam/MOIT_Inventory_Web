@@ -607,6 +607,14 @@ class SalesService:
                 "unit_wac_base": round(unit_wac, 6), "line_cogs_base": line_cogs,
             })
 
+        # Aggregate all lines in base units, including repeated items. This read
+        # participates in the outer SERIALIZABLE posting transaction. The stock
+        # procedure remains the final guard against any concurrent external write.
+        for iid, (needed, _) in issued.items():
+            available = decimal_value(self.ops.get_stock_balance(store_id, iid))
+            if needed > available:
+                raise ValueError(f"الرصيد المتاح غير كافٍ للصنف رقم {iid} (المتاح: {available}، المطلوب: {needed}).")
+
         disc_f = float(validate_finite_number(data.get("discount_foreign", 0) or 0, "الخصم", min_val=0) or 0.0)
         tax_f = float(validate_finite_number(data.get("tax_foreign", 0) or 0, "الضريبة", min_val=0) or 0.0)
         # v19.0 Phase 1 — Server-side Organization Policy Enforcement (POS / Discount / Price Edit / Below-Cost WAC)

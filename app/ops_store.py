@@ -296,6 +296,7 @@ class OperationsService:
             cur = conn.cursor()
             cur.execute("SELECT ISNULL(Quantity, 0) FROM dbo.StockBalances WHERE StoreId = ? AND ItemId = ?;", (store_id, item_id))
             row = cur.fetchone()
+            finish_sql_cursor(cur)
             return float(row[0]) if row else 0.0
 
     def get_ops_lookups(self) -> Dict[str, Any]:

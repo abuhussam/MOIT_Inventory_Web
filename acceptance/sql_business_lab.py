@@ -259,7 +259,16 @@ class BusinessCycle:
         self.reports('core')
         self.invoice('sales',self.invoice_body('sales',self.i1,5,150,'CASH',is_pos=True),'cash POS',[(cash,750),(rev,-750),(cogs,550),(inv,-550)],750,550)
         self.stock(self.i1,{self.s1:165,self.s2:0},18150,110)
-        self.call('POST','/api/sales/invoices',status=400,json=self.invoice_body('sales',self.i1,166,150,'CASH'));self.check('negative stock rejected')
+        tables=('SalesInvoices','SalesInvoiceLines','Transactions','JournalHeaders','JournalLines','ItemCosts','PostingRequests','AuditLog')
+        before=[self.query('SELECT COUNT(*) FROM dbo.'+t)[0][0] for t in tables] if self.sql else None
+        self.call('POST','/api/sales/invoices',status=400,json=self.invoice_body('sales',self.i1,166,150,'CASH'))
+        split=self.invoice_body('sales',self.i1,100,150,'CASH')
+        split['lines'].append(dict(split['lines'][0],quantity=66))
+        self.call('POST','/api/sales/invoices',status=400,json=split)
+        self.check('negative stock rejected')
+        self.stock(self.i1,{self.s1:165,self.s2:0},18150,110)
+        if self.sql:
+            self.ev.equal('oversale no partial rows',[self.query('SELECT COUNT(*) FROM dbo.'+t)[0][0] for t in tables],before)
         self.item('/api/ops/transactions',trans_type='TRANSFER',from_store_id=self.s1,to_store_id=self.s2,trans_date=self.today,lines=[dict(item_id=self.i1,unit_id=self.unit,quantity=20)])
         self.check('transfer no net GL');self.stock(self.i1,{self.s1:145,self.s2:20},18150,110)
         self.policies(mod_vat=True,vat_mode='EXCLUSIVE',default_vat_rate='15.0000')
