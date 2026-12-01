@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set
+from .archive_acl import ArchiveACL
 
 _AR_DIACRITICS_RE = re.compile(r"[\u064B-\u065F\u0670\u0640]")
 _TOKEN_SPLIT_RE = re.compile(r"[\s\-_/\\|.,:;()\[\]{}]+")
@@ -155,6 +156,7 @@ class TurboSearchService:
         scope: str = "all",
         limit: int = 12,
         permissions: Optional[Dict[str, Dict[str, Any]]] = None,
+        actor_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
         perms = permissions or {}
@@ -183,7 +185,16 @@ class TurboSearchService:
             if sc == "vehicles" and not (_can("Vehicles") or _can("TransactionLookups")):
                 continue
 
-            idx = self._ensure_index(sc, can_view_secret=can_secret)
+            if sc == "archive":
+                if actor_id is None:
+                    continue
+                # Never reuse a shared document index across different principals.
+                acl = ArchiveACL(self.archive_svc.store, actor_id)
+                idx = InvertedPrefixIndex()
+                rows = self.archive_svc.list_documents(can_view_secret=can_secret, acl=acl)
+                idx.rebuild(rows, lambda r: f"{r.get('document_no','')} {r.get('title','')} {r.get('document_type','')} {r.get('entity_name','')} {r.get('folder_path','')}")
+            else:
+                idx = self._ensure_index(sc, can_view_secret=can_secret)
             hits = idx.search(query, limit=limit)
             for h in hits:
                 if sc == "archive" and not can_secret and h.get("confidentiality") in ("سري", "سري للغاية"):

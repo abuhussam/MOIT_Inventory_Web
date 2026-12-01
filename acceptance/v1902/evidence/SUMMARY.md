@@ -1,0 +1,2 @@
+# Sanitized evidence summary
+Targeted regression: 39 PASS, 0 FAIL, exit 0. Four initial regression checks and one ACL check were RED before their corresponding changes; all five GREEN after changes. Source tree verified against Git object IDs. Real SQL, full regression, CI and interactive browser are not certified. Detailed synthetic laboratory logs are intentionally excluded from the public repository.

@@ -1,0 +1,11 @@
+requirement_id,screen_id,control_id,role,method,path,db_effect,test_id,result,artifact
+SEARCH-01,GlobalSearch,search,restricted,GET,/api/search/instant,none,test_empty_permissions_search,PASS,TEST_RESULTS.json
+DMS-01,Archive,folder-list,archive-reader,GET,/api/archive/folders,none,test_folder_policy_end_to_end,PASS,TEST_RESULTS.json
+DMS-01,Archive,documents,archive-reader,GET,/api/archive/documents,none,test_folder_policy_end_to_end,PASS,TEST_RESULTS.json
+DMS-01,ArchiveReports,report,archive-reader,GET,/api/archive/reports,none,test_folder_policy_end_to_end,PASS,TEST_RESULTS.json
+DMS-01,Archive,open,archive-reader,GET,/api/archive/files/{id},audit,test_folder_policy_end_to_end,PASS,TEST_RESULTS.json
+DMS-01,Archive,delete,restricted,DELETE,/api/archive/documents/{id},no change on denial,test_folder_policy_end_to_end,PASS,TEST_RESULTS.json
+DMS-02,Archive,delete,archive-reader,DELETE,/api/archive/documents/{id},SQL,BLOCKED,BLOCKED,TEST_RESULTS.json
+AUTH-02,Login,logout,authenticated,POST,/api/auth/logout,session state,test_logout_current_session_only,PASS,TEST_RESULTS.json
+API-01,Health,health,anonymous,GET,/api/health,none,test_public_health_minimal,PASS,TEST_RESULTS.json
+UI-01,Login,hint,anonymous,GET,/login,none,test_demo_login_hint,PASS,TEST_RESULTS.json

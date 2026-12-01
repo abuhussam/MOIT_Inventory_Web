@@ -14,6 +14,8 @@ import mimetypes
 from typing import Any, Dict, List, Optional, Tuple
 
 from .db import DataStore, DemoDataStore, SqlServerDataStore
+from .archive_acl import ArchiveACL
+from .permissions import has_permission
 from .validators import validate_iso_date
 from .security import create_archive_password_hash, verify_archive_password
 
@@ -213,12 +215,23 @@ class ArchiveDmsService:
                 for r in cur.fetchall()
             ]
 
+    def list_folders_for_actor(self, actor_id: int, acl=None):
+        acl = acl or ArchiveACL(self.store, actor_id)
+        counts = {}
+        for doc_id, (folder_id, _, _) in acl.documents.items():
+            if acl.document(doc_id):
+                counts[folder_id] = counts.get(folder_id, 0) + 1
+        return [{**f, "documents_count": counts.get(f["folder_id"], 0)}
+                for f in self.list_folders() if acl.folder(f["folder_id"])]
+
     def create_folder(self, folder_name: str, parent_folder_id: Optional[int], password: Optional[str], actor_id: int) -> Dict[str, Any]:
         name = folder_name.strip()
         if not name:
             raise ValueError("اسم المجلد مطلوب.")
         ph, ps = create_archive_password_hash(password) if (password and password.strip()) else ("", "")
         if self.is_demo:
+            if parent_folder_id is not None:
+                ArchiveACL(self.store, actor_id).require_folder(parent_folder_id, 'subfolder')
             new_id = max((f["folder_id"] for f in self.store.archive_folders), default=0) + 1  # type: ignore
             rec = {"folder_id": new_id, "parent_folder_id": parent_folder_id, "folder_name": name, "password_hash": ph, "password_salt": ps, "is_deleted": False}
             self.store.archive_folders.append(rec)  # type: ignore
@@ -227,6 +240,8 @@ class ArchiveDmsService:
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
+            if parent_folder_id is not None:
+                ArchiveACL(self.store, actor_id, conn).require_folder(parent_folder_id, 'subfolder')
             cur = conn.cursor()
             cur.execute(
                 "INSERT INTO dbo.ArchiveFolders (ParentFolderId, FolderName, FolderPath, PasswordHash, PasswordSalt, CreatedBy, IsDeleted) OUTPUT INSERTED.FolderId VALUES (?, ?, ?, ?, ?, ?, 0);",
@@ -262,12 +277,13 @@ class ArchiveDmsService:
         search: str = "",
         confidentiality: str = "",
         can_view_secret: bool = False,
+        acl=None,
     ) -> List[Dict[str, Any]]:
         if self.is_demo:
             q = search.strip().lower()
             out = []
             for d in reversed(self.store.archive_documents):  # type: ignore
-                if d["is_deleted"]:
+                if d["is_deleted"] or (acl is not None and not acl.document(d["document_id"])):
                     continue
                 is_secret = d.get("confidentiality") in ("سري", "سري للغاية")
                 if is_secret and not can_view_secret:
@@ -332,7 +348,7 @@ class ArchiveDmsService:
                     "is_protected": bool(r[9]), "primary_file_id": int(r[10]) if r[10] else None,
                     "primary_file_name": str(r[11] or ""), "size_bytes": int(r[13] or 0),
                 }
-                for r in cur.fetchall()
+                for r in cur.fetchall() if acl is None or acl.document(int(r[0]))
             ]
 
 
@@ -344,13 +360,14 @@ class ArchiveDmsService:
         can_view_secret: bool = False,
         page: int = 1,
         page_size: int = 25,
+        acl=None,
     ) -> Dict[str, Any]:
         import math
         page = max(1, int(page))
         page_size = max(1, min(500, int(page_size)))
         all_rows = self.list_documents(
             folder_id=folder_id, search=search,
-            confidentiality=confidentiality, can_view_secret=can_view_secret,
+            confidentiality=confidentiality, can_view_secret=can_view_secret, acl=acl,
         )
         total = len(all_rows)
         total_pages = max(1, math.ceil(total / page_size))
@@ -378,7 +395,13 @@ class ArchiveDmsService:
         ext = ("." + file_name.rsplit(".", 1)[-1].lower()) if "." in file_name else ".bin"
         doc_date = validate_iso_date(payload.get("document_date") or dt.date.today().isoformat(), "تاريخ الوثيقة", required=True) or dt.date.today().isoformat()
 
+        conf = str(payload.get("confidentiality") or "عادي")
+        if conf not in CONF_TO_INT:
+            raise ValueError("تصنيف سرية غير صالح.")
+        if CONF_TO_INT[conf] >= 2 and not has_permission(self.store.get_user_permissions(actor_id), "ArchiveSecret", "add"):
+            raise PermissionError("لا توجد صلاحية إنشاء وثيقة سرية.")
         if self.is_demo:
+            ArchiveACL(self.store, actor_id).require_folder(int(payload.get("folder_id") or 1), 'add')
             new_id = max((d["document_id"] for d in self.store.archive_documents), default=0) + 1  # type: ignore
             doc_no = f"ARC-{doc_date[:4]}-{new_id:04d}"
             rec = {
@@ -408,6 +431,7 @@ class ArchiveDmsService:
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
+            ArchiveACL(self.store, actor_id, conn).require_folder(int(payload.get("folder_id") or 1), 'add')
             cur = conn.cursor()
             doc_no = f"ARC-{doc_date[:4]}-{int(dt.datetime.now().timestamp()) % 100000:05d}"
             cur.execute(
@@ -438,6 +462,7 @@ class ArchiveDmsService:
             return version
 
         if self.is_demo:
+            ArchiveACL(self.store, actor_id).require_file(file_id)
             f = next((x for x in self.store.archive_files if x["file_id"] == file_id), None)  # type: ignore
             if not f:
                 raise KeyError("الملف غير موجود.")
@@ -455,6 +480,7 @@ class ArchiveDmsService:
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
+            ArchiveACL(self.store, actor_id, conn).require_file(file_id)
             cur = conn.cursor()
             cur.execute(
                 """
@@ -480,6 +506,7 @@ class ArchiveDmsService:
 
     def delete_document(self, document_id: int, can_delete_secret: bool, actor_id: int) -> None:
         if self.is_demo:
+            ArchiveACL(self.store, actor_id).require_document(document_id, 'delete')
             d = next((x for x in self.store.archive_documents if x["document_id"] == document_id and not x["is_deleted"]), None)  # type: ignore
             if not d:
                 raise KeyError("الوثيقة غير موجودة.")
@@ -490,6 +517,7 @@ class ArchiveDmsService:
             return
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
+            ArchiveACL(self.store, actor_id, conn).require_document(document_id, 'delete')
             cur = conn.cursor()
             cur.execute("SELECT ISNULL(ConfidentialityLevel, 0) FROM dbo.ArchiveDocuments WITH (UPDLOCK, HOLDLOCK) WHERE DocumentId=? AND ISNULL(IsDeleted, 0)=0;", (document_id,))
             row = cur.fetchone()
@@ -506,6 +534,9 @@ class ArchiveDmsService:
 
     def move_document(self, document_id: int, target_folder_id: int, actor_id: int) -> None:
         if self.is_demo:
+            acl = ArchiveACL(self.store, actor_id)
+            acl.require_document(document_id, 'edit')
+            acl.require_folder(target_folder_id, 'add')
             d = next((x for x in self.store.archive_documents if x["document_id"] == document_id and not x["is_deleted"]), None)  # type: ignore
             if not d:
                 raise KeyError("الوثيقة غير موجودة.")
@@ -517,6 +548,9 @@ class ArchiveDmsService:
             return
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
+            acl = ArchiveACL(self.store, actor_id, conn)
+            acl.require_document(document_id, 'edit')
+            acl.require_folder(target_folder_id, 'add')
             cur = conn.cursor()
             cur.execute("EXEC dbo.usp_Archive_MoveDocumentToFolder @DocumentId=?, @FolderId=?, @UserId=?;", (document_id, target_folder_id, actor_id))
             conn.commit()
@@ -525,6 +559,7 @@ class ArchiveDmsService:
     def set_folder_password(self, folder_id: int, new_password: Optional[str], actor_id: int) -> bool:
         ph, ps = create_archive_password_hash(new_password) if (new_password and new_password.strip()) else ("", "")
         if self.is_demo:
+            ArchiveACL(self.store, actor_id).require_folder(folder_id, 'edit')
             f = next((x for x in self.store.archive_folders if x["folder_id"] == folder_id and not x["is_deleted"]), None)  # type: ignore
             if not f:
                 raise KeyError("المجلد غير موجود.")
@@ -534,6 +569,7 @@ class ArchiveDmsService:
             return bool(ph)
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
+            ArchiveACL(self.store, actor_id, conn).require_folder(folder_id, 'edit')
             cur = conn.cursor()
             cur.execute("UPDATE dbo.ArchiveFolders SET PasswordHash=?, PasswordSalt=?, UpdatedBy=?, UpdatedAt=GETDATE() WHERE FolderId=?;", (ph or None, ps or None, actor_id, folder_id))
             conn.commit()
@@ -542,6 +578,7 @@ class ArchiveDmsService:
     def set_document_password(self, document_id: int, new_password: Optional[str], actor_id: int) -> bool:
         ph, ps = create_archive_password_hash(new_password) if (new_password and new_password.strip()) else ("", "")
         if self.is_demo:
+            ArchiveACL(self.store, actor_id).require_document(document_id, 'edit')
             d = next((x for x in self.store.archive_documents if x["document_id"] == document_id and not x["is_deleted"]), None)  # type: ignore
             if not d:
                 raise KeyError("الوثيقة غير موجودة.")
@@ -551,6 +588,7 @@ class ArchiveDmsService:
             return bool(ph)
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
+            ArchiveACL(self.store, actor_id, conn).require_document(document_id, 'edit')
             cur = conn.cursor()
             cur.execute("UPDATE dbo.ArchiveDocuments SET DocumentPasswordHash=?, DocumentPasswordSalt=?, UpdatedBy=?, UpdatedAt=GETDATE() WHERE DocumentId=?;", (ph or None, ps or None, actor_id, document_id))
             conn.commit()
@@ -568,7 +606,12 @@ class ArchiveDmsService:
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute(
-                "SELECT P.GroupId, G.GroupName, P.CanView, P.CanAdd, P.CanDelete FROM dbo.ArchiveFolderPermissionsAdvanced P INNER JOIN dbo.ArchiveSecurityGroups G ON G.GroupId = P.GroupId WHERE P.FolderId = ?;",
+                """SELECT P.PrincipalId, G.GroupName,
+                   CASE WHEN MAX(CASE WHEN P.PermissionMode=N'DENY' AND (P.CanViewFolder=1 OR P.CanViewDocuments=1 OR P.CanOpenFiles=1) THEN 1 ELSE 0 END)=1 THEN 0 ELSE MAX(CASE WHEN P.PermissionMode=N'ALLOW' AND P.CanViewFolder=1 AND P.CanViewDocuments=1 AND P.CanOpenFiles=1 THEN 1 ELSE 0 END) END,
+                   CASE WHEN MAX(CASE WHEN P.PermissionMode=N'DENY' AND P.CanAddDocuments=1 THEN 1 ELSE 0 END)=1 THEN 0 ELSE MAX(CASE WHEN P.PermissionMode=N'ALLOW' AND P.CanAddDocuments=1 THEN 1 ELSE 0 END) END,
+                   CASE WHEN MAX(CASE WHEN P.PermissionMode=N'DENY' AND P.CanDeleteDocuments=1 THEN 1 ELSE 0 END)=1 THEN 0 ELSE MAX(CASE WHEN P.PermissionMode=N'ALLOW' AND P.CanDeleteDocuments=1 THEN 1 ELSE 0 END) END
+                   FROM dbo.ArchiveFolderPermissionsAdvanced P INNER JOIN dbo.ArchiveSecurityGroups G ON G.GroupId=P.PrincipalId
+                   WHERE P.FolderId=? AND P.PrincipalType=N'GROUP' GROUP BY P.PrincipalId,G.GroupName;""",
                 (folder_id,),
             )
             return [{"folder_id": folder_id, "group_id": int(r[0]), "group_name": str(r[1]), "can_view": bool(r[2]), "can_upload": bool(r[3]), "can_delete": bool(r[4])} for r in cur.fetchall()]
@@ -587,17 +630,24 @@ class ArchiveDmsService:
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
             cur = conn.cursor()
-            cur.execute("DELETE FROM dbo.ArchiveFolderPermissionsAdvanced WHERE FolderId=? AND GroupId=?;", (folder_id, group_id))
-            cur.execute(
-                "INSERT INTO dbo.ArchiveFolderPermissionsAdvanced (FolderId, GroupId, CanView, CanAdd, CanDelete) VALUES (?, ?, ?, ?, ?);",
-                (folder_id, group_id, int(can_view), int(can_upload), int(can_delete)),
-            )
+            tag = "MOIT_WEB_GROUP_ACL_V1902"
+            cur.execute("SELECT COUNT(*) FROM dbo.ArchiveFolderPermissionsAdvanced WITH (UPDLOCK,HOLDLOCK) WHERE FolderId=? AND PrincipalType=N'GROUP' AND PrincipalId=? AND ISNULL(Notes,N'')<>?;", (folder_id,group_id,tag))
+            if int(cur.fetchone()[0]):
+                raise ValueError("توجد سياسة متقدمة لهذا المجلد؛ استخدم مدير الصلاحيات المتقدم لتعديلها.")
+            cur.execute("DELETE FROM dbo.ArchiveFolderPermissionsAdvanced WHERE FolderId=? AND PrincipalType=N'GROUP' AND PrincipalId=? AND Notes=?;", (folder_id,group_id,tag))
+            for mode, view, add, delete in (("ALLOW",can_view,can_upload,can_delete),("DENY",not can_view,not can_upload,not can_delete)):
+                cur.execute("""INSERT INTO dbo.ArchiveFolderPermissionsAdvanced
+                    (FolderId, PrincipalType, PrincipalId, PermissionMode, CanViewFolder, CanViewDocuments, CanOpenFiles,
+                     CanAddDocuments, CanEditDocuments, CanDeleteDocuments, CanPrintDocuments, CanGrantPermission, CanCreateSubFolders, ApplyToChildren, Notes, CreatedBy)
+                    VALUES (?,N'GROUP',?,?,?,?,?,?,?,?,?,?,?,1,?,?);""",
+                    (folder_id,group_id,mode,int(view),int(view),int(view),int(add),int(add),int(delete),int(view),int(mode=="DENY"),int(add),tag,actor_id))
+            cur.execute("INSERT INTO dbo.AuditLog(EntityName,EntityId,ActionType,ActionDescription,PerformedBy,PerformedAt) VALUES(N'ArchiveFolderPermissionsAdvanced',?,N'EDIT',N'تحديث صلاحيات مجموعة الأرشيف',?,GETDATE());",(folder_id,actor_id))
             conn.commit()
 
     # ---------------- ARCHIVE REPORTS ----------------
-    def get_archive_reports(self, can_view_secret: bool) -> Dict[str, Any]:
-        docs = self.list_documents(can_view_secret=can_view_secret)
-        folders = self.list_folders()
+    def get_archive_reports(self, can_view_secret: bool, acl=None) -> Dict[str, Any]:
+        docs = self.list_documents(can_view_secret=can_view_secret, acl=acl)
+        folders = self.list_folders_for_actor(acl.actor, acl) if acl is not None else self.list_folders()
         by_folder: Dict[str, int] = {}
         by_type: Dict[str, int] = {}
         by_conf: Dict[str, int] = {}
@@ -623,6 +673,9 @@ class ArchiveDmsService:
                     {"audit_id": int(r[0]), "document_id": r[1], "action_type": str(r[2]), "action_description": str(r[3]), "performed_by": str(r[4]), "performed_at": str(r[5])}
                     for r in cur.fetchall()
                 ]
+        if acl is not None:
+            visible_ids = {d['document_id'] for d in docs}
+            audit_rows = [r for r in audit_rows if r.get('document_id') in visible_ids]
         return {
             "stats": {
                 "total_folders": len(folders),

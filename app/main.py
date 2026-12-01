@@ -626,7 +626,7 @@ def create_app(
         enforce_permission(session.permissions, "Transactions", "view")
         enforce_permission(session.permissions, "Archive", "add")
         tx = ops_svc.get_transaction_detail(trans_id)
-        folders = archive_svc.list_folders()
+        folders = archive_svc.list_folders_for_actor(session.user_id)
         target_folder = next(
             (f for f in folders if "صرف" in f.get("folder_name", "") or "توريد" in f.get("folder_name", "")),
             folders[0] if folders else None,
@@ -668,7 +668,7 @@ def create_app(
         limit: int = Query(default=15, ge=1, le=50),
         session: SessionContext = Depends(get_current_session),
     ) -> Dict[str, Any]:
-        return turbo_svc.instant_search(query=q, scope=scope, limit=limit, permissions=session.permissions)
+        return turbo_svc.instant_search(query=q, scope=scope, limit=limit, permissions=session.permissions, actor_id=session.user_id)
 
     # Static & PWA routes
     if static_dir.exists():

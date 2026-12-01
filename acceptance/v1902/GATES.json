@@ -1,0 +1,1 @@
+{"phase":1,"decision":"NO-GO","G01_source":"PASS","G02_findings":"BLOCKED","G03_regression":"BLOCKED","G04_security":"BLOCKED","G06_SQL2014":"BLOCKED","G07_browser":"BLOCKED","G10_CI":"NOT_RUN","G05_financial":"NOT_RUN","G08_performance":"NOT_RUN","G09_operation":"NOT_RUN","G11_release":"NOT_RUN","G12_final":"NOT_RUN"}

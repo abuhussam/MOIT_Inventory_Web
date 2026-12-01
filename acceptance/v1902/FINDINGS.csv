@@ -1,0 +1,20 @@
+id,severity,status,scope,residual
+DMS-01,P0,BLOCKED,ACL implemented and targeted Demo PASS,SQL parity migration and concurrency unverified
+DMS-02,P0,BLOCKED,SQL conditional delete and atomic audit implemented,real SQL required
+SEARCH-01,P0,PASS,empty permission denied in Demo and scoped archive search,SQL ACL parity separate
+AUTH-01,P0,NOT_RUN,not changed,secure provisioning and modern hashing required
+AUTH-02,P1,PASS,current session revocation and restart tested,distributed production test required
+AUTH-03,P1,NOT_RUN,not changed,shared rate limiter and trusted proxy required
+AUDIT-01,P1,BLOCKED,delete audit in SQL transaction,other sensitive writes remain
+AUDIT-02,P1,NOT_RUN,not changed,independent audit permissions required
+DMS-04,P1,BLOCKED,Base64 bound before decoding,ASGI body limit scanner and streaming remain
+API-01,P2,BLOCKED,health database metadata minimized,other exception routes and privileged diagnostics remain
+UI-01,P2,PASS,Demo hint corrected and HTTP contract tested,browser blocked
+FIN-01,P1,NOT_RUN,phase 2,not started
+FIN-02,P1,NOT_RUN,phase 2,not started
+DMS-03,P1,NOT_RUN,phase 2,not started
+DB-01,P1,NOT_RUN,phase 2,not started
+BACKUP-01,P1,NOT_RUN,phase 2,not started
+PERF-01,P1,NOT_RUN,phase 2,not started
+UI-02,P2,NOT_RUN,phase 3,not started
+BUILD-01,P2,NOT_RUN,phase 3,not started

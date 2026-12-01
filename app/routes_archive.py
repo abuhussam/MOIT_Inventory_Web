@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from pydantic import BaseModel, Field
 
 from .archive_store import ArchiveDmsService
+from .archive_acl import ArchiveACL
 from .permissions import enforce_permission, has_permission
 from .policies_store import PolicyDisabledError
 from .security import build_content_disposition
@@ -80,7 +81,7 @@ def build_archive_router(archive_svc: ArchiveDmsService, get_current_session: Ca
     @router.get("/folders")
     def api_list_folders(session=Depends(get_current_session)):
         enforce_permission(session.permissions, "Archive", "view")
-        return {"items": archive_svc.list_folders()}
+        return {"items": archive_svc.list_folders_for_actor(session.user_id)}
 
     @router.post("/folders")
     def api_create_folder(body: CreateFolderPayload, session=Depends(get_current_session)):
@@ -97,6 +98,7 @@ def build_archive_router(archive_svc: ArchiveDmsService, get_current_session: Ca
     def api_unlock_folder(folder_id: int, body: UnlockPayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "Archive", "view")
         try:
+            ArchiveACL(archive_svc.store, session.user_id).require_folder(folder_id, "folder")
             ok = archive_svc.verify_folder_unlock(folder_id, body.password)
             if not ok:
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="كلمة مرور المجلد غير صحيحة.")
@@ -117,13 +119,14 @@ def build_archive_router(archive_svc: ArchiveDmsService, get_current_session: Ca
     ):
         enforce_permission(session.permissions, "Archive", "view")
         can_secret = has_permission(session.permissions, "ArchiveSecret", "view")
+        acl = ArchiveACL(archive_svc.store, session.user_id)
         if page is not None:
             res = archive_svc.list_documents_paged(
                 folder_id=folder_id, search=search, confidentiality=confidentiality,
-                can_view_secret=can_secret, page=page, page_size=page_size,
+                can_view_secret=can_secret, page=page, page_size=page_size, acl=acl,
             )
             return {"can_view_secret": can_secret, **res}
-        rows = archive_svc.list_documents(folder_id=folder_id, search=search, confidentiality=confidentiality, can_view_secret=can_secret)
+        rows = archive_svc.list_documents(folder_id=folder_id, search=search, confidentiality=confidentiality, can_view_secret=can_secret, acl=acl)
         return {
             "can_view_secret": can_secret,
             "items": rows,
@@ -257,7 +260,7 @@ def build_archive_router(archive_svc: ArchiveDmsService, get_current_session: Ca
     def api_archive_reports(session=Depends(get_current_session)):
         enforce_permission(session.permissions, "ArchiveReports", "view")
         can_secret = has_permission(session.permissions, "ArchiveSecret", "view")
-        return archive_svc.get_archive_reports(can_view_secret=can_secret)
+        return archive_svc.get_archive_reports(can_view_secret=can_secret, acl=ArchiveACL(archive_svc.store, session.user_id))
 
     @router.get("/security-groups")
     def api_list_groups(session=Depends(get_current_session)):
