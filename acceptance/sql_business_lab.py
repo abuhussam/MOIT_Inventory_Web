@@ -310,9 +310,14 @@ class BusinessCycle:
         self.reports('before inventory count')
         # Count actual stock, deliberately one shortage. Verify quantity and monetary posting.
         session=self.item('/api/ops/annual-inventory',inventory_year=self.year,store_id=self.s2,inventory_date=self.today)
-        self.ev.equal('count fixture lines',len(session['lines']),1)
+        # SQL legacy procedure deliberately includes all active items, including
+        # items with zero stock; Demo currently includes only positive quantities.
+        counted={self.i1:19,self.i2:0} if self.sql else {self.i1:19}
+        system={self.i1:20,self.i2:0} if self.sql else {self.i1:20}
+        self.ev.equal('count fixture item set',sorted(ln['item_id'] for ln in session['lines']),sorted(counted))
         for ln in session['lines']:
-            self.call('PUT',f"/api/ops/annual-inventory/lines/{ln['inventory_line_id']}",json={'counted_quantity':19,'notes':'UAT shortage'})
+            self.ev.amount('count opening system quantity',ln['system_quantity'],system[ln['item_id']])
+            self.call('PUT',f"/api/ops/annual-inventory/lines/{ln['inventory_line_id']}",json={'counted_quantity':counted[ln['item_id']],'notes':'UAT actual count'})
         self.item(f"/api/ops/annual-inventory/{session['inventory_id']}/review")
         inv_id=session['inventory_id']
         original=self.app.state.ops_svc._post_inventory_variance_journal
@@ -323,9 +328,16 @@ class BusinessCycle:
             self.call('POST',f'/api/ops/annual-inventory/{inv_id}/approve',status=500,json={'notes':'rollback test'})
         self.check('inventory approval injected failure unchanged GL')
         self.stock(self.i1,{self.s1:145,self.s2:20},18150,110)
-        self.ev.equal('inventory rollback leaves review',self.get(f'/api/ops/annual-inventory/{inv_id}')['item']['status'],'IN_REVIEW')
-        self.item(f'/api/ops/annual-inventory/{inv_id}/approve')
+        self.ev.equal('inventory rollback leaves review',self.get(f'/api/ops/annual-inventory/{inv_id}')['item']['status'],'REVIEW' if self.sql else 'IN_REVIEW')
+        closed=self.item(f'/api/ops/annual-inventory/{inv_id}/approve')
+        self.ev.equal('approved count state',closed['status'],'CLOSED' if self.sql else 'APPROVED')
         self.check('inventory shortage',[(cogs,110),(inv,-110)])
+        if self.sql:
+            jrows=self.query("SELECT BranchId,TotalDebitBase,TotalCreditBase FROM dbo.JournalHeaders WHERE SourceModule=N'INVENTORY_VARIANCE' AND SourceRefId=? AND Status=N'POSTED'",inv_id)
+            self.ev.equal('count one persistent variance journal',len(jrows),1)
+            self.ev.equal('count journal store branch',jrows[0][0],self.branch)
+            self.ev.amount('count journal debit',jrows[0][1],110)
+            self.ev.amount('count journal credit',jrows[0][2],110)
         self.stock(self.i1,{self.s1:145,self.s2:19},18040,110)
         self.reports('after inventory count')
         # Independent approval maker/checker.

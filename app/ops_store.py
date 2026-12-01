@@ -198,8 +198,15 @@ class OperationsService:
                 "line_notes": f"تسوية فروقات الجرد السنوي — {inventory_no}",
             })
 
+        # Attribute the variance to the mapped operational branch. Legacy stores
+        # without a mapping retain the existing default-main behavior.
+        branches = [b for b in self._gl_svc.acct.list_branches() if b.get("is_active", True) and int(store_id) in b.get("store_ids", [])]
+        if len(branches) > 1:
+            raise ValueError("المخزن مرتبط بأكثر من فرع؛ حدد تبعيته قبل تسوية الجرد.")
+        branch_id = branches[0]["branch_id"] if branches else None
         return self._gl_svc.create_journal(
             journal_date=inv_date,
+            branch_id=branch_id,
             description=f"قيد تسوية فروقات الجرد السنوي — جلسة {inventory_no}",
             lines=j_lines,
             actor_id=actor_id,
