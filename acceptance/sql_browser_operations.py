@@ -174,8 +174,8 @@ def run(server, output):
                             assert trans and journal
                             record("PurchaseInvoices","journal balance","buyer",[(expected,expected)],query("SELECT SUM(DebitBase),SUM(CreditBase) FROM dbo.JournalLines WHERE JournalId=?",journal))
                             record("PurchaseInvoices","WAC quantity and carrying value","buyer",[(Decimal("12.3456"),Decimal("3"),expected)],query("SELECT AvgCostBase,TotalQtyOnHand,CarryingValueBase FROM dbo.ItemCosts WHERE ItemId=?",items[engine]))
-                            page.locator(f'.pi-view-btn[data-id="{iid}"]').click()
-                            expect(page.get_by_text(ref,exact=True).first).to_be_visible()
+                            click_request(page,page.locator(f'.pi-view-btn[data-id="{iid}"]'),"GET",f"/api/purchasing/invoices/{iid}")
+                            expect(page.locator("#piDetailSupplierRef")).to_have_text(ref)
                             record("PurchaseInvoices","pi-view-btn","buyer",True,True)
                             record("PurchaseInvoices","page errors","buyer",[],errors)
                         finally:ctx.close()

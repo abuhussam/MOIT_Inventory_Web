@@ -305,6 +305,7 @@
       const body = `
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px;padding:12px;border-radius:12px;background:rgba(45,212,191,0.06);border:1px solid rgba(45,212,191,0.2);">
           <div><small style="color:var(--muted);">رقم الفاتورة</small><div class="mono" style="font-weight:700;">${escapeHtml(inv.invoice_no)}</div></div>
+          <div><small style="color:var(--muted);">رقم فاتورة المورد</small><div class="mono" id="piDetailSupplierRef">${escapeHtml(inv.supplier_invoice_no || "—")}</div></div>
           <div><small style="color:var(--muted);">المورد</small><div>${escapeHtml(inv.supplier_name)}</div></div>
           <div><small style="color:var(--muted);">التاريخ</small><div class="mono">${escapeHtml(inv.invoice_date)}</div></div>
           <div><small style="color:var(--muted);">المخزن المستلم</small><div>${escapeHtml(inv.store_name)}</div></div>
