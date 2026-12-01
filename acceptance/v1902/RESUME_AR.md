@@ -15,3 +15,6 @@
 
 ## حملة الإغلاق RC2 — NO-GO
 المصدر الأخير 895dc56085a675e81d53a95af1444096e9ca1cd5، tree b46bb2c2129b42e76b07377ae65fa3a94f6e4670. الانحدار الكامل على 8a9e6b402c99624de004f08cef1b61db0afbea1f: 327 PASS و1 SKIP. SQL2022 الحقيقي: تثبيت ومخطط PASS، استعادة FAIL 208. CI الأول: 46687183802؛ تصحيح python-multipart ورصد CI الثاني 46687869114 (queued). اقرأ final/STATUS_AR.md وRESULTS.json وCI_RUNS.json وGATES.json. لا تدمج main ولا Stable؛ استكمل SQL2014 والمطابقة والأمان والأداء والواجهة والبناء.
+
+## متابعة RC2 — NO-GO
+المصدر المرشح 6366a2b47f4642193666459c27503499125af47d؛ SQL الحقيقي على f42ba43ae998df6349e987432d073a4718fb6fd6 PASS (run 46693154892)، محلي 333 PASS و1 SKIP؛ متصفح 780/800، فشل عنوان Dashboard فقط وصُحح على المرشح، التشغيل الكامل 46694076298 queued عند الرصد. راجع followup/STATUS_AR.md وRESULTS.json. لا اعتماد شامل ولا دمج إلى main.

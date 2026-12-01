@@ -2,19 +2,19 @@ id,severity,status,scope,residual
 DMS-01,P0,BLOCKED,ACL implemented and targeted Demo PASS,SQL parity migration and concurrency unverified
 DMS-02,P0,BLOCKED,SQL conditional delete and atomic audit implemented,real SQL required
 SEARCH-01,P0,BLOCKED,previous demo contract preserved,SQL authorization parity pending
-AUTH-01,P0,BLOCKED,"PBKDF2, disabled default seed, explicit provisioning, demo tests passed",SQL migration and legacy client compatibility unverified; no first-login rotation workflow
+AUTH-01,P0,BLOCKED,SQL2022 HTTP login and fiscal fixture PASS; prior PBKDF2 provisioning preserved,legacy client compatibility and first-login rotation unverified
 AUTH-02,P1,BLOCKED,revocation tests pass; fresh permission reads,production worker/session verification pending
 AUTH-03,P1,BLOCKED,"SQLite atomic bounded account/IP guard, spoof and concurrent admission tests PASS",real SQL multi-worker and trusted deployment verification pending
-AUDIT-01,P1,BLOCKED,selected SQL mutations now audit within transaction,all sensitive operations and fault injection not verified on SQL
+AUDIT-01,P1,BLOCKED,ODBC result draining; transactional purchase rollback/replay PASS on SQL2022,all sensitive routes and fault injection pending
 AUDIT-02,P1,BLOCKED,"independent AuditLog view/print permissions, demo allow/deny tests",actual SQL migration and UI test pending
 DMS-04,P1,BLOCKED,"bounded ASGI request body, attachment MIME and cache protections","streaming, real scanner and quarantine not completed"
 API-01,P2,BLOCKED,"untrusted forwarded headers ignored, null origin rejected, sensitive response protections",full route matrix and production TLS/proxy pending
-UI-01,P2,BLOCKED,previous HTTP contracts retained,real browser test pending
-FIN-01,P1,BLOCKED,transaction and replay safeguards targeted PASS,remaining posting routes and real SQL
-FIN-02,P1,BLOCKED,GL Decimal and precision boundary targeted PASS,all module reconciliation and real SQL
+UI-01,P2,BLOCKED,real browser 780/800 navigation/layout PASS; theme interaction 4/4 PASS; title corrected,candidate rerun and all CRUD/control tests pending
+FIN-01,P1,BLOCKED,"SQL2022 purchase rollback, 20 replays, 20 sessions and 20 journals PASS","remaining posting routes, SQL2014 and full reconciliation pending"
+FIN-02,P1,BLOCKED,"SQL2022 purchase WAC, aging and journal balance PASS",cross-module reconciliation and SQL2014 pending
 DMS-03,P1,NOT_RUN,phase 2,not started
-DB-01,P1,BLOCKED,SQL 2022 actual clean install PASS; 025 migration and explicit lab configuration,"upgrade path, repeated and checksum verification pending; 2014 untested"
-BACKUP-01,P1,BLOCKED,engine major compatibility guard and actual backup test started,actual restore FAIL 208 missing marker; root cause unproven; RPO/RTO pending
-PERF-01,P1,NOT_RUN,phase 2,not started
-UI-02,P2,BLOCKED,version and cache contracts PASS,browser upgrade and multi-tab unverified
-BUILD-01,P2,BLOCKED,runtime multipart dependency declared; pinned Actions and real CI triggered,CI retry pending; dependency lock/SBOM/Windows/secret scan not done
+DB-01,P1,BLOCKED,"SQL2022 clean install, legacy/repeated upgrade and partial rejection PASS",migration checksum verification and SQL2014 pending
+BACKUP-01,P1,BLOCKED,SQL2022 restore with committed marker and dedicated maintenance connection PASS,"SQL2014, broader failure recovery, RPO/RTO pending"
+PERF-01,P1,BLOCKED,20-session SQL2022 purchase P50 0.524s P95 0.826s 22.956/s,single scenario; no baseline or full load certification
+UI-02,P2,BLOCKED,"theme popover verified in Chromium and Firefox, two viewports",browser cache upgrade and multi-tab verification pending
+BUILD-01,P2,BLOCKED,GitHub regression and actual SQL2022 job PASS on earlier source,candidate full CI pending; lock/SBOM/Windows/secret scan not done

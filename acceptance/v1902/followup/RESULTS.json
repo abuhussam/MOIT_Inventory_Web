@@ -1,0 +1,97 @@
+{
+  "decision": "NO-GO",
+  "candidate_source_sha": "6366a2b47f4642193666459c27503499125af47d",
+  "candidate_source_tree": "705f9a197328eaab34b735f8488175f4bfa349ed",
+  "local_regression": {
+    "sha": "f42ba43ae998df6349e987432d073a4718fb6fd6",
+    "total": 334,
+    "pass": 333,
+    "skip": 1,
+    "fail": 0,
+    "seconds": 141.7
+  },
+  "last_title_fix": {
+    "sha": "6366a2b47f4642193666459c27503499125af47d",
+    "node_syntax": "PASS",
+    "branding_tests_pass": 2
+  },
+  "github_regression": {
+    "sha": "385993ddd72a03746f64f91bfaed0bc0d4186fb3",
+    "run": 46691512981,
+    "job": 142799931313,
+    "total": 330,
+    "pass": 329,
+    "skip": 1,
+    "fail": 0
+  },
+  "sql2022": {
+    "sha": "f42ba43ae998df6349e987432d073a4718fb6fd6",
+    "run": 46693154892,
+    "job": 142805787214,
+    "artifact": 15513980490,
+    "status": "PASS",
+    "engine": "16.0.4325.4",
+    "compat": 120,
+    "fresh_install": "PASS",
+    "backup_restore_marker": "PASS",
+    "legacy_repeat_upgrade": "PASS",
+    "partial_database_unchanged": "PASS",
+    "rollback_replay_WAC_aging_journal_balance": "PASS",
+    "concurrent_sessions": 20,
+    "invoices": 20,
+    "journals": 20,
+    "p50_s": 0.524,
+    "p95_s": 0.826,
+    "throughput_per_s": 22.956,
+    "performance_scope": "single purchase scenario; no baseline"
+  },
+  "browser": {
+    "sha": "385993ddd72a03746f64f91bfaed0bc0d4186fb3",
+    "run": 46691512981,
+    "job": 142799931545,
+    "artifact": 15512286781,
+    "status": "FAIL",
+    "setup_checks": [
+      {
+        "engine": "chromium",
+        "width": 1440,
+        "height": 900,
+        "theme_toggle": "PASS"
+      },
+      {
+        "engine": "chromium",
+        "width": 390,
+        "height": 844,
+        "theme_toggle": "PASS"
+      },
+      {
+        "engine": "firefox",
+        "width": 1440,
+        "height": 900,
+        "theme_toggle": "PASS"
+      },
+      {
+        "engine": "firefox",
+        "width": 390,
+        "height": 844,
+        "theme_toggle": "PASS"
+      }
+    ],
+    "expected": 800,
+    "executed": 800,
+    "pass": 780,
+    "fail": 20,
+    "failure_cause": "Dashboard sidebar title differs from main heading, all 20 failures; corrected at candidate source; rerun required"
+  },
+  "candidate_run": {
+    "id": 46694076298,
+    "status_at_observation": "queued",
+    "jobs": [
+      "regression",
+      "browser",
+      "sql2022"
+    ]
+  },
+  "sql2014": "NOT_RUN",
+  "full_ui_crud": "NOT_RUN"
+}
