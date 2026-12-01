@@ -354,6 +354,65 @@ class ArchiveDmsService:
             ]
 
 
+    def _sql_documents_paged(self, actor_id, folder_id, search, confidentiality, page, page_size):
+        """Authorize, count and page in SQL, not in a full Python document snapshot."""
+        import math
+        q = search.strip()
+        conf_int = CONF_TO_INT.get(confidentiality) if confidentiality else None
+        if confidentiality and conf_int is None:
+            raise ValueError("تصنيف سرية غير صالح.")
+        with self.store._connect() as conn:
+            rights = ArchiveACL(self.store, actor_id, conn, folders_only=True)
+            if not has_permission(rights.permissions, "Archive", "view"):
+                raise PermissionError("لا توجد صلاحية عرض الأرشيف.")
+            secret = has_permission(rights.permissions, "ArchiveSecret", "view")
+            allowed = [(fid,) for fid in rights.folders if rights.folder(fid, "view")]
+            cur = conn.cursor()
+            try:
+                cur.execute("CREATE TABLE #ArchivePageFolders (FolderId int NOT NULL PRIMARY KEY)")
+                if allowed:
+                    cur.executemany("INSERT INTO #ArchivePageFolders(FolderId) VALUES (?)", allowed)
+                # Mirrors ArchiveACL.document(view): explicit document rules are restrictive;
+                # an owner exception exists only if no rule for the requesting principal.
+                where = """FROM dbo.ArchiveDocuments D WITH (HOLDLOCK)
+                    WHERE D.IsDeleted=0
+                    AND (?=1 OR ISNULL(D.ConfidentialityLevel,0)<2)
+                    AND (? IS NULL OR ISNULL(D.ConfidentialityLevel,0)=?)
+                    AND (? IS NULL OR D.FolderId=?)
+                    AND (EXISTS (SELECT 1 FROM #ArchivePageFolders A WHERE A.FolderId=D.FolderId)
+                         OR (D.FolderId IS NULL AND ?=1))
+                    AND (?=N'' OR D.Title LIKE N'%' + ? + N'%' OR D.DocumentNo LIKE N'%' + ? + N'%' OR ISNULL(D.EntityName,N'') LIKE N'%' + ? + N'%')
+                    AND (NOT EXISTS (SELECT 1 FROM dbo.ArchiveDocumentPermissions P WITH (HOLDLOCK) WHERE P.DocumentId=D.DocumentId)
+                         OR (EXISTS (SELECT 1 FROM dbo.ArchiveDocumentPermissions P WITH (HOLDLOCK) WHERE P.DocumentId=D.DocumentId AND P.UserId=?)
+                             AND NOT EXISTS (SELECT 1 FROM dbo.ArchiveDocumentPermissions P WITH (HOLDLOCK) WHERE P.DocumentId=D.DocumentId AND P.UserId=? AND ISNULL(P.CanView,0)=0))
+                         OR (D.OwnerUserId=? AND NOT EXISTS (SELECT 1 FROM dbo.ArchiveDocumentPermissions P WITH (HOLDLOCK) WHERE P.DocumentId=D.DocumentId AND P.UserId=?)))"""
+                args = (int(secret), conf_int, conf_int, folder_id, folder_id, int(not rights.rules), q, q, q, q,
+                        actor_id, actor_id, actor_id, actor_id)
+                cur.execute("SELECT COUNT_BIG(*) " + where, args)
+                total = int(cur.fetchone()[0])
+                pages = max(1, math.ceil(total / page_size))
+                cur_page = min(page, pages)
+                # Select the authorized page IDs before obtaining attachment metadata; never SELECT FileData.
+                cur.execute("""WITH PageIds AS (SELECT D.DocumentId """ + where + """
+                        ORDER BY D.DocumentId DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY)
+                    SELECT D.DocumentId,D.DocumentNo,ISNULL(D.DocumentType,N''),ISNULL(D.ReferenceNo,N''),
+                           CONVERT(nvarchar(10),D.DocumentDate,120),ISNULL(D.EntityName,N''),D.Title,D.FolderId,
+                           ISNULL(F.FolderPath,F.FolderName),CASE WHEN ISNULL(D.DocumentPasswordHash,N'')<>N'' THEN 1 ELSE 0 END,
+                           AF.FileId,AF.FileName,ISNULL(D.ConfidentialityLevel,0),AF.FileSizeBytes
+                    FROM PageIds P JOIN dbo.ArchiveDocuments D WITH (HOLDLOCK) ON D.DocumentId=P.DocumentId
+                    LEFT JOIN dbo.ArchiveFolders F WITH (HOLDLOCK) ON F.FolderId=D.FolderId
+                    OUTER APPLY (SELECT TOP 1 FileId,FileName,ISNULL(FileSizeBytes,DATALENGTH(FileData)) FileSizeBytes
+                                 FROM dbo.ArchiveDocumentFiles WITH (HOLDLOCK) WHERE DocumentId=D.DocumentId ORDER BY IsPrimary DESC,FileId ASC) AF
+                    ORDER BY D.DocumentId DESC;""", args + ((cur_page - 1) * page_size, page_size))
+                rows = [{"document_id":int(r[0]),"document_no":str(r[1]),"document_type":str(r[2]),
+                         "reference_no":str(r[3]),"document_date":str(r[4]),"entity_name":str(r[5]),"title":str(r[6]),
+                         "folder_id":int(r[7]) if r[7] else None,"folder_path":str(r[8] or ""),"is_protected":bool(r[9]),
+                         "primary_file_id":int(r[10]) if r[10] else None,"primary_file_name":str(r[11] or ""),
+                         "confidentiality":INT_TO_CONF.get(int(r[12] or 0),"عادي"),"size_bytes":int(r[13] or 0)} for r in cur.fetchall()]
+                return {"items":rows,"total_count":total,"page":cur_page,"page_size":page_size,"total_pages":pages}
+            finally:
+                cur.close()
+
     def list_documents_paged(
         self,
         folder_id: Optional[int] = None,
@@ -363,10 +422,13 @@ class ArchiveDmsService:
         page: int = 1,
         page_size: int = 25,
         acl=None,
+        actor_id=None,
     ) -> Dict[str, Any]:
         import math
         page = max(1, int(page))
         page_size = max(1, min(500, int(page_size)))
+        if not self.is_demo and actor_id is not None:
+            return self._sql_documents_paged(int(actor_id), folder_id, search, confidentiality, page, page_size)
         all_rows = self.list_documents(
             folder_id=folder_id, search=search,
             confidentiality=confidentiality, can_view_secret=can_view_secret, acl=acl,

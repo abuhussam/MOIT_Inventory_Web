@@ -19,9 +19,9 @@ class ArchiveACL:
     Configured/inherited rules require an applicable grant; explicit denial wins.
     No owner or administrative override of a folder denial or secrecy requirement.
     """
-    def __init__(self, store, actor_id, conn=None):
+    def __init__(self, store, actor_id, conn=None, *, folders_only=False):
         self.actor = int(actor_id)
-        self.permissions = store.get_user_permissions(self.actor)
+        self.permissions = {} if folders_only and conn is not None else store.get_user_permissions(self.actor)
         self.principals = {('USER', self.actor)}
         self.folders = {}
         self.documents = {}
@@ -31,7 +31,7 @@ class ArchiveACL:
         if isinstance(store, DemoDataStore):
             self._demo(store)
         elif conn is not None:
-            self._sql(conn)
+            self._sql(conn, folders_only=folders_only)
         else:
             with store._connect() as owned:
                 self._sql(owned)
@@ -59,14 +59,20 @@ class ArchiveACL:
             self.doc_rules[r['document_id']].append((r['user_id'], _bits(('view','edit','delete'),
                  (r['can_view'],r['can_edit'],r['can_delete']))))
 
-    def _sql(self, conn):
+    def _sql(self, conn, *, folders_only=False):
         c = conn.cursor()
+        if folders_only:
+            # Page authorization and data use the same SQL transaction and locks.
+            c.execute('SELECT ScreenName,CanView,CanAdd,CanEdit,CanDelete,CanPrint FROM dbo.UserPermissions WITH (HOLDLOCK) WHERE UserId=?;', (self.actor,))
+            self.permissions = {str(r[0]): dict(zip(('can_view','can_add','can_edit','can_delete','can_print'),map(bool,r[1:]))) for r in c.fetchall()}
+
         c.execute('SELECT FolderId, ParentFolderId, ConfidentialityLevel FROM dbo.ArchiveFolders WITH (HOLDLOCK) WHERE IsDeleted=0;')
         self.folders = {int(r[0]): (int(r[1]) if r[1] is not None else None, int(r[2] or 0)) for r in c.fetchall()}
-        c.execute('SELECT DocumentId, FolderId, OwnerUserId, ConfidentialityLevel FROM dbo.ArchiveDocuments WITH (HOLDLOCK) WHERE IsDeleted=0;')
-        self.documents = {int(r[0]): (int(r[1]) if r[1] is not None else None, int(r[2]), int(r[3] or 0)) for r in c.fetchall()}
-        c.execute('SELECT FileId, DocumentId FROM dbo.ArchiveDocumentFiles WITH (HOLDLOCK);')
-        self.files = {int(r[0]): int(r[1]) for r in c.fetchall()}
+        if not folders_only:
+            c.execute('SELECT DocumentId, FolderId, OwnerUserId, ConfidentialityLevel FROM dbo.ArchiveDocuments WITH (HOLDLOCK) WHERE IsDeleted=0;')
+            self.documents = {int(r[0]): (int(r[1]) if r[1] is not None else None, int(r[2]), int(r[3] or 0)) for r in c.fetchall()}
+            c.execute('SELECT FileId, DocumentId FROM dbo.ArchiveDocumentFiles WITH (HOLDLOCK);')
+            self.files = {int(r[0]): int(r[1]) for r in c.fetchall()}
         c.execute('SELECT M.GroupId FROM dbo.ArchiveSecurityGroupUsers M WITH (HOLDLOCK) JOIN dbo.ArchiveSecurityGroups G WITH (HOLDLOCK) ON G.GroupId=M.GroupId WHERE M.UserId=? AND G.IsActive=1;', (self.actor,))
         self.principals.update(('GROUP', int(r[0])) for r in c.fetchall())
         c.execute('''SELECT FolderId, PrincipalType, PrincipalId, PermissionMode, ApplyToChildren,
@@ -82,9 +88,11 @@ class ArchiveACL:
         for r in c.fetchall():
             allow = (READ if r[2] else set()) | ({'add','subfolder'} if r[3] else set()) | ({'edit'} if r[4] else set()) | ({'delete'} if r[5] else set()) | ({'grant'} if r[6] else set())
             self.rules[int(r[0])].append((('USER',int(r[1])), False, allow, set(ACTIONS)-allow))
-        c.execute('SELECT DocumentId, UserId, CanView, CanEdit, CanDelete FROM dbo.ArchiveDocumentPermissions WITH (HOLDLOCK);')
-        for r in c.fetchall():
-            self.doc_rules[int(r[0])].append((int(r[1]),_bits(('view','edit','delete'),r[2:5])))
+        if not folders_only:
+            c.execute('SELECT DocumentId, UserId, CanView, CanEdit, CanDelete FROM dbo.ArchiveDocumentPermissions WITH (HOLDLOCK);')
+            for r in c.fetchall():
+                self.doc_rules[int(r[0])].append((int(r[1]),_bits(('view','edit','delete'),r[2:5])))
+        c.close()
 
     def _chain(self, folder_id):
         chain = []

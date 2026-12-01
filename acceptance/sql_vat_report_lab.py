@@ -44,13 +44,14 @@ def exercise(app, password):
         unit=master.create_unit('VAT report lab',1)['unit_id']
         items=[master.create_item('VAT item '+str(i),cat,unit,1)['item_id'] for i in range(3)]
         br=post('/api/accounting/branches',branch_name='VAT report lab',branch_code='VATLAB',store_ids=[sid])['item']['branch_id']
+        cc=post('/api/accounting/cost-centers',center_name='VAT reporting lab',center_code='VATCC',branch_id=br)['item']['cost_center_id']
         base=next(x['currency_id'] for x in call('GET','/api/accounting/currencies')['items'] if x['is_base'])
         sup=post('/api/purchasing/suppliers',supplier_name='VAT report supplier')['item']['supplier_id']
         cus=post('/api/sales/customers',customer_name='VAT report customer')['item']['customer_id']
         shared=dict(invoice_date=today,due_date=today,branch_id=br,store_id=sid,currency_id=base,exchange_rate=1,payment_type='CREDIT')
         lines=[dict(item_id=i,unit_id=unit,quantity=2,unit_price_foreign=p,vat_treatment=t) for i,p,t in zip(items,(100,50,25),('STANDARD','ZERO_RATED','EXEMPT'))]
         purchase=post('/api/purchasing/invoices',request_id=str(uuid4()),supplier_id=sup,lines=lines,**shared)['invoice']
-        sale=post('/api/sales/invoices',request_id=str(uuid4()),customer_id=cus,lines=[dict(l,unit_price_foreign=l['unit_price_foreign']*2) for l in lines],**shared)['invoice']
+        sale=post('/api/sales/invoices',request_id=str(uuid4()),customer_id=cus,cost_center_id=cc,lines=[dict(l,unit_price_foreign=l['unit_price_foreign']*2) for l in lines],**shared)['invoice']
         amount(purchase['net_total_base'],380); amount(sale['net_total_base'],760)
         # Change the policy after posting: returns must use original snapshots, not 20%.
         rev=call('GET','/api/policies/effective')['revision']

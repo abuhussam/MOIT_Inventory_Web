@@ -119,13 +119,17 @@ def build_archive_router(archive_svc: ArchiveDmsService, get_current_session: Ca
     ):
         enforce_permission(session.permissions, "Archive", "view")
         can_secret = has_permission(session.permissions, "ArchiveSecret", "view")
-        acl = ArchiveACL(archive_svc.store, session.user_id)
         if page is not None:
-            res = archive_svc.list_documents_paged(
-                folder_id=folder_id, search=search, confidentiality=confidentiality,
-                can_view_secret=can_secret, page=page, page_size=page_size, acl=acl,
-            )
+            acl = ArchiveACL(archive_svc.store, session.user_id) if archive_svc.is_demo else None
+            try:
+                res = archive_svc.list_documents_paged(
+                    folder_id=folder_id, search=search, confidentiality=confidentiality,
+                    can_view_secret=can_secret, page=page, page_size=page_size, acl=acl, actor_id=session.user_id,
+                )
+            except Exception as exc:
+                raise _map_archive_err(exc)
             return {"can_view_secret": can_secret, **res}
+        acl = ArchiveACL(archive_svc.store, session.user_id)
         rows = archive_svc.list_documents(folder_id=folder_id, search=search, confidentiality=confidentiality, can_view_secret=can_secret, acl=acl)
         return {
             "can_view_secret": can_secret,
