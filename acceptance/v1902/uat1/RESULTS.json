@@ -25,6 +25,15 @@
         "checks_per_cycle": 685,
         "fail": 0,
         "artifact": 15521930341
+      },
+      {
+        "id": 46710330800,
+        "sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
+        "cycles": 2,
+        "steps_per_cycle": 37,
+        "checks_per_cycle": 685,
+        "fail": 0,
+        "artifact": 15521370847
       }
     ],
     "balance_difference": "0.0000",
@@ -43,9 +52,20 @@
     "artifact": 15521590718,
     "fix_targeted": "5/5 PASS",
     "verification_run": 46710330800,
-    "status": "in_progress at observation"
+    "status": "PASS with 1 mandatory SQL2014 skip; not full certification",
+    "final": {
+      "run": 46710330800,
+      "sha": "5086bcb1fee62ddd496d62f8afcfcfc271e05aa0",
+      "total": 336,
+      "pass": 335,
+      "fail": 0,
+      "skip": 1,
+      "artifact": 15521675939,
+      "seconds": 104.085
+    }
   },
   "sql2014": "NOT_RUN",
   "phase2": "NOT_STARTED",
-  "main_merge": false
+  "main_merge": false,
+  "browser": "in_progress at observation"
 }
