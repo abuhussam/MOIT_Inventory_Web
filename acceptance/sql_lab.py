@@ -1,5 +1,8 @@
 """Run only on a local, isolated SQL Server lab (both ODBC and SQL service see the backup path)."""
 import argparse
+import hashlib
+import shutil
+import tempfile
 from dataclasses import replace
 from contextlib import closing
 from pathlib import Path
@@ -34,7 +37,25 @@ def run(server):
         verify_engine(db)
     result = ensure_database_initialized(fresh, install=True)
     require(result["status"] == "initialized_fresh", "fresh install")
-    ensure_database_initialized(fresh)
+    verified = ensure_database_initialized(fresh)
+    require(verified["verified_migrations"] == sorted(MIGRATIONS) and not verified["legacy_unverified"], "fresh migration digest status")
+    with connection(fresh, fresh.sql.database) as db:
+        ledger = {r[0]:str(r[1]).strip() for r in db.cursor().execute("SELECT ScriptName,ScriptChecksum FROM dbo.SchemaMigrations").fetchall()}
+    require(ledger == {n:hashlib.sha256((BASE_DIR/"sql"/n).read_bytes()).hexdigest() for n in MIGRATIONS}, "stored hashes match source bytes")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)/"sql"
+        shutil.copytree(BASE_DIR/"sql", folder)
+        changed = folder/MIGRATIONS[0]
+        changed.write_bytes(changed.read_bytes()+b"\n-- isolated tamper fixture\n")
+        for upgrade in (False,True):
+            try:
+                ensure_database_initialized(fresh, sql_dir=folder, auto_migrate=upgrade)
+            except RuntimeError as exc:
+                require("بصمة" in str(exc), "unexpected digest rejection")
+            else:
+                raise RuntimeError("modified applied migration accepted")
+    require(ensure_database_initialized(fresh)["verified_migrations"] == sorted(MIGRATIONS), "failed checks preserved original ledger")
+    print("PASS exact migration digests and modified script rejection before upgrade",flush=True)
     print("PASS fresh install and schema verification", fresh.sql.database, flush=True)
 
     with connection(fresh, fresh.sql.database) as db:
@@ -77,14 +98,19 @@ def run(server):
         for name in BASE_INSTALL + MIGRATIONS[:9]:
             _execute_file(cur, BASE_DIR/"sql"/name, old.sql.database)
         cur.execute(f"USE [{old.sql.database}]")
+        cur.execute("IF OBJECT_ID(N'dbo.SchemaMigrations',N'U') IS NULL CREATE TABLE dbo.SchemaMigrations(ScriptName nvarchar(150) NOT NULL PRIMARY KEY, AppliedAt datetime2(0) NOT NULL DEFAULT SYSDATETIME())")
+        for name in MIGRATIONS[:9]:
+            cur.execute("IF NOT EXISTS (SELECT 1 FROM dbo.SchemaMigrations WHERE ScriptName=?) INSERT dbo.SchemaMigrations(ScriptName) VALUES (?)",(name,name))
         cur.execute("CREATE TABLE dbo.PhaseOneLabMarker (Marker int NOT NULL)")
         cur.execute("INSERT dbo.PhaseOneLabMarker VALUES (33)")
-    ensure_database_initialized(old, auto_migrate=True)
+    upgraded = ensure_database_initialized(old, auto_migrate=True)
+    require(upgraded["legacy_unverified"] == sorted(MIGRATIONS[:9]), "historical digests must remain unverified")
+    require(upgraded["verified_migrations"] == sorted(MIGRATIONS[9:]), "only executed migrations receive digests")
     with connection(old, old.sql.database) as db:
         db.cursor().execute("UPDATE dbo.PostingWindowSettings SET AllowedBackdateDays=19 WHERE SettingId=1")
     second = ensure_database_initialized(old, auto_migrate=True)
     require(second["applied_migrations"] == [], "unexpected duplicate migration")
-    ensure_database_initialized(old)
+    require(ensure_database_initialized(old)["legacy_unverified"] == sorted(MIGRATIONS[:9]), "read-only check preserves unverified history")
     with connection(old, old.sql.database) as db:
         cur = db.cursor()
         require(cur.execute("SELECT Marker FROM dbo.PhaseOneLabMarker").fetchone()[0] == 33, "historical data")

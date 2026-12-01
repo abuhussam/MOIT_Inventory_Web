@@ -11,9 +11,12 @@ class _FakeCursor:
         self.executed = []
         self._last = None
         self.ledger = list(MIGRATIONS) if db_exists else []
+        self.checksums = {}
+        self.has_hashes = db_exists
+        self.select_hashes = False
 
     def fetchall(self):
-        return [(name,) for name in self.ledger]
+        return [(name,self.checksums.get(name)) for name in self.ledger] if self.select_hashes else [(name,) for name in self.ledger]
 
     def execute(self, sql, params=None):
         self.executed.append((sql.strip()[:80], params))
@@ -21,6 +24,14 @@ class _FakeCursor:
             self._last = (7,) if self.db_exists else (None,)
         elif "CREATE DATABASE" in sql:
             self.users_exists = True
+        elif sql.startswith("SELECT COL_LENGTH(N'dbo.SchemaMigrations'"):
+            self._last = (64 if self.has_hashes else None,)
+        elif sql.startswith("SELECT ScriptName"):
+            self.select_hashes = "ScriptChecksum" in sql
+        elif sql.startswith("UPDATE dbo.SchemaMigrations SET ScriptChecksum"):
+            self.checksums[params[1]] = params[0]
+        elif "ALTER TABLE dbo.SchemaMigrations ADD ScriptChecksum" in sql:
+            self.has_hashes = True
         elif sql.startswith("INSERT INTO dbo.SchemaMigrations"):
             self.ledger.append(params[0])
         elif "OBJECT_ID(N'dbo.Users'" in sql:
@@ -104,6 +115,23 @@ class TestDbBootstrapV102(unittest.TestCase):
         self.assertFalse(any(name.startswith("005") for name in res["scripts"]))
         self.assertGreater(res["batches"], 100)
         self.assertTrue(fake.last_conn.closed)
+
+    def test_hash_mismatch_rejects_read_only_startup(self):
+        from unittest.mock import Mock
+        driver = Mock()
+        conn = _FakeConn(True, True)
+        driver.connect.return_value = conn
+        conn.cur.checksums[MIGRATIONS[0]] = "0" * 64
+        with self.assertRaisesRegex(RuntimeError, "بصمة"):
+            ensure_database_initialized(AppSettings(mode="sqlserver"),sql_dir=self.sql_dir,pyodbc_mod=driver)
+        self.assertFalse(any(q.startswith(("UPDATE", "INSERT", "ALTER", "CREATE")) for q,_ in conn.cur.executed))
+
+    def test_fresh_hashes_cover_exact_executed_bytes(self):
+        import hashlib
+        fake = _FakePyodbc(False, False)
+        res = ensure_database_initialized(AppSettings(mode="sqlserver"),sql_dir=self.sql_dir,pyodbc_mod=fake,install=True)
+        self.assertEqual(res["legacy_unverified"], [])
+        self.assertEqual(fake.last_conn.cur.checksums, {n:hashlib.sha256((self.sql_dir/n).read_bytes()).hexdigest() for n in MIGRATIONS})
 
     def test_existing_database_is_never_wiped_or_modified(self):
         fake = _FakePyodbc(db_exists=True, users_exists=True)

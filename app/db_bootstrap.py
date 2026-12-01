@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import hashlib
 from pathlib import Path
 from typing import List
 
@@ -62,11 +63,13 @@ MIGRATIONS = (
     "025_v1902_Security.sql",
     "026_InitialAdminCatalog.sql",
     "027_VatSnapshotRecorded.sql",
+    "028_MigrationLedgerChecksum.sql",
 )
 
 
-def _execute_file(cur, path, database):
-    batches = split_sql_batches(path.read_text(encoding="utf-8-sig"), target_db=database)
+def _execute_file(cur, path, database, *, source_bytes=None):
+    raw = path.read_bytes() if source_bytes is None else source_bytes
+    batches = split_sql_batches(raw.decode("utf-8-sig"), target_db=database)
     for index, sql in enumerate(batches, 1):
         try:
             cur.execute(sql)
@@ -77,6 +80,25 @@ def _execute_file(cur, path, database):
     return len(batches)
 
 
+def _ledger(cur, hashes):
+    cur.execute("SELECT COL_LENGTH(N'dbo.SchemaMigrations', N'ScriptChecksum')")
+    has_hashes = cur.fetchone()[0] is not None
+    cur.execute("SELECT ScriptName, ScriptChecksum FROM dbo.SchemaMigrations" if has_hashes else "SELECT ScriptName FROM dbo.SchemaMigrations")
+    rows = cur.fetchall()
+    already = {str(row[0]) for row in rows}
+    verified = set()
+    if has_hashes:
+        for name, digest in rows:
+            if digest is None:
+                continue
+            if name not in hashes or str(digest).strip().lower() != hashes[name]:
+                raise RuntimeError(f"بصمة ترحيل قاعدة البيانات غير مطابقة: {name}؛ لم يتم تنفيذ أي ترحيل جديد.")
+            verified.add(str(name))
+    elif "028_MigrationLedgerChecksum.sql" in already:
+        raise RuntimeError("سجل بصمات الترقيات غير مكتمل.")
+    return already, verified, has_hashes
+
+
 def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
                                 auto_migrate=False, *, install=False):
     cfg = settings or load_settings()
@@ -85,6 +107,9 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
     if pyodbc_mod is None:
         import pyodbc as pyodbc_mod
     folder = sql_dir or BASE_DIR / "sql"
+    # Freeze the exact migration bytes before executing them; hash what is executed.
+    sources = {name: (folder / name).read_bytes() for name in BASE_INSTALL + MIGRATIONS}
+    hashes = {name: hashlib.sha256(raw).hexdigest() for name, raw in sources.items()}
     database = cfg.sql.database
     quoted = "[" + database.replace("]", "]]") + "]"
     conn = pyodbc_mod.connect(_build_master_conn_str(cfg.sql), autocommit=True)
@@ -109,7 +134,7 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
             # CREATE must succeed on this connection before any legacy initializer is allowed.
             cur.execute(f"CREATE DATABASE {quoted}")
             for name in BASE_INSTALL:
-                batches += _execute_file(cur, folder / name, database)
+                batches += _execute_file(cur, folder / name, database, source_bytes=sources[name])
                 scripts.append(name)
         elif install:
             raise RuntimeError("قاعدة البيانات موجودة. استخدم الترقية المنفصلة بعد أخذ نسخة احتياطية.")
@@ -123,36 +148,42 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
         if not cur.fetchone()[0]:
             raise RuntimeError("مخطط قاعدة المخازن الأساسية غير مكتمل. راجع التثبيت قبل الترقية.")
         if not (auto_migrate or install):
-            _execute_file(cur, folder / "016_StartupSchemaCheck.sql", database)
-            _execute_file(cur, folder / "018_PostingSchemaCheck.sql", database)
-            cur.execute("SELECT ScriptName FROM dbo.SchemaMigrations")
-            if set(MIGRATIONS).difference(row[0] for row in cur.fetchall()):
+            already, verified, has_hashes = _ledger(cur, hashes)
+            if not has_hashes or set(MIGRATIONS).difference(already):
                 raise RuntimeError("سجل ترقيات النظام غير مكتمل. شغّل الترقية ثم أعد تشغيل الخادم.")
-            return {"status": "already_initialized", "database": database}
+            _execute_file(cur, folder / "016_StartupSchemaCheck.sql", database, source_bytes=sources["016_StartupSchemaCheck.sql"])
+            _execute_file(cur, folder / "018_PostingSchemaCheck.sql", database, source_bytes=sources["018_PostingSchemaCheck.sql"])
+            return {"status": "already_initialized", "database": database,
+                    "verified_migrations": sorted(verified), "legacy_unverified": sorted(already - verified)}
         conn.autocommit = False
         applied_migrations = []
         try:
             cur.execute("""IF OBJECT_ID(N'dbo.SchemaMigrations', N'U') IS NULL
                 CREATE TABLE dbo.SchemaMigrations (ScriptName NVARCHAR(150) NOT NULL PRIMARY KEY,
                     AppliedAt DATETIME2(0) NOT NULL DEFAULT SYSDATETIME())""")
-            cur.execute("SELECT ScriptName FROM dbo.SchemaMigrations")
-            already = {row[0] for row in cur.fetchall()}
+            already, verified, _ = _ledger(cur, hashes)
             for name in MIGRATIONS:
                 if name not in already:
-                    batches += _execute_file(cur, folder / name, database)
+                    batches += _execute_file(cur, folder / name, database, source_bytes=sources[name])
                     cur.execute("INSERT INTO dbo.SchemaMigrations (ScriptName) VALUES (?)", (name,))
                     applied_migrations.append(name)
+            # 028 creates the nullable checksum column. Only record hashes of scripts
+            # actually executed in this transaction, not historical ledger entries.
+            for name in applied_migrations:
+                cur.execute("UPDATE dbo.SchemaMigrations SET ScriptChecksum=? WHERE ScriptName=?", (hashes[name], name))
             if "016_StartupSchemaCheck.sql" not in applied_migrations:
-                _execute_file(cur, folder / "016_StartupSchemaCheck.sql", database)
+                _execute_file(cur, folder / "016_StartupSchemaCheck.sql", database, source_bytes=sources["016_StartupSchemaCheck.sql"])
             if "018_PostingSchemaCheck.sql" not in applied_migrations:
-                _execute_file(cur, folder / "018_PostingSchemaCheck.sql", database)
+                _execute_file(cur, folder / "018_PostingSchemaCheck.sql", database, source_bytes=sources["018_PostingSchemaCheck.sql"])
             conn.commit()
         except Exception:
             conn.rollback()
             raise
         return {"status": "initialized_fresh" if fresh else "already_initialized",
                 "database": database, "applied_migrations": applied_migrations,
-                "scripts": scripts + applied_migrations, "batches": batches}
+                "scripts": scripts + applied_migrations, "batches": batches,
+                "verified_migrations": sorted(verified | set(applied_migrations)),
+                "legacy_unverified": sorted(already - verified)}
     finally:
         try:
             if locked:

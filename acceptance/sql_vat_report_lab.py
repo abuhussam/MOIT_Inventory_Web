@@ -78,7 +78,7 @@ def exercise(app, password):
             with app.state.store._connect() as conn:
                 cur=conn.cursor()
                 for tbl,inv,values in [('Sales',sale,(400,200,100)),('Purchase',purchase,(200,100,50))]:
-                    rows=cur.execute(f'SELECT VatTreatment,LineTaxableBase,VatSnapshotRecorded FROM dbo.{tbl}InvoiceLines WHERE InvoiceId=? ORDER BY LineNo',inv['invoice_id']).fetchall()
+                    rows=cur.execute(f'SELECT VatTreatment,LineTaxableBase,VatSnapshotRecorded FROM dbo.{tbl}InvoiceLines WHERE InvoiceId=? ORDER BY [LineNo]',inv['invoice_id']).fetchall()
                     assert [(r[0],Decimal(str(r[1])),bool(r[2])) for r in rows]==[(t,Decimal(v),True) for t,v in zip(('STANDARD','ZERO_RATED','EXEMPT'),values)]
         # Simulate a historical missing marker without altering original amounts.
         if demo:
