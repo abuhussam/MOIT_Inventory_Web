@@ -1,0 +1,98 @@
+{
+  "decision": "NO-GO",
+  "observed_at": "2026-12-01",
+  "original_findings": 24,
+  "new_findings": 1,
+  "closed": 0,
+  "latest_operational_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+  "latest_full_ci_sha": "d935214810118c3c9a469b1deda2dda762ba7a51",
+  "runs": [
+    {
+      "run_id": 46723716762,
+      "sha": "c927d18826d0a36b49010596811d9544b6b0408d",
+      "scope": "SQL",
+      "result": "FAIL",
+      "reason": "VAT fixture missing cost center"
+    },
+    {
+      "run_id": 46724409161,
+      "sha": "079d9ea308200f884257cb187e102f2a3ca355ec",
+      "scope": "SQL",
+      "result": "FAIL",
+      "reason": "Reserved LineNo identifier in lab verification query; ACL paging and business cycles passed"
+    },
+    {
+      "run_id": 46724949136,
+      "sha": "d935214810118c3c9a469b1deda2dda762ba7a51",
+      "scope": "regression,SQL2022,Demo navigation",
+      "result": "PASS_WITH_REQUIRED_SKIP",
+      "jobs": {
+        "regression": {
+          "result": "success",
+          "total": 338,
+          "pass": 337,
+          "fail": 0,
+          "skip": 1
+        },
+        "sql2022": {
+          "result": "success",
+          "engine": "16.0.4325.4",
+          "compatibility": 120,
+          "clean_cycles": 2,
+          "steps": 74,
+          "checks_pass": 1370,
+          "account_comparisons": 738
+        },
+        "browser": {
+          "result": "success",
+          "layout_pass": 800,
+          "mode": "demo"
+        }
+      },
+      "artifacts": [
+        {
+          "id": 15527419740,
+          "sha256": "c902a5c501ff8d72113f3ffe7185163f84aafdb1680af728d8a1ec5456caac7f"
+        },
+        {
+          "id": 15527339806,
+          "sha256": "bb109e73f5a764c44a6c0410070929f867b9553869011911d98bb4235437bf29"
+        },
+        {
+          "id": 15530826241,
+          "sha256": "07d4f070015badd68b95111ad4aabd78f60b3658905ed583c8753d030d11cb6e"
+        }
+      ]
+    },
+    {
+      "run_id": 46726078237,
+      "sha": "1c5644c3ae7005146244eac45e8100fb2a56e988",
+      "scope": "SQL and focused browser operations",
+      "result": "FAIL",
+      "browser_checks_pass": 12,
+      "browser": "chromium",
+      "reason": "supplier reference absent in purchase detail",
+      "artifact": {
+        "id": 15530666111,
+        "sha256": "a5ff72405378f4f05fac5e886734a5668f3b364a0d7afa35f74df37b50823faf"
+      }
+    },
+    {
+      "run_id": 46726718893,
+      "sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+      "scope": "targeted SQL and browser operation rerun",
+      "result": "IN_PROGRESS_AT_OBSERVATION"
+    }
+  ],
+  "main": "c34789fd38ee65164f96c482c8e3f7ea9399392f",
+  "merged": false,
+  "stable_created": false,
+  "blocking": [
+    "SQL2014 real engine and Windows not available",
+    "Full populated historical enterprise campaign B and full restore not executed",
+    "Complete role/control matrix on actual SQL not executed",
+    "Full attachment scanner/quarantine, concurrency and scale requirements not completed",
+    "Supply chain and final full SHA certification not complete",
+    "Nonrecoverable partial VAT and legacy settlement unresolved"
+  ]
+}

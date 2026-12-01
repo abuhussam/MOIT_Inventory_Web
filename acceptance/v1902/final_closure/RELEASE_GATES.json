@@ -1,0 +1,103 @@
+{
+  "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+  "decision": "NO-GO",
+  "gates": {
+    "G01": {
+      "status": "BLOCKED",
+      "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+      "evidence": [
+        "final_closure/CI_RUNS.json"
+      ],
+      "reason": "final source and history secret scan incomplete"
+    },
+    "G02": {
+      "status": "BLOCKED",
+      "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+      "evidence": [
+        "final_closure/CI_RUNS.json"
+      ],
+      "reason": "24 original findings not fully closed; new finding retest pending"
+    },
+    "G03": {
+      "status": "BLOCKED",
+      "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+      "evidence": [
+        "final_closure/CI_RUNS.json"
+      ],
+      "reason": "337 PASS, mandatory SQL2014 skip; final code changed since full run"
+    },
+    "G04": {
+      "status": "BLOCKED",
+      "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+      "evidence": [
+        "final_closure/CI_RUNS.json"
+      ],
+      "reason": "full security routes and scanner not complete"
+    },
+    "G05": {
+      "status": "BLOCKED",
+      "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+      "evidence": [
+        "final_closure/CI_RUNS.json"
+      ],
+      "reason": "two clean cycles pass; full accounting combinations and historic settlement pending"
+    },
+    "G06": {
+      "status": "BLOCKED",
+      "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+      "evidence": [
+        "final_closure/CI_RUNS.json"
+      ],
+      "reason": "SQL2014 and populated historical campaign B not executed"
+    },
+    "G07": {
+      "status": "BLOCKED",
+      "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+      "evidence": [
+        "final_closure/CI_RUNS.json"
+      ],
+      "reason": "800 Demo layout pass; focused actual SQL browser test failed at reference, corrected and rerun pending; complete matrix missing"
+    },
+    "G08": {
+      "status": "BLOCKED",
+      "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+      "evidence": [
+        "final_closure/CI_RUNS.json"
+      ],
+      "reason": "20 purchase sessions pass; scale and mixed role workload not run"
+    },
+    "G09": {
+      "status": "NOT_RUN",
+      "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+      "evidence": [
+        "final_closure/CI_RUNS.json"
+      ],
+      "reason": "Windows lab not run"
+    },
+    "G10": {
+      "status": "BLOCKED",
+      "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+      "evidence": [
+        "final_closure/CI_RUNS.json"
+      ],
+      "reason": "full CI success on earlier source; latest focused rerun pending, no final aggregator"
+    },
+    "G11": {
+      "status": "BLOCKED",
+      "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+      "evidence": [
+        "final_closure/CI_RUNS.json"
+      ],
+      "reason": "SBOM/CVE/locked dependencies/Windows package absent"
+    },
+    "G12": {
+      "status": "BLOCKED",
+      "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+      "evidence": [
+        "final_closure/CI_RUNS.json"
+      ],
+      "reason": "NO-GO: mandatory conditions unmet"
+    }
+  },
+  "latest_full_ci_sha": "d935214810118c3c9a469b1deda2dda762ba7a51"
+}

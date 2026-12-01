@@ -1,25 +1,26 @@
 id,severity,status,scope,residual
-DMS-01,P0,BLOCKED,Real SQL2022 and Demo inherited group denial and membership refresh PASS,full parity migration and concurrency unverified
-DMS-02,P0,BLOCKED,Real SQL2022 secret deletion denial and authorized soft delete audit PASS,SQL2014 and concurrency pending
-SEARCH-01,P0,BLOCKED,Real SQL2022 and Demo denied archive search PASS,full scope and SQL2014 parity pending
-AUTH-01,P0,BLOCKED,SQL2022 HTTP login and fiscal fixture PASS; prior PBKDF2 provisioning preserved,legacy client compatibility and first-login rotation unverified
-AUTH-02,P1,BLOCKED,revocation tests pass; fresh permission reads,production worker/session verification pending
-AUTH-03,P1,BLOCKED,"SQLite atomic bounded account/IP guard, spoof and concurrent admission tests PASS",real SQL multi-worker and trusted deployment verification pending
-AUDIT-01,P1,BLOCKED,ODBC result draining; transactional purchase rollback/replay PASS on SQL2022,all sensitive routes and fault injection pending
-AUDIT-02,P1,BLOCKED,Real SQL2022 AuditLog view and export separation PASS,legacy migration rights and UI pending
-DMS-04,P1,BLOCKED,"bounded ASGI request body, attachment MIME and cache protections","streaming, real scanner and quarantine not completed"
-API-01,P2,BLOCKED,"untrusted forwarded headers ignored, null origin rejected, sensitive response protections",full route matrix and production TLS/proxy pending
-UI-01,P2,BLOCKED,real browser 780/800 navigation/layout PASS; theme interaction 4/4 PASS; title corrected,candidate rerun and all CRUD/control tests pending
-FIN-01,P1,BLOCKED,"SQL2022 purchase rollback, 20 replays, 20 sessions and 20 journals PASS","remaining posting routes, SQL2014 and full reconciliation pending"
-FIN-02,P1,BLOCKED,"SQL2022 purchase WAC, aging and journal balance PASS",cross-module reconciliation and SQL2014 pending
-DMS-03,P1,NOT_RUN,phase 2,not started
-DB-01,P1,BLOCKED,"SQL2022 clean install, legacy/repeated upgrade and partial rejection PASS",migration checksum verification and SQL2014 pending
-BACKUP-01,P1,BLOCKED,SQL2022 restore with committed marker and dedicated maintenance connection PASS,"SQL2014, broader failure recovery, RPO/RTO pending"
-PERF-01,P1,BLOCKED,20-session SQL2022 purchase P50 0.524s P95 0.826s 22.956/s,single scenario; no baseline or full load certification
-UI-02,P2,BLOCKED,"theme popover verified in Chromium and Firefox, two viewports",browser cache upgrade and multi-tab verification pending
-BUILD-01,P2,BLOCKED,GitHub regression and actual SQL2022 job PASS on earlier source,candidate full CI pending; lock/SBOM/Windows/secret scan not done
-UAT1-01,P1,BLOCKED,Inventory count valuation and journal atomic SQL2022 PASS,SQL2014 and historical cost review pending
-UAT1-02,P1,BLOCKED,Unprovisioned admin missing catalog fixed migration 026,SQL2014 and legacy upgrade verification pending
-UAT1-03,P1,BLOCKED,Aggregate oversale denial no partial writes SQL2022 PASS,policy precedence fix targeted 5/5 full CI pending
-UAT1-04,P1,BLOCKED,Exact VAT snapshots and standard partial returns SQL2022 PASS,legacy missing snapshots and mixed treatments require validation
-UAT1-05,P1,OPEN,SQL mixed VAT report header fallback discovered in source,implement line classification and exempt zero rated return reconciliation
+DMS-01,P0,BLOCKED,"SQL2022 inherited deny and ACL-filtered paging PASS","full read/write route parity and concurrency; SQL2014"
+DMS-02,P0,BLOCKED,"SQL2022 authorized delete and secret denial PASS","SQL2014 and concurrency pending"
+SEARCH-01,P0,BLOCKED,"SQL2022 archive denied search and visible counts PASS","full search scope and SQL2014 pending"
+AUTH-01,P0,BLOCKED,"SQL2022 HTTP login and distinct authenticated sessions PASS","legacy clients and first-login rotation pending"
+AUTH-02,P1,BLOCKED,"existing revocation checks and fresh membership read PASS","multi-worker and browser session revocation pending"
+AUTH-03,P1,BLOCKED,"existing bounded SQLite admission guard tests PASS","trusted deployment and SQL multi-worker pending"
+AUDIT-01,P1,BLOCKED,"SQL2022 posting rollback and inventory injected failure checks PASS","all sensitive route failure injection pending"
+AUDIT-02,P1,BLOCKED,"SQL2022 AuditLog view and export separation PASS","legacy migration rights and full UI pending"
+DMS-04,P1,BLOCKED,"existing request limits and MIME/cache checks","streaming and real scanner/quarantine not completed"
+API-01,P2,BLOCKED,"existing proxy-header and origin protection tests","full route matrix and production TLS pending"
+UI-01,P2,BLOCKED,"800 layout checks PASS on d935214; focused Chromium SQL CRUD and purchase 12 checks PASS on 1c5644c","detail reference assertion failed then corrected; Firefox and full control matrix not certified"
+FIN-01,P1,BLOCKED,"SQL2022 20 replays; 20 sessions; journal and inventory checks PASS","all posting routes and mixed role load; SQL2014"
+FIN-02,P1,BLOCKED,"two independent SQL2022 clean cycles 1370 checks and 738 independently recalculated account comparisons PASS","full cross-module policy/boundary combinations and SQL2014"
+DMS-03,P1,BLOCKED,"SQL OFFSET/FETCH after folder and document ACL; count/page visibility lab PASS","large-data query plan; full search/report paths and SQL2014 not certified"
+DB-01,P1,BLOCKED,"028 exact migration source hash ledger; mismatch rejection; legacy unverified markers; clean and repeated upgrade PASS","populated historical enterprise upgrade; concurrent upgrade and mid-failure coverage; SQL2014"
+BACKUP-01,P1,BLOCKED,"SQL2022 committed marker backup/restore and post-bootstrap preservation PASS","full accounting/BLOB snapshots and RPO/RTO; SQL2014"
+PERF-01,P1,BLOCKED,"20 SQL2022 purchase sessions P50 0.493s P95 0.763s 24.757/s","single role/scenario only; 1k/10k/100k baseline and mixed load not run"
+UI-02,P2,BLOCKED,"800 navigation/layout checks PASS on d935214","real cache upgrade across tabs and revocation pending"
+BUILD-01,P2,BLOCKED,"337 regression PASS 1 SQL2014 SKIP; full CI success on d935214","final SHA full CI; lock/SBOM/CVE/secrets/Windows missing"
+UAT1-01,P1,BLOCKED,"SQL2022 inventory count valuation and rollback PASS","historical cost review and SQL2014 pending"
+UAT1-02,P1,BLOCKED,"026 admin catalog completeness fixture PASS","full legacy rights and SQL2014 pending"
+UAT1-03,P1,BLOCKED,"SQL2022 oversale negative stock denial and replay PASS","complete price/discount policy matrix and SQL2014 pending"
+UAT1-04,P1,BLOCKED,"recorded original VAT snapshots and standard/zero/exempt return lab PASS","legacy manual settlement and nonrecoverable partial allocation unverified"
+UAT1-05,P1,BLOCKED,"mixed report line classification and original rate returns PASS on SQL2022; historical uncertainty flagged","nonrecoverable partial return and legacy settlement workflows remain; SQL2014"
+UAT2-01,P2,BLOCKED,"Supplier invoice reference persisted but absent from detail; display corrected in 31114df","targeted rerun 46726718893 in progress at observation"
