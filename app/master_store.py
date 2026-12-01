@@ -17,6 +17,7 @@ from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .validators import validate_finite_number, validate_username
 from .permissions import SCREEN_CATALOG
 from .security import create_user_password_hash, validate_password_policy
+from .posting_transaction import finish_sql_cursor
 
 LOOKUP_TABLES = {
     "directors": ("TransactionDirectors", "DirectorId", "DirectorName", "TransactionDirectors"),
@@ -980,6 +981,7 @@ class MasterDataService:
                 (uname, p_hash, p_salt, fname, 1 if is_active else 0),
             )
             new_id = int(cur.fetchone()[0])
+            finish_sql_cursor(cur)
             self.store.write_audit_log("Users", new_id, "ADD", f"إنشاء مستخدم جديد: {uname}", actor_id, conn=conn)
             conn.commit()
         return {"user_id": new_id, "username": uname, "full_name": fname, "is_active": bool(is_active)}

@@ -25,4 +25,6 @@ finally:
     if ($LASTEXITCODE -ne 0) { throw 'Install/upgrade/restore lab failed.' }
     python acceptance/sql_financial_lab.py --server $Server
     if ($LASTEXITCODE -ne 0) { throw 'Financial transaction lab failed.' }
+    python acceptance/sql_archive_lab.py --server $Server
+    if ($LASTEXITCODE -ne 0) { throw 'Archive authorization lab failed.' }
 } finally { Remove-Item Env:MOIT_LAB_SERVER,Env:MOIT_SQL_LAB_KIND,Env:MOIT_INV_MODE -ErrorAction SilentlyContinue }

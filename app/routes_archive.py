@@ -173,8 +173,7 @@ def build_archive_router(archive_svc: ArchiveDmsService, get_current_session: Ca
         signature = grant_signature(request, file_id, version, expires)
         response.set_cookie("archive_grant", f"{expires}.{signature}", max_age=120,
                             path=f"/api/archive/files/{file_id}", httponly=True, samesite="strict",
-                            secure=request.app.state.settings.cookie_secure or request.url.scheme == "https"
-                            or request.headers.get("x-forwarded-proto") == "https")
+                            secure=request.app.state.settings.cookie_secure or request.url.scheme == "https")
         response.headers["Cache-Control"] = "no-store"
         return {"ok": True}
 

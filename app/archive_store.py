@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import datetime as dt
 import mimetypes
+from uuid import uuid4
+from .posting_transaction import finish_sql_cursor
 from typing import Any, Dict, List, Optional, Tuple
 
 from .db import DataStore, DemoDataStore, SqlServerDataStore
@@ -433,7 +435,7 @@ class ArchiveDmsService:
         with sql_store._connect() as conn:
             ArchiveACL(self.store, actor_id, conn).require_folder(int(payload.get("folder_id") or 1), 'add')
             cur = conn.cursor()
-            doc_no = f"ARC-{doc_date[:4]}-{int(dt.datetime.now().timestamp()) % 100000:05d}"
+            doc_no = f"ARC-{doc_date[:4]}-{uuid4().hex}"
             cur.execute(
                 """
                 INSERT INTO dbo.ArchiveDocuments
@@ -499,7 +501,11 @@ class ArchiveDmsService:
             version = check(r[3], r[4])
             if authorize_only:
                 return version
-            self._log_archive_audit(int(r[2]), "OPENED", f"فتح ومعاينة الملف {r[0]}", actor_id)
+            finish_sql_cursor(cur)
+            cur = conn.cursor()
+            cur.execute("INSERT INTO dbo.ArchiveDocumentAudit (DocumentId, ActionType, ActionDescription, PerformedBy, PerformedAt) VALUES (?, ?, ?, ?, GETDATE());", (int(r[2]), "OPENED", "فتح ومعاينة الملف", actor_id))
+            finish_sql_cursor(cur)
+            conn.commit()
             fname = str(r[0])
             mime = mimetypes.guess_type(fname)[0] or "application/octet-stream"
             return fname, mime, bytes(r[1])
