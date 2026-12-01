@@ -16,5 +16,5 @@ DMS-03,P1,NOT_RUN,phase 2,not started
 DB-01,P1,BLOCKED,isolated SQL 2014 runner prepared,live engine and migration checksums pending
 BACKUP-01,P1,BLOCKED,backup validation and restore guard contracts PASS,live backup restore and RPO RTO pending
 PERF-01,P1,NOT_RUN,phase 2,not started
-UI-02,P2,NOT_RUN,phase 3,not started
-BUILD-01,P2,NOT_RUN,phase 3,not started
+UI-02,P2,BLOCKED,version and cache contracts PASS,browser upgrade and multi-tab unverified
+BUILD-01,P2,BLOCKED,source fingerprint and browser workflow added,dependency lock SBOM Windows and CI unverified
