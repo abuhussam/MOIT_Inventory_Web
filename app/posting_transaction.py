@@ -133,6 +133,25 @@ def transaction(store):
         connection.close()
 
 
+def committed_request(store, operation, actor_id, request_id):
+    """Read the committed result for the authenticated actor and operation only."""
+    try:
+        key = str(UUID(str(request_id)))
+    except ValueError:
+        raise ValueError("معرف طلب الترحيل غير صالح.") from None
+    identity = (operation, int(actor_id), key)
+    # NOT_FOUND is not proof no request is in flight.
+    with transaction(store) as unit:
+        if isinstance(unit, dict):
+            cached = unit["posting_requests"].get(identity)
+        else:
+            cur = unit.cursor()
+            cur.execute("SELECT PayloadHash, ResponseJson FROM dbo.PostingRequests WHERE Operation=? AND ActorId=? AND RequestId=?", identity)
+            cached = cur.fetchone()
+            finish_sql_cursor(cur)
+        return json.loads(cached[1]) if cached else None
+
+
 def financial_operation(method):
     parameters = signature(method)
 

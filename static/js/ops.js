@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  function openOpsModal(title, bodyHtml, wide = true) {
+  function openOpsModal(title, bodyHtml, wide = true, canClose = () => true) {
     let backdrop = document.getElementById('opsModalBackdrop');
     if (!backdrop) {
       backdrop = document.createElement('div');
@@ -19,7 +19,7 @@
         <div id="opsModalBody">${bodyHtml}</div>
       </div>`;
     backdrop.classList.add('open');
-    const close = () => backdrop.classList.remove('open');
+    const close = () => { if (canClose()) backdrop.classList.remove('open'); };
     document.getElementById('opsModalClose').addEventListener('click', close);
     backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
     return { close, backdrop };
@@ -290,6 +290,10 @@
       const today = (existing && existing.trans_date) || new Date().toISOString().slice(0, 10);
       const curType = (existing && existing.trans_type) || 'IN';
       const pendingAttachments = [];
+      const requestId = window.newPostingId();
+      let submittedBody = null;
+      let saving = false;
+      let uncertain = false;
 
       const { close } = openOpsModal(existing ? `تعديل السند ${escapeHtml(existing.trans_no)}` : 'إنشاء حركة مخزنية جديدة', `
         <form id="txForm">
@@ -396,7 +400,7 @@
               <button type="submit" class="btn btn-primary">${existing ? 'حفظ تعديلات السند' : 'حفظ واعتماد الحركة (Ctrl+S)'}</button>
             </div>
           </div>
-        </form>`);
+        </form>`, true, () => !saving && (!uncertain || window.confirm('نتيجة الحفظ غير مؤكدة. لا تنشئ سنداً بديلاً قبل مراجعة السجل. هل تريد الإغلاق؟')));
 
       const switchCompTab = (tabKey) => {
         document.querySelectorAll('#txCompTabs .tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.ctab === tabKey));
@@ -758,6 +762,7 @@
           quantity: Number(r.querySelector('.ln-qty').value),
         }));
         const bodyObj = {
+          request_id: requestId,
           trans_type: document.getElementById('txType').value,
           trans_date: document.getElementById('txDate').value,
           from_store_id: document.getElementById('txFrom').value ? Number(document.getElementById('txFrom').value) : null,
@@ -775,33 +780,67 @@
           lines,
         };
         const runSave = async () => {
+          if (saving) return;
+          const body = JSON.stringify(bodyObj);
+          if (submittedBody !== null && submittedBody !== body) {
+            alertEl.textContent = 'نتيجة الحفظ السابق غير مؤكدة. أعد المدخلات كما كانت قبل إعادة الطلب.';
+            alertEl.classList.add('show');
+            return;
+          }
+          submittedBody = body;
+          saving = true;
+          const endpoint = existing ? `/api/ops/transactions/${existing.trans_id}` : '/api/ops/transactions';
+          const statusUrl = `/api/ops/transaction-requests/${requestId}?operation=${existing ? 'update' : 'create'}`;
+          let savedId = null;
+          let attachmentWarning = false;
           try {
-            const savedRes = await apiFetch(existing ? `/api/ops/transactions/${existing.trans_id}` : '/api/ops/transactions', {
-              method: existing ? 'PUT' : 'POST',
-              body: JSON.stringify(bodyObj),
-            });
-            const savedId = existing ? existing.trans_id : (savedRes.item && savedRes.item.trans_id);
-            if (savedId && pendingAttachments.length) {
-              for (const f of pendingAttachments) {
+            try {
+              const savedRes = await apiFetch(endpoint, { method: existing ? 'PUT' : 'POST', body: submittedBody });
+              savedId = savedRes.item && savedRes.item.trans_id;
+              if (!savedId) throw new Error('لم يصل رقم السند.');
+            } catch (err) {
+              // The same request identity and payload remain frozen after an
+              // uncertain response. Never issue a new financial request here.
+              if (err.httpStatus === 400 && !uncertain) {
+                submittedBody = null;
+                throw err;
+              }
+              uncertain = true;
+              try {
+                const result = await apiFetch(statusUrl);
+                if (result.status === 'COMMITTED') savedId = result.trans_id;
+              } catch (_) { /* keep uncertain state */ }
+              if (!savedId) throw new Error('نتيجة الحفظ غير مؤكدة. أعد الحفظ بنفس المدخلات للتحقق دون تكرار السند.');
+            }
+            uncertain = false;
+            // Attachment delivery is separate from the committed financial
+            // document. On uncertain upload, inspect the saved detail instead
+            // of replaying the movement or uploading the whole batch again.
+            for (const f of pendingAttachments.slice()) {
+              try {
                 const b64 = await fileToBase64(f);
                 await apiFetch(`/api/ops/transactions/${savedId}/attachments`, {
-                  method: 'POST',
-                  body: JSON.stringify({ file_name: f.name, content_base64: b64 }),
+                  method: 'POST', body: JSON.stringify({ file_name: f.name, content_base64: b64 }),
                 });
-              }
+              } catch (_) { attachmentWarning = true; break; }
             }
             document.removeEventListener('keydown', compKeyHandler);
+            saving = false;
             close();
-            if (window.showToast) window.showToast(pendingAttachments.length ? `تم حفظ السند ورفع ${pendingAttachments.length} مرفق بنجاح.` : 'تم حفظ واعتماد السند بنجاح.');
-            await load();
-            if (openPreviewAfterSave && savedId) {
+            if (window.showToast) window.showToast(attachmentWarning
+              ? 'تم حفظ السند. تحقق من المرفقات في تفاصيله قبل إعادة رفع أي ملف.'
+              : 'تم حفظ واعتماد السند بنجاح.', attachmentWarning ? 'error' : 'success');
+            try { await load(); } catch (_) { if (window.showToast) window.showToast('تم حفظ السند، تعذر تحديث القائمة.', 'error'); }
+            if ((openPreviewAfterSave || attachmentWarning) && savedId) {
               openPreviewAfterSave = false;
-              openDetail(savedId);
+              try { await openDetail(savedId); } catch (_) { if (window.showToast) window.showToast('افتح السند المحفوظ من القائمة.', 'error'); }
             }
           } catch (err) {
             openPreviewAfterSave = false;
             alertEl.textContent = err.message;
             alertEl.classList.add('show');
+          } finally {
+            saving = false;
           }
         };
         if (window.withSubmitLock) await window.withSubmitLock(formEl, runSave);

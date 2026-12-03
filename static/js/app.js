@@ -216,7 +216,9 @@
       if (!res.ok) throw new Error(window.localizeErrorAr(res.statusText || 'حدث خطأ غير متوقع'));
     }
     if (!res.ok) {
-      throw new Error(window.localizeErrorAr(data.detail || res.statusText || 'حدث خطأ غير متوقع'));
+      const error = new Error(window.localizeErrorAr(data.detail || res.statusText || 'حدث خطأ غير متوقع'));
+      error.httpStatus = res.status;
+      throw error;
     }
     return data;
   }

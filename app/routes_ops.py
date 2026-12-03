@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from .ops_store import OperationsService
 from .permissions import enforce_permission, has_permission
 from .security import build_content_disposition
+from .posting_transaction import PostingConflict, committed_request
 
 
 class TransactionLineIn(BaseModel):
@@ -20,6 +21,7 @@ class TransactionLineIn(BaseModel):
 
 
 class SaveTransactionPayload(BaseModel):
+    request_id: Optional[str] = Field(None, max_length=36)
     trans_type: str
     from_store_id: Optional[int] = None
     to_store_id: Optional[int] = None
@@ -73,6 +75,8 @@ class TransitionSessionPayload(BaseModel):
 
 
 def _map_err(exc: Exception) -> HTTPException:
+    if isinstance(exc, PostingConflict):
+        return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, KeyError):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc).strip("'\""))
     if isinstance(exc, ValueError):
@@ -125,6 +129,8 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
     @router.post("/transactions")
     def api_save_transaction(body: SaveTransactionPayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "Transactions", "add")
+        if not ops_svc.is_demo and not body.request_id:
+            raise HTTPException(status_code=400, detail="معرف طلب الحركة مطلوب. حدّث التطبيق.")
         try:
             item = ops_svc.save_transaction(body.dict(), session.user_id)
             return {"ok": True, "item": item}
@@ -134,9 +140,23 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
     @router.put("/transactions/{trans_id}")
     def api_update_transaction(trans_id: int, body: SaveTransactionPayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "Transactions", "edit")
+        if not ops_svc.is_demo and not body.request_id:
+            raise HTTPException(status_code=400, detail="معرف طلب الحركة مطلوب. حدّث التطبيق.")
         try:
             item = ops_svc.update_transaction(trans_id, body.dict(), session.user_id)
             return {"ok": True, "item": item}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.get("/transaction-requests/{request_id}")
+    def api_transaction_request_status(request_id: str, operation: str = Query("create"), session=Depends(get_current_session)):
+        if operation not in ("create", "update"):
+            raise HTTPException(status_code=400, detail="نوع العملية غير صالح.")
+        enforce_permission(session.permissions, "Transactions", "add" if operation == "create" else "edit")
+        try:
+            result = committed_request(ops_svc.store, "save_transaction" if operation == "create" else "update_transaction",
+                                       session.user_id, request_id)
+            return {"status": "COMMITTED", "trans_id": result["trans_id"]} if result is not None else {"status": "NOT_FOUND"}
         except Exception as exc:
             raise _map_err(exc)
 
