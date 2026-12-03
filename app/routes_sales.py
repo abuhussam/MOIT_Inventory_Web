@@ -25,6 +25,11 @@ class CustomerPayload(BaseModel):
     is_active: bool = True
 
 
+class CustomerUpdatePayload(CustomerPayload):
+    # PUT retains compatibility with existing complete forms; omitted fields stay unchanged.
+    customer_name: Optional[str] = None
+
+
 class ItemPricePayload(BaseModel):
     item_id: int
     unit_id: int
@@ -111,10 +116,10 @@ def build_sales_router(
             raise _map_err(exc)
 
     @router.put("/customers/{customer_id}")
-    def api_update_customer(customer_id: int, body: CustomerPayload, session=Depends(get_current_session)):
+    def api_update_customer(customer_id: int, body: CustomerUpdatePayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "Customers", "edit")
         try:
-            return {"ok": True, "item": sales_svc.update_customer(customer_id, body.dict(), session.user_id)}
+            return {"ok": True, "item": sales_svc.update_customer(customer_id, body.dict(exclude_unset=True), session.user_id)}
         except Exception as exc:
             raise _map_err(exc)
 

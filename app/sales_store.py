@@ -280,66 +280,72 @@ class SalesService:
         return next(x for x in self.list_customers(include_inactive=True) if x["customer_id"] == new_id)
 
     def update_customer(self, customer_id: int, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
-        name = str(data.get("customer_name") or "").strip()[:200]
-        if not name:
+        # Only supplied fields participate in the update. Empty strings intentionally
+        # clear optional text; absence must never overwrite a stored value.
+        changes = {}
+        for key, limit in (("customer_name", 200), ("phone", 60), ("email", 120),
+                           ("address", 250), ("tax_no", 80)):
+            if key in data:
+                changes[key] = str(data[key] or "").strip()[:limit]
+        if "customer_name" in changes and not changes["customer_name"]:
             raise ValueError("اسم العميل إلزامي.")
-        phone = str(data.get("phone") or "").strip()[:60]
-        email = str(data.get("email") or "").strip()[:120]
-        address = str(data.get("address") or "").strip()[:250]
-        tax_no = str(data.get("tax_no") or "").strip()[:80]
-        climit = float(validate_finite_number(data.get("credit_limit_base", 0) or 0, "حد الائتمان", min_val=0) or 0.0)
-        is_active = bool(data.get("is_active", True))
+        if "credit_limit_base" in data:
+            changes["credit_limit_base"] = round(float(validate_finite_number(
+                data["credit_limit_base"], "حد الائتمان", min_val=0) or 0.0), 4)
+        if "is_active" in data:
+            changes["is_active"] = bool(data["is_active"])
         cg_provided = "customer_group_id" in data
         cg_id = int(data["customer_group_id"]) if data.get("customer_group_id") else None
-        cg_map = self._get_customer_groups_map()
         grp_acc_id = None
-        if cg_id is not None:
-            if cg_id not in cg_map:
-                raise ValueError("مجموعة العملاء المحددة غير موجودة.")
-            grp_acc_id = cg_map[cg_id].get("parent_receivable_account_id")
+        if cg_provided:
+            if cg_id is not None:
+                cg_map = self._get_customer_groups_map()
+                if cg_id not in cg_map:
+                    raise ValueError("مجموعة العملاء المحددة غير موجودة.")
+                grp_acc_id = cg_map[cg_id].get("parent_receivable_account_id")
+            changes["customer_group_id"] = cg_id
         explicit_acc_id = int(data["account_id"]) if data.get("account_id") else None
-
+        # Preserve existing group assignment behavior; no automatic reassignment
+        # for a partial update that does not mention the group.
+        new_acc = explicit_acc_id or (int(grp_acc_id) if grp_acc_id else None)
         if self.is_demo:
-            c = next((x for x in self.store.customers if int(x["customer_id"]) == int(customer_id)), None)  # type: ignore
+            c = next((x for x in self.store.customers if int(x["customer_id"]) == int(customer_id)), None)
             if not c:
                 raise KeyError("العميل غير موجود.")
-            upd = {"customer_name": name, "phone": phone, "email": email, "address": address, "tax_no": tax_no, "credit_limit_base": round(climit, 4), "is_active": is_active}
-            if cg_provided:
-                upd["customer_group_id"] = cg_id
-            if explicit_acc_id:
-                upd["account_id"] = explicit_acc_id
-            elif cg_provided and grp_acc_id:
-                upd["account_id"] = int(grp_acc_id)
-            c.update(upd)
-            self.store.write_audit_log("Customers", int(customer_id), "EDIT", f"تعديل عميل {c['customer_code']}", actor_id)
+            if new_acc:
+                changes["account_id"] = new_acc
+            if changes:
+                c.update(changes)
+                self.store.write_audit_log("Customers", int(customer_id), "EDIT", f"تعديل عميل {c['customer_code']}", actor_id)
             return next(x for x in self.list_customers(include_inactive=True) if x["customer_id"] == int(customer_id))
 
-        sql_store: SqlServerDataStore = self.store  # type: ignore
-        with sql_store._connect() as conn:
+        # Fixed column allowlist, parameterized values. An atomic UPDATE of only
+        # the supplied columns cannot clobber a concurrent edit to another field.
+        columns = {"customer_name": "CustomerName", "phone": "Phone", "email": "Email",
+                   "address": "Address", "tax_no": "TaxNo", "credit_limit_base": "CreditLimitBase",
+                   "is_active": "IsActive", "customer_group_id": "CustomerGroupID",
+                   "account_id": "AccountId"}
+        with self.store._connect() as conn:
             cur = conn.cursor()
             cur.execute("SELECT COL_LENGTH('dbo.Customers', 'CustomerGroupID');")
             has_cg_col = cur.fetchone()[0] is not None
-            new_acc = explicit_acc_id or (int(grp_acc_id) if (sg_provided := cg_provided) and grp_acc_id else None)
-            if has_cg_col and cg_provided:
-                if new_acc:
-                    cur.execute(
-                        "UPDATE dbo.Customers SET CustomerName=?, Phone=?, Email=?, Address=?, TaxNo=?, CreditLimitBase=?, AccountId=?, CustomerGroupID=?, IsActive=? WHERE CustomerId=?;",
-                        (name, phone, email, address, tax_no, round(climit, 4), new_acc, cg_id, 1 if is_active else 0, int(customer_id)),
-                    )
-                else:
-                    cur.execute(
-                        "UPDATE dbo.Customers SET CustomerName=?, Phone=?, Email=?, Address=?, TaxNo=?, CreditLimitBase=?, CustomerGroupID=?, IsActive=? WHERE CustomerId=?;",
-                        (name, phone, email, address, tax_no, round(climit, 4), cg_id, 1 if is_active else 0, int(customer_id)),
-                    )
+            if not has_cg_col:
+                changes.pop("customer_group_id", None)
+            elif cg_provided and new_acc:
+                changes["account_id"] = new_acc
+            if changes:
+                assignments = ", ".join(columns[key] + "=?" for key in changes)
+                cur.execute("UPDATE dbo.Customers SET " + assignments + " WHERE CustomerId=?;",
+                            tuple(changes.values()) + (int(customer_id),))
+                if cur.rowcount == 0:
+                    raise KeyError("العميل غير موجود.")
+                conn.commit()
             else:
-                cur.execute(
-                    "UPDATE dbo.Customers SET CustomerName=?, Phone=?, Email=?, Address=?, TaxNo=?, CreditLimitBase=?, IsActive=? WHERE CustomerId=?;",
-                    (name, phone, email, address, tax_no, round(climit, 4), 1 if is_active else 0, int(customer_id)),
-                )
-            if cur.rowcount == 0:
-                raise KeyError("العميل غير موجود.")
-            conn.commit()
-        self.store.write_audit_log("Customers", int(customer_id), "EDIT", f"تعديل عميل #{customer_id}", actor_id)
+                cur.execute("SELECT CustomerId FROM dbo.Customers WHERE CustomerId=?", (int(customer_id),))
+                if cur.fetchone() is None:
+                    raise KeyError("العميل غير موجود.")
+        if changes:
+            self.store.write_audit_log("Customers", int(customer_id), "EDIT", f"تعديل عميل #{customer_id}", actor_id)
         return next(x for x in self.list_customers(include_inactive=True) if x["customer_id"] == int(customer_id))
 
     # ---------------- HYBRID MULTI-UNIT PRICING ----------------

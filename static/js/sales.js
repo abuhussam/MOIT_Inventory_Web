@@ -268,6 +268,7 @@
               <div class="field"><label>مجموعة العملاء (توريث الذمم وحد الائتمان)</label><select name="customer_group_id" id="cusFormGroupSel" class="input"><option value="">— بدون مجموعة (حساب 1104 الافتراضي) —</option>${grpOpts}</select></div>
               <div class="field"><label>حد الائتمان (0 = توريث من المجموعة أو مفتوح)</label><input name="credit_limit_base" id="cusFormCreditLim" type="number" step="0.0001" min="0" class="input mono" value="${existing ? existing.credit_limit_base : 0}"></div>
               <div class="field"><label>رقم الهاتف</label><input name="phone" class="input mono" value="${escapeHtml(existing ? existing.phone : '')}"></div>
+              <div class="field"><label>البريد الإلكتروني</label><input name="email" type="email" class="input" value="${escapeHtml(existing ? (existing.email || '') : '')}"></div>
               <div class="field"><label>الرقم الضريبي</label><input name="tax_no" class="input mono" value="${escapeHtml(existing ? existing.tax_no : '')}"></div>
               <div class="field" style="grid-column:1/-1;"><label>العنوان</label><input name="address" class="input" value="${escapeHtml(existing ? existing.address : '')}"></div>
             </div>
@@ -283,13 +284,26 @@
             customer_name: String(fd.get('customer_name') || '').trim(),
             customer_group_id: fd.get('customer_group_id') ? Number(fd.get('customer_group_id')) : null,
             phone: String(fd.get('phone') || '').trim(),
+            email: String(fd.get('email') || '').trim(),
             tax_no: String(fd.get('tax_no') || '').trim(),
             address: String(fd.get('address') || '').trim(),
             credit_limit_base: Number(fd.get('credit_limit_base') || 0),
             is_active: existing ? Boolean(fd.get('is_active')) : true,
           };
           if (existing) {
-            await apiFetch(`/api/sales/customers/${existing.customer_id}`, { method: 'PUT', body: JSON.stringify(payload) });
+            const changes = {};
+            for (const [key, value] of Object.entries(payload)) {
+              if (key === 'customer_code') continue;
+              const old = existing[key];
+              if (key === 'customer_group_id') {
+                if (Number(old || 0) !== Number(value || 0)) changes[key] = value;
+              } else if (key === 'credit_limit_base') {
+                if (Number(old || 0) !== Number(value)) changes[key] = value;
+              } else if (key === 'is_active' ? Boolean(old) !== value : String(old ?? '').trim() !== value) {
+                changes[key] = value;
+              }
+            }
+            await apiFetch(`/api/sales/customers/${existing.customer_id}`, { method: 'PUT', body: JSON.stringify(changes) });
             toast('تم تحديث بيانات العميل.', 'success');
             if (window.ErpFxPro) window.ErpFxPro.stampSeal('تم تحديث العميل ✓');
           } else {
