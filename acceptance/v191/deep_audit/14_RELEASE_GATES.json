@@ -1,0 +1,59 @@
+{
+  "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+  "branch": "audit/v19.1-phase1-baseline",
+  "phase": 1,
+  "decision": "PARTIAL_NO_GO",
+  "observed_date": "2026-12-04",
+  "application_version": "19.0.2-rc2",
+  "latest_migration_source": "028_MigrationLedgerChecksum.sql",
+  "live_schema": null,
+  "distribution": null,
+  "operational_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+  "historical_full_sha": "d935214810118c3c9a469b1deda2dda762ba7a51",
+  "gates": {
+    "HEAD": {
+      "status": "PASS",
+      "evidence": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6"
+    },
+    "source_inventory": {
+      "status": "PASS",
+      "scope": "screen declarations and HTTP decorators only"
+    },
+    "controls": {
+      "status": "NOT_RUN",
+      "reason": "full operational matrix absent"
+    },
+    "P0_source": {
+      "status": "FAIL",
+      "reason": "three source-level defects; SQL runtime untested"
+    },
+    "SQL2014": {
+      "status": "BLOCKED",
+      "reason": "no target Windows SQL lab"
+    },
+    "historical_upgrade": {
+      "status": "NOT_RUN"
+    },
+    "restore": {
+      "status": "NOT_RUN"
+    },
+    "browser_full": {
+      "status": "NOT_RUN"
+    },
+    "financial_full": {
+      "status": "NOT_RUN"
+    },
+    "security_full": {
+      "status": "NOT_RUN"
+    },
+    "performance": {
+      "status": "NOT_RUN"
+    },
+    "supply_chain": {
+      "status": "NOT_RUN"
+    },
+    "release": {
+      "status": "BLOCKED"
+    }
+  }
+}

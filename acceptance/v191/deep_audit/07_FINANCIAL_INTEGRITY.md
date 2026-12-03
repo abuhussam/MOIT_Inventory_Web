@@ -1,0 +1,3 @@
+# Financial integrity — partial
+bd51ae1ae6c724cd144aab69f77ea00dd1084fd6
+V191-01..03 confirmed source path; independent arithmetic reference executed locally: 3200/1600=2, 2*1600=3200, incorrect 3200*1600=5120000; 85+1=86, 85+2=87. Reference only, no ERP execution. Source uses Decimal helpers but also floats (app/sales_store.py:581-589, app/amounts.py:27-44); risk, not a proven monetary discrepancy. Historical 738 independent comparisons on d935214. SQL end-to-end rerun, transaction injection, financial policy combinations remain mandatory.

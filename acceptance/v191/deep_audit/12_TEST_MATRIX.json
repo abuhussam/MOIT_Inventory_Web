@@ -1,0 +1,137 @@
+{
+  "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+  "branch": "audit/v19.1-phase1-baseline",
+  "phase": 1,
+  "decision": "PARTIAL_NO_GO",
+  "observed_date": "2026-12-04",
+  "application_version": "19.0.2-rc2",
+  "latest_migration_source": "028_MigrationLedgerChecksum.sql",
+  "live_schema": null,
+  "distribution": null,
+  "operational_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+  "historical_full_sha": "d935214810118c3c9a469b1deda2dda762ba7a51",
+  "tests": [
+    {
+      "id": "V191-01",
+      "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+      "source_review": "CONFIRMED",
+      "historical_observation": "3200/1600=2; 2*1600=3200; historical Demo 5120000",
+      "runtime_result": null,
+      "runtime_status": "BLOCKED",
+      "expected": "SQL invoice/line/journal match; FX rate change and manual price",
+      "environment": "GitHub source inspection; runtime not executed"
+    },
+    {
+      "id": "V191-02",
+      "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+      "source_review": "CONFIRMED",
+      "historical_observation": "Historical Demo 85→86→87; source confirms bypass",
+      "runtime_result": null,
+      "runtime_status": "BLOCKED",
+      "expected": "20 replays one movement; balance 86; changed payload rejected",
+      "environment": "GitHub source inspection; runtime not executed"
+    },
+    {
+      "id": "V191-03",
+      "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+      "source_review": "CONFIRMED",
+      "historical_observation": "Historical Demo email loss; code confirms path",
+      "runtime_result": null,
+      "runtime_status": "BLOCKED",
+      "expected": "Phone-only update retains email; explicit clear; reopen",
+      "environment": "GitHub source inspection; runtime not executed"
+    },
+    {
+      "id": "V191-04",
+      "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+      "source_review": "CONFIRMED",
+      "historical_observation": "Source only; historical timed case reported",
+      "runtime_result": null,
+      "runtime_status": "BLOCKED",
+      "expected": "A delayed then B immediate; manual price not overwritten",
+      "environment": "GitHub source inspection; runtime not executed"
+    },
+    {
+      "id": "V191-05",
+      "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+      "source_review": "SUSPECTED",
+      "historical_observation": "Historical lost lines; full modal lifecycle not checked",
+      "runtime_result": null,
+      "runtime_status": "NOT_RUN",
+      "expected": "100 lines; Escape nested layer; intentional discard only",
+      "environment": "GitHub source inspection; runtime not executed"
+    },
+    {
+      "id": "V191-06",
+      "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+      "source_review": "CONFIRMED",
+      "historical_observation": "Historical 10001 boundary; source confirms print path",
+      "runtime_result": null,
+      "runtime_status": "BLOCKED",
+      "expected": "10001 rows print/export, exact count and total",
+      "environment": "GitHub source inspection; runtime not executed"
+    },
+    {
+      "id": "V191-07",
+      "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+      "source_review": "CONFIRMED",
+      "historical_observation": "Source only; actual browser input not rerun",
+      "runtime_result": null,
+      "runtime_status": "NOT_RUN",
+      "expected": "Arabic/Persian digits, names, leading zero, ambiguous numbers",
+      "environment": "GitHub source inspection; runtime not executed"
+    },
+    {
+      "id": "V191-08",
+      "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+      "source_review": "CONFIRMED",
+      "historical_observation": "Source structural fact; latency/DOM size unmeasured",
+      "runtime_result": null,
+      "runtime_status": "NOT_RUN",
+      "expected": "1/10/50/100 rows at 10k items, no data loss",
+      "environment": "GitHub source inspection; runtime not executed"
+    },
+    {
+      "id": "V191-09",
+      "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+      "source_review": "SUSPECTED",
+      "historical_observation": "Historical concern only",
+      "runtime_result": null,
+      "runtime_status": "NOT_RUN",
+      "expected": "Compare independent SQL and dashboard",
+      "environment": "GitHub source inspection; runtime not executed"
+    },
+    {
+      "id": "V191-10",
+      "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+      "source_review": "SUSPECTED",
+      "historical_observation": "Historical concern only",
+      "runtime_result": null,
+      "runtime_status": "NOT_RUN",
+      "expected": "20 concurrent creates, unique numbers",
+      "environment": "GitHub source inspection; runtime not executed"
+    },
+    {
+      "id": "V191-11",
+      "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+      "source_review": "SUSPECTED",
+      "historical_observation": "Historical concern; awaits before DOM access",
+      "runtime_result": null,
+      "runtime_status": "NOT_RUN",
+      "expected": "Navigate away during delayed response; no unhandled JS errors",
+      "environment": "GitHub source inspection; runtime not executed"
+    }
+  ],
+  "historical": {
+    "run": 46726718893,
+    "source_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+    "sql2022": "PASS",
+    "internal_chromium_checks": 14,
+    "internal_firefox_checks": 14,
+    "independent_browser_job": "NOT_RUN",
+    "independent_regression_job": "NOT_RUN"
+  },
+  "fresh_application_runtime": "BLOCKED",
+  "fresh_reference_arithmetic": "PASS",
+  "reference_only": true
+}

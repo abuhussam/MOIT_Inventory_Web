@@ -1,0 +1,3 @@
+# Architecture — partial
+bd51ae1ae6c724cd144aab69f77ea00dd1084fd6
+FastAPI app/main.py includes routers; permissions.py SCREEN_CATALOG → UI modules → routes → stores → SQL/Demo; posting_transaction.py outer transaction and optional request deduplication. PWA asset fingerprint in app/main.py:140-151. 60 app Python, 40 JS, 28 SQL, 82 test files; 228 literal HTTP decorators including four empty-string paths; not a live route introspection. 47 screen definitions. Actual SQL2014 compatibility NOT_VERIFIED; prior SQL2022 compat 120 only. No dependency rewrite proposed.

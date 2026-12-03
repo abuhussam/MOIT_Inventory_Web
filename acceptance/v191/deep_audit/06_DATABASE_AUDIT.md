@@ -1,0 +1,3 @@
+# Database — partial
+bd51ae1ae6c724cd144aab69f77ea00dd1084fd6
+Latest source migration 028_MigrationLedgerChecksum.sql; live schema/product version/ODBC/IO/time/waits/indexes/plan/tempdb unknown. Historical SQL2022 16.0.4325.4 compatibility 120. 028 records hashes; legacy records remain LEGACY_UNVERIFIED per previous evidence. No migration, settings or index modification. SQL2014 Express target and historical upgrade/restore BLOCKED. Microsoft lifecycle: https://learn.microsoft.com/en-us/lifecycle/products/sql-server-2014 — extended support ended July 2024; actual patch level unknown. No paid dependency or upgrade undertaken.

@@ -1,0 +1,3 @@
+# Security — partial
+bd51ae1ae6c724cd144aab69f77ea00dd1084fd6
+Historical DMS-01,DMS-02,SEARCH-01,AUTH-01 P0 BLOCKED and AUTH-02/03, AUDIT-01/02, DMS-04 open. Historical evidence read, no fresh penetration test or secret scan. 47 permission definitions re-extracted; screen definitions do not prove per-record authorization. Review inherited deny, session revocation, attachment scanner, full route matrix and supply chain before release.

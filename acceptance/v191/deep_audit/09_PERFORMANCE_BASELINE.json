@@ -1,0 +1,44 @@
+{
+  "source_sha": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
+  "branch": "audit/v19.1-phase1-baseline",
+  "phase": 1,
+  "decision": "PARTIAL_NO_GO",
+  "observed_date": "2026-12-04",
+  "application_version": "19.0.2-rc2",
+  "latest_migration_source": "028_MigrationLedgerChecksum.sql",
+  "live_schema": null,
+  "distribution": null,
+  "operational_sha": "31114dfb6f17d07e3ae9f2431b29e8eb3b5bb1e3",
+  "historical_full_sha": "d935214810118c3c9a469b1deda2dda762ba7a51",
+  "current": {
+    "status": "NOT_RUN",
+    "p50_ms": null,
+    "p95_ms": null,
+    "p99_ms": null,
+    "throughput": null,
+    "environment": null
+  },
+  "historical": {
+    "sha": "d935214810118c3c9a469b1deda2dda762ba7a51",
+    "engine": "SQL2022 compat 120",
+    "scenario": "20 purchasing sessions",
+    "p50_ms": 493,
+    "p95_ms": 763,
+    "throughput": 24.757,
+    "scope": "not mixed workload"
+  },
+  "required": {
+    "sizes": [
+      1000,
+      10000,
+      100000
+    ],
+    "sessions": [
+      1,
+      5,
+      10,
+      20
+    ],
+    "tasks": 12
+  }
+}
