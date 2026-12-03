@@ -19,7 +19,21 @@
         <div id="opsModalBody">${bodyHtml}</div>
       </div>`;
     backdrop.classList.add('open');
-    const close = () => { if (canClose()) backdrop.classList.remove('open'); };
+    const modalBody = backdrop.firstElementChild;
+    let decidingClose = false;
+    const close = () => {
+      if (decidingClose || backdrop.firstElementChild !== modalBody) return;
+      const decision = canClose();
+      const apply = (allowed) => {
+        if (allowed && backdrop.firstElementChild === modalBody) backdrop.classList.remove('open');
+      };
+      if (decision && typeof decision.then === 'function') {
+        decidingClose = true;
+        Promise.resolve(decision).then(apply).catch(() => {
+          if (window.showToast) window.showToast('تعذر تأكيد الإغلاق.', 'error');
+        }).finally(() => { decidingClose = false; });
+      } else apply(decision);
+    };
     document.getElementById('opsModalClose').addEventListener('click', close);
     backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
     return { close, backdrop };
@@ -400,7 +414,15 @@
               <button type="submit" class="btn btn-primary">${existing ? 'حفظ تعديلات السند' : 'حفظ واعتماد الحركة (Ctrl+S)'}</button>
             </div>
           </div>
-        </form>`, true, () => !saving && (!uncertain || window.confirm('نتيجة الحفظ غير مؤكدة. لا تنشئ سنداً بديلاً قبل مراجعة السجل. هل تريد الإغلاق؟')));
+        </form>`, true, () => {
+        if (saving) return false;
+        if (!uncertain) return true;
+        if (!window.openGlassConfirmModal) return false;
+        return window.openGlassConfirmModal(
+          'نتيجة الحفظ غير مؤكدة. لا تنشئ سنداً بديلاً قبل مراجعة السجل. هل تريد الإغلاق؟',
+          'إغلاق دون إعادة الإرسال'
+        ).then(allowed => allowed && !saving);
+      });
 
       const switchCompTab = (tabKey) => {
         document.querySelectorAll('#txCompTabs .tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.ctab === tabKey));

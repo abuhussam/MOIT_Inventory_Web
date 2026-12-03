@@ -278,7 +278,7 @@ class BusinessCycle:
         self.stock(self.i1,{self.s1:165,self.s2:0},18150,110)
         if self.sql:
             self.ev.equal('oversale no partial rows',[self.query('SELECT COUNT(*) FROM dbo.'+t)[0][0] for t in tables],before)
-        self.item('/api/ops/transactions',trans_type='TRANSFER',from_store_id=self.s1,to_store_id=self.s2,trans_date=self.today,lines=[dict(item_id=self.i1,unit_id=self.unit,quantity=20)])
+        self.item('/api/ops/transactions',request_id=str(uuid4()),trans_type='TRANSFER',from_store_id=self.s1,to_store_id=self.s2,trans_date=self.today,lines=[dict(item_id=self.i1,unit_id=self.unit,quantity=20)])
         self.check('transfer no net GL');self.stock(self.i1,{self.s1:145,self.s2:20},18150,110)
         self.policies(mod_vat=True,vat_mode='EXCLUSIVE',default_vat_rate='15.0000')
         pv=self.invoice('purchasing',self.invoice_body('purchasing',self.i2,10,100,'CREDIT'),'VAT purchase',[(inv,1000),(a['1107'],150),(ap,-1150)],1150)

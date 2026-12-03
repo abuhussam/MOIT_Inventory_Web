@@ -96,6 +96,10 @@ def run(server, output):
             assert call("GET",status_url)["status"]=="NOT_FOUND"
             initial_count=query("SELECT COUNT(*) FROM dbo.Transactions")[0][0]
             headers={"X-CSRF-Token":c.cookies.get("csrf_token","")}
+            # Production-mode routes must reject legacy unkeyed writes, with no side effect.
+            unkeyed={key:value for key,value in payload.items() if key!="request_id"}
+            assert c.post("/api/ops/transactions",json=unkeyed,headers=headers).status_code==400
+            assert query("SELECT COUNT(*) FROM dbo.Transactions")[0][0]==initial_count
             def replay(_):
                 return c.post("/api/ops/transactions",json=payload,headers=headers)
             with ThreadPoolExecutor(max_workers=20) as pool:
