@@ -145,10 +145,25 @@ def build_sales_router(
         except Exception as exc:
             raise _map_err(exc)
 
-    @router.get("/prices/resolve")
-    def api_resolve_price(item_id: int = Query(...), unit_id: int = Query(...), session=Depends(get_current_session)):
+    @router.get("/invoice-rate")
+    def api_invoice_rate(currency_id: int, on_date: str, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "SalesInvoices", "view")
         try:
+            return {"currency_id": currency_id, "on_date": on_date,
+                    "exchange_rate": sales_svc.invoice_exchange_rate(currency_id, on_date)}
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.get("/prices/resolve")
+    def api_resolve_price(item_id: int = Query(...), unit_id: int = Query(...),
+                          currency_id: Optional[int] = None, on_date: Optional[str] = None,
+                          session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "SalesInvoices", "view")
+        try:
+            if currency_id is not None or on_date is not None:
+                if currency_id is None or not on_date:
+                    raise ValueError("يجب تحديد عملة المستند وتاريخه معاً.")
+                return sales_svc.resolve_document_price(item_id, unit_id, currency_id, on_date)
             return sales_svc.resolve_item_price(item_id, unit_id)
         except Exception as exc:
             raise _map_err(exc)

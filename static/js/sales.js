@@ -425,6 +425,9 @@
 
     async function openCreateSalesModal() {
       const requestId = window.newPostingId();
+      let rateSnapshot = null;
+      let rateVersion = 0;
+      const refreshRows = new Set();
       const [cusRes, stRes, itRes, unRes, curRes, boxRes, bnkRes] = await Promise.all([
         apiFetch('/api/sales/customers'),
         apiFetch('/api/master/stores'),
@@ -464,7 +467,8 @@
             <div class="field" id="siBoxW"><label>الصندوق</label><select name="cash_box_id" class="select">${boxes.map((b) => `<option value="${b.cash_box_id}">${escapeHtml(b.box_name)}</option>`).join('')}</select></div>
             <div class="field" id="siBnkW" style="display:none;"><label>البنك</label><select name="bank_account_id" class="select">${banks.map((b) => `<option value="${b.bank_account_id}">${escapeHtml(b.bank_name)}</option>`).join('')}</select></div>
             <div class="field"><label>العملة</label><select name="currency_id" id="siCurSel" class="select">${curs.map((c) => `<option value="${c.currency_id}" data-rate="${c.current_rate || 1}" ${c.is_base ? 'selected' : ''}>${escapeHtml(c.currency_code)}</option>`).join('')}</select></div>
-            <div class="field"><label>الخصم</label><input name="discount_foreign" id="siDisc" type="number" step="0.0001" min="0" class="input mono" value="0"></div>
+            <div class="field"><label>سعر الصرف المعتمد (أساس لكل وحدة عملة)</label><input id="siRate" class="input mono" readonly value=""><button type="button" id="siRefreshRate" class="btn btn-sm">تحديث السعر</button></div>
+            <div class="field"><label>الخصم بعملة المستند</label><input name="discount_foreign" id="siDisc" type="number" step="0.0001" min="0" class="input mono" value="0"></div>
           </div>
 
           ${window.ErpInputPro ? window.ErpInputPro.kbdBarHtml([{ key: 'Alt+N', label: 'إضافة صنف' }, { key: 'F2', label: 'اختيار الصنف' }, { key: 'Ctrl+Enter', label: 'ترحيل الفاتورة' }]) : ''}
@@ -474,7 +478,7 @@
           </div>
           <div class="table-wrap" style="margin-bottom:12px;">
             <table>
-              <thead><tr><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>سعر البيع</th><th>الإجمالي</th><th></th></tr></thead>
+              <thead><tr><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>سعر البيع بعملة المستند</th><th>الإجمالي</th><th></th></tr></thead>
               <tbody id="siLinesBody"></tbody>
             </table>
           </div>
@@ -490,6 +494,10 @@
 
       const { bd } = openModal('إنشاء فاتورة مبيعات جديدة (تكامل مخزني + COGS + قيد محاسبي)', body, async (form, close) => {
         const fd = new FormData(form);
+        if (!rateSnapshot || rateSnapshot.currency_id !== Number(fd.get('currency_id')) ||
+            rateSnapshot.on_date !== String(fd.get('invoice_date'))) {
+          throw new Error('سعر الصرف غير جاهز. حدّث السعر قبل الترحيل.');
+        }
         const lines = [];
         for (const tr of Array.from(form.querySelectorAll('#siLinesBody tr'))) {
           const iid = Number(tr.querySelector('.si-it').value || 0);
@@ -497,7 +505,11 @@
           const qtyInp = tr.querySelector('.si-qty');
           const prInp = tr.querySelector('.si-pr');
           const qty = Number(qtyInp.value || 0);
-          const pr = Number(prInp.value || 0);
+          const pr = Number(prInp.value);
+          if (!['quoted', 'manual'].includes(prInp.dataset.priceState) ||
+              !prInp.value.trim() || !Number.isFinite(pr) || pr < 0) {
+            throw new Error('أكمل السعر بعملة المستند أو أعد تأكيده بعد تغيير العملة أو التاريخ.');
+          }
           if (qty <= 0) {
             if (window.ErpInputPro) window.ErpInputPro.setFieldError(qtyInp, 'يجب إدخال كمية أكبر من صفر.');
             throw new Error('يجب إدخال كمية أكبر من صفر لكل صنف.');
@@ -530,6 +542,7 @@
             cash_box_id: ptype === 'CASH' ? Number(fd.get('cash_box_id')) : null,
             bank_account_id: ptype === 'BANK' ? Number(fd.get('bank_account_id')) : null,
             currency_id: Number(fd.get('currency_id')),
+            exchange_rate: rateSnapshot.exchange_rate,
             discount_foreign: Number(fd.get('discount_foreign') || 0),
             lines,
           }),
@@ -557,40 +570,114 @@
       bd.querySelector('[name=tax_foreign]').addEventListener('input', recalc);
       bd.querySelector('#siDisc').addEventListener('input', recalc);
 
+      const curSel = bd.querySelector('#siCurSel');
+      const dateInp = bd.querySelector('[name=invoice_date]');
+      const rateInp = bd.querySelector('#siRate');
+      const refreshRate = async () => {
+        const version = ++rateVersion;
+        rateSnapshot = null;
+        rateInp.value = '';
+        for (const refresh of refreshRows) refresh(false);
+        try {
+          const data = await apiFetch(`/api/sales/invoice-rate?currency_id=${encodeURIComponent(curSel.value)}&on_date=${encodeURIComponent(dateInp.value)}`);
+          if (version !== rateVersion || !bd.isConnected) return;
+          if (!(Number(data.exchange_rate) > 0)) throw new Error('سعر الصرف غير صالح.');
+          rateSnapshot = data;
+          rateInp.value = String(data.exchange_rate);
+          for (const refresh of refreshRows) refresh(true);
+        } catch (err) {
+          if (version === rateVersion && bd.isConnected) toast(err.message || 'تعذّر جلب سعر الصرف.', 'error');
+        }
+      };
+      curSel.addEventListener('change', refreshRate);
+      dateInp.addEventListener('change', refreshRate);
+      bd.querySelector('#siRefreshRate').addEventListener('click', refreshRate);
+
       const addRow = () => {
         const tr = document.createElement('tr');
         tr.innerHTML = `
           <td><select class="select si-it" style="min-width:190px;">${itemOpts}</select></td>
           <td><select class="select si-un" style="min-width:110px;">${unitOpts}</select></td>
           <td><input type="number" step="0.001" min="0.001" class="input mono si-qty" value="1" style="width:90px;"></td>
-          <td><input type="number" step="0.0001" min="0" class="input mono si-pr" value="0" style="width:105px;"></td>
+          <td><input type="number" step="0.0001" min="0" class="input mono si-pr" value="" style="width:105px;"></td>
           <td class="mono si-lt">0.00</td>
           <td><button type="button" class="btn btn-sm btn-danger si-rm">✕</button></td>`;
         const itSel = tr.querySelector('.si-it');
         const unSel = tr.querySelector('.si-un');
         const prInp = tr.querySelector('.si-pr');
+        let priceVersion = 0;
+        let manualPrice = false;
+        const mark = (state, message = '') => {
+          prInp.dataset.priceState = state;
+          prInp.title = message;
+          prInp.setAttribute('aria-invalid', ['quoted','manual'].includes(state) ? 'false' : 'true');
+        };
         const fetchPrice = async () => {
+          const version = ++priceVersion;
           const iid = Number(itSel.value || 0);
           const uid = Number(unSel.value || 0);
-          if (!iid || !uid) return;
+          const snapshot = rateSnapshot;
+          prInp.value = '';
+          mark('pending', 'جلب السعر بعملة المستند');
+          recalc();
+          if (!iid || !uid || !snapshot) return;
           try {
-            const p = await apiFetch(`/api/sales/prices/resolve?item_id=${iid}&unit_id=${uid}`);
-            if (p && p.sale_price_base > 0) { prInp.value = p.sale_price_base; recalc(); if (p.below_cost_warning) toast('⚠️ تنبيه: سعر البيع أقل من متوسط التكلفة (WAC) لهذا الصنف.', 'error'); }
-          } catch (_) {}
+            const p = await apiFetch(`/api/sales/prices/resolve?item_id=${iid}&unit_id=${uid}&currency_id=${snapshot.currency_id}&on_date=${encodeURIComponent(snapshot.on_date)}`);
+            if (version !== priceVersion || !tr.isConnected || snapshot !== rateSnapshot) return;
+            if (Number(p.exchange_rate) !== Number(snapshot.exchange_rate)) {
+              mark('stale', 'تغير سعر الصرف؛ حدّثه قبل الترحيل.');
+              toast('تغير سعر الصرف أثناء الإدخال. حدّث السعر.', 'error');
+              return;
+            }
+            if (p.sale_price_foreign != null && Number(p.sale_price_foreign) > 0) {
+              prInp.value = String(p.sale_price_foreign);
+              mark('quoted');
+              recalc();
+              if (p.below_cost_warning) toast('⚠️ تنبيه: سعر البيع أقل من متوسط التكلفة (WAC) لهذا الصنف.', 'error');
+            } else {
+              mark('missing', 'لا يوجد سعر صالح؛ أدخل سعر المستند يدوياً.');
+            }
+          } catch (err) {
+            if (version === priceVersion && tr.isConnected) {
+              mark('missing', 'تعذّر جلب السعر؛ أدخله يدوياً أو حدّث السعر.');
+              toast(err.message || 'تعذّر جلب السعر.', 'error');
+            }
+          }
         };
+        const refresh = (ready) => {
+          ++priceVersion;
+          if (manualPrice) {
+            mark('unconfirmed', 'أعد تأكيد السعر اليدوي بعملة المستند الحالية.');
+            return;
+          }
+          if (ready) fetchPrice();
+          else { prInp.value = ''; mark('pending'); recalc(); }
+        };
+        refreshRows.add(refresh);
         itSel.addEventListener('change', () => {
           const opt = itSel.options[itSel.selectedIndex];
           const bu = opt ? opt.getAttribute('data-unit') : '';
           if (bu) unSel.value = bu;
+          manualPrice = false;
           fetchPrice();
         });
-        unSel.addEventListener('change', fetchPrice);
+        unSel.addEventListener('change', () => { manualPrice = false; fetchPrice(); });
         tr.querySelector('.si-qty').addEventListener('input', recalc);
-        prInp.addEventListener('input', recalc);
-        tr.querySelector('.si-rm').addEventListener('click', () => { tr.remove(); recalc(); });
+        prInp.addEventListener('input', () => {
+          ++priceVersion;
+          manualPrice = true;
+          mark(rateSnapshot && prInp.value.trim() !== '' ? 'manual' : 'unconfirmed');
+          recalc();
+        });
+        tr.querySelector('.si-rm').addEventListener('click', () => {
+          ++priceVersion;
+          refreshRows.delete(refresh);
+          tr.remove(); recalc();
+        });
         bd.querySelector('#siLinesBody').appendChild(tr);
       };
       addRow();
+      refreshRate();
       bd.querySelector('#siAddLnBtn').addEventListener('click', addRow);
       if (window.ErpInputPro) {
         window.ErpInputPro.bindShortcuts(bd, {

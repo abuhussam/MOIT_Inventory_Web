@@ -16,7 +16,7 @@ Enforces strict accounting & inventory invariants in both SQL Server & Demo Mode
 """
 from __future__ import annotations
 from .posting_transaction import financial_operation
-from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value
+from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value, legacy_exact_number
 
 import datetime as dt
 from typing import Any, Dict, List, Optional
@@ -509,6 +509,22 @@ class SalesService:
             "sale_price_base": 0.0, "min_price_base": 0.0, "source": "MANUAL",
             "wac_unit_cost_base": wac_unit, "below_cost_warning": False,
         }
+
+    def invoice_exchange_rate(self, currency_id: int, on_date: str) -> float:
+        rate = legacy_exact_number(self.acct.get_effective_rate(currency_id, on_date), 6)
+        if rate <= 0:
+            raise ValueError("سعر الصرف المعتمد يجب أن يكون موجباً.")
+        return rate
+
+    def resolve_document_price(self, item_id: int, unit_id: int, currency_id: int, on_date: str) -> Dict[str, Any]:
+        # Keep existing hybrid price policy; conversion to document currency
+        # is a separate, explicitly labelled operation at persisted precision.
+        rate = self.invoice_exchange_rate(currency_id, on_date)
+        quote = self.resolve_item_price(item_id, unit_id)
+        base = decimal_value(quote["sale_price_base"])
+        foreign = legacy_exact_number(base / decimal_value(rate)) if base > 0 else None
+        return {**quote, "currency_id": currency_id, "on_date": on_date,
+                "exchange_rate": rate, "sale_price_foreign": foreign if foreign and foreign > 0 else None}
 
     # ---------------- SALES INVOICES & POS ----------------
     @financial_operation
