@@ -5,6 +5,7 @@ import secrets
 import sys
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 from contextlib import closing
 from dataclasses import replace
@@ -73,6 +74,41 @@ def run(server, output):
             items={e:master.create_item("Browser lab "+e,cat,unit,1)["item_id"] for e in ("chromium","firefox")}
             call("POST","/api/accounting/branches",json=dict(branch_name="Browser lab branch",branch_code="UILAB",store_ids=[sid]))
             supplier=call("POST","/api/purchasing/suppliers",json=dict(supplier_name="Browser lab supplier"))["item"]["supplier_id"]
+            credentials["admin"]=("admin",admin_password)
+            # V191 P0: independent SQL reads after real HTTP writes; synthetic isolated database.
+            usd=next(x["currency_id"] for x in call("GET","/api/accounting/currencies")["items"] if x["currency_code"]=="USD")
+            call("POST","/api/accounting/exchange-rates",json=dict(currency_id=usd,rate_date=today,exchange_rate=1600,
+                 effective_at=today+" 00:00:00",notes="V191 isolated quote"))
+            customers={}
+            for engine in ("chromium","firefox"):
+                customers[engine]=call("POST","/api/sales/customers",json=dict(customer_name="V191 "+engine,
+                    email=engine+"@example.invalid",phone="001"))["item"]["customer_id"]
+                call("POST","/api/sales/prices",json=dict(item_id=items[engine],unit_id=unit,sale_price_base=3200))
+            cid=customers["chromium"]
+            call("PUT",f"/api/sales/customers/{cid}",json={"phone":"002"})
+            assert query("SELECT Phone,Email FROM dbo.Customers WHERE CustomerId=?",cid)==[("002","chromium@example.invalid")]
+            print("PASS SQL V191-03 partial customer update",flush=True)
+            # A separate item prevents this replay fixture from changing the browser purchase WAC assertion.
+            replay_item=master.create_item("V191 replay item",cat,unit,1)["item_id"]
+            payload=dict(request_id=str(uuid4()),trans_type="IN",to_store_id=sid,trans_date=today,
+                         lines=[dict(item_id=replay_item,unit_id=unit,quantity=1)])
+            status_url="/api/ops/transaction-requests/"+payload["request_id"]+"?operation=create"
+            assert call("GET",status_url)["status"]=="NOT_FOUND"
+            initial_count=query("SELECT COUNT(*) FROM dbo.Transactions")[0][0]
+            headers={"X-CSRF-Token":c.cookies.get("csrf_token","")}
+            def replay(_):
+                return c.post("/api/ops/transactions",json=payload,headers=headers)
+            with ThreadPoolExecutor(max_workers=20) as pool:
+                replies=list(pool.map(replay,range(20)))
+            assert all(r.status_code==200 for r in replies),[r.status_code for r in replies]
+            ids={r.json()["item"]["trans_id"] for r in replies}
+            assert len(ids)==1
+            assert query("SELECT COUNT(*) FROM dbo.Transactions")[0][0]==initial_count+1
+            assert query("SELECT Quantity FROM dbo.StockBalances WHERE StoreId=? AND ItemId=?",sid,replay_item)==[(Decimal("1"),)]
+            assert call("GET",status_url)=={"status":"COMMITTED","trans_id":next(iter(ids))}
+            assert c.post("/api/ops/transactions",json={**payload,"notes":"conflict"},headers=headers).status_code==409
+            assert query("SELECT COUNT(*) FROM dbo.Transactions")[0][0]==initial_count+1
+            print("PASS SQL V191-02 twenty HTTP replays one document and balance",flush=True)
         base="http://127.0.0.1:8091"
         svc=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=8091,log_level="warning"))
         th=threading.Thread(target=svc.run,daemon=True)
@@ -178,6 +214,39 @@ def run(server, output):
                             expect(page.locator("#piDetailSupplierRef")).to_have_text(ref)
                             record("PurchaseInvoices","pi-view-btn","buyer",True,True)
                             record("PurchaseInvoices","page errors","buyer",[],errors)
+                        finally:ctx.close()
+                        ctx,page,errors=login("admin")
+                        try:
+                            nav(page,"SalesInvoices")
+                            page.locator("#addSiBtn").click()
+                            form=page.locator("#newSiForm")
+                            form.locator('[name="customer_id"]').select_option(str(customers[engine]))
+                            form.locator('[name="store_id"]').select_option(str(sid))
+                            form.locator('[name="payment_type"]').select_option("CREDIT")
+                            form.locator('[name="currency_id"]').select_option(str(usd))
+                            expect(form.locator("#siRate")).to_have_value("1600")
+                            form.locator(".si-it").select_option(str(items[engine]))
+                            form.locator(".si-un").select_option(str(unit))
+                            expect(form.locator(".si-pr")).to_have_value("2")
+                            click_request(page,form.locator('button[type="submit"]'),"POST","/api/sales/invoices")
+                            invoice=query("SELECT InvoiceId,ExchangeRate,NetTotalForeign,NetTotalBase,JournalId,TotalCogsBase FROM dbo.SalesInvoices WHERE CustomerId=?",customers[engine])
+                            record("SalesInvoices","V191-01 document count","admin",1,len(invoice))
+                            invoice_id,rate,foreign,net,journal,cogs=invoice[0]
+                            record("SalesInvoices","V191-01 currency totals","admin",(Decimal("1600"),Decimal("2"),Decimal("3200")),(rate,foreign,net))
+                            record("SalesInvoices","V191-01 line totals","admin",[(Decimal("2"),Decimal("2"),Decimal("3200"))],
+                                   query("SELECT UnitPriceForeign,LineTotalForeign,LineTotalBase FROM dbo.SalesInvoiceLines WHERE InvoiceId=?",invoice_id))
+                            record("SalesInvoices","V191-01 journal","admin",[(net+cogs,net+cogs)],
+                                   query("SELECT SUM(DebitBase),SUM(CreditBase) FROM dbo.JournalLines WHERE JournalId=?",journal))
+                            record("SalesInvoices","page errors","admin",[],errors)
+                            nav(page,"Customers")
+                            row=page.locator(f'.edit-cus-btn[data-id="{customers[engine]}"]')
+                            row.click()
+                            dialog=page.locator('form').filter(has=page.locator('input[name="email"]'))
+                            expect(dialog.locator('input[name="email"]')).to_have_value(engine+"@example.invalid")
+                            dialog.locator('input[name="phone"]').fill("003")
+                            click_request(page,dialog.locator('button[type="submit"]'),"PUT",f"/api/sales/customers/{customers[engine]}")
+                            record("Customers","V191-03 phone edit preserves email","admin",[("003",engine+"@example.invalid")],
+                                   query("SELECT Phone,Email FROM dbo.Customers WHERE CustomerId=?",customers[engine]))
                         finally:ctx.close()
                     finally:browser.close()
         finally:
