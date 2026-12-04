@@ -15,20 +15,39 @@
   ];
   let activeScreen = 'Dashboard';
 
-  function loadSavedTabs() {
+  let storageKey = null;
+  let allowedScreens = new Map();
+
+  function resetSession() {
+    if (storageKey) { try { sessionStorage.removeItem(storageKey); } catch (_) {} }
+    storageKey = null;
+    allowedScreens = new Map();
+    openTabs = [{screen_name:'Dashboard',title_ar:'لوحة القيادة',pinned:true}];
+    activeScreen = 'Dashboard';
+    renderTabsBar();
+  }
+  function configureSession(identity, items) {
+    try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+    if (!identity || !Array.isArray(items)) { resetSession(); return; }
+    allowedScreens = new Map(items.map(i => [i.screen_name,i.title_ar]));
+    allowedScreens.set('Dashboard','لوحة القيادة');
+    storageKey = STORAGE_KEY + ':' + encodeURIComponent(identity);
+    openTabs = [{screen_name:'Dashboard',title_ar:allowedScreens.get('Dashboard'),pinned:true}];
+    activeScreen = 'Dashboard';
     try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (Array.isArray(raw) && raw.length) {
-        openTabs = raw.slice(0, MAX_TABS);
-        if (!openTabs.some((t) => t.screen_name === 'Dashboard')) {
-          openTabs.unshift({ screen_name: 'Dashboard', title_ar: 'لوحة القيادة', pinned: true });
-        }
+      const raw = JSON.parse(sessionStorage.getItem(storageKey) || '[]');
+      if (Array.isArray(raw)) for (const t of raw) {
+        if (openTabs.length >= MAX_TABS) break;
+        if (!t || !allowedScreens.has(t.screen_name) || openTabs.some(x=>x.screen_name===t.screen_name)) continue;
+        openTabs.push({screen_name:t.screen_name,title_ar:allowedScreens.get(t.screen_name),pinned:t.pinned===true});
       }
     } catch (_) {}
+    saveTabs();
+    renderTabsBar();
   }
-
   function saveTabs() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(openTabs)); } catch (_) {}
+    if (!storageKey) return;
+    try { sessionStorage.setItem(storageKey, JSON.stringify(openTabs.map(t=>({screen_name:t.screen_name,pinned:t.pinned})))); } catch (_) {}
   }
 
   function esc(str) {
@@ -93,13 +112,14 @@
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const target = btn.dataset.close;
-        openTabs = openTabs.filter((x) => x.screen_name !== target);
-        saveTabs();
-        if (activeScreen === target && typeof window.moitNavigateToScreen === 'function') {
-          window.moitNavigateToScreen('Dashboard');
-        } else {
+        const removeTab = () => {
+          openTabs = openTabs.filter(x => x.screen_name !== target);
+          saveTabs();
           renderTabsBar();
-        }
+        };
+        if (activeScreen === target && typeof window.moitNavigateToScreen === 'function') {
+          Promise.resolve(window.moitNavigateToScreen('Dashboard')).then(ok => { if (ok !== false && activeScreen !== target) removeTab(); });
+        } else removeTab();
       });
     });
 
@@ -110,21 +130,22 @@
   }
 
   function registerOpenTab(screenName, titleAr) {
-    if (!screenName) return;
-    activeScreen = screenName;
-    const existing = openTabs.find((t) => t.screen_name === screenName);
-    if (!existing) {
-      if (openTabs.length >= MAX_TABS) {
-        const dropIdx = openTabs.findIndex((t) => t.screen_name !== 'Dashboard' && !t.pinned);
-        if (dropIdx >= 0) openTabs.splice(dropIdx, 1);
+    if (!screenName || !allowedScreens.has(screenName)) return false;
+    const existing = openTabs.find(t=>t.screen_name===screenName);
+    if (!existing && openTabs.length >= MAX_TABS) {
+      const clean = openTabs.findIndex(t => t.screen_name !== 'Dashboard' && t.screen_name !== activeScreen && !t.pinned && !t.dirty);
+      if (clean < 0) {
+        if (window.showToast) window.showToast('مساحة العمل ممتلئة (6 تبويبات). أغلق تبويباً غير مثبت بعد حفظ مدخلاته.', 'error');
+        return false;
       }
-      openTabs.push({ screen_name: screenName, title_ar: titleAr || screenName, pinned: false });
-      saveTabs();
-    } else if (titleAr && existing.title_ar !== titleAr) {
-      existing.title_ar = titleAr;
-      saveTabs();
+      openTabs.splice(clean,1);
     }
+    activeScreen = screenName;
+    if (!existing) openTabs.push({screen_name:screenName,title_ar:allowedScreens.get(screenName),pinned:false});
+    else existing.title_ar = allowedScreens.get(screenName);
+    saveTabs();
     renderTabsBar();
+    return true;
   }
 
   function triggerQuickNewTx(txType = 'ANY') {
@@ -176,6 +197,23 @@
     return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
   }
 
+  function actionable(el) {
+    return el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible' &&
+      !el.closest('[inert], [aria-hidden="true"]') && !el.matches(':disabled, [aria-disabled="true"], [aria-busy="true"]');
+  }
+  function topDialog() {
+    const layers = Array.from(document.querySelectorAll('.modal-backdrop.open, [role="dialog"][aria-modal="true"], dialog[open]')).filter(actionable);
+    layers.sort((a,b)=>(Number(getComputedStyle(a).zIndex)||0)-(Number(getComputedStyle(b).zIndex)||0));
+    return layers[layers.length-1] || null;
+  }
+  function activeTarget(selector) {
+    const top = topDialog();
+    const root = top || document.getElementById(activeScreen === 'Dashboard' ? 'dashboardView' : 'masterView');
+    if (!root || !actionable(root)) return null;
+    const matches = Array.from(root.querySelectorAll(selector)).filter(actionable);
+    return matches.length === 1 ? matches[0] : null;
+  }
+
   function bindGlobalShortcuts() {
     if (document.body.dataset.wsShortcutsBound) return;
     document.body.dataset.wsShortcutsBound = '1';
@@ -192,17 +230,25 @@
 
       // Ctrl+S: Save currently open modal form
       if ((e.ctrlKey || e.metaKey) && key === 's') {
-        const openModal = document.querySelector('.modal-backdrop.open form button[type="submit"]');
-        if (openModal) {
-          e.preventDefault();
-          openModal.click();
-          return;
-        }
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        if (e.repeat || e.isComposing) return;
+        const visible = el => el.getClientRects().length > 0 &&
+          getComputedStyle(el).visibility === 'visible' && !el.closest('[inert], [aria-hidden="true"]');
+        const layers = Array.from(document.querySelectorAll('.modal-backdrop.open, [role="dialog"][aria-modal="true"], dialog[open]')).filter(visible);
+        layers.sort((a, b) => (Number(getComputedStyle(a).zIndex) || 0) - (Number(getComputedStyle(b).zIndex) || 0));
+        const top = layers[layers.length - 1];
+        if (!top || !top.contains(document.activeElement) || top.matches('.closing, [aria-busy="true"]')) return;
+        const form = document.activeElement.closest('form');
+        if (!form || !top.contains(form) || form.matches('[aria-busy="true"]')) return;
+        const buttons = Array.from(form.querySelectorAll('button[type="submit"]')).filter(el => visible(el) && !el.matches(':disabled, [aria-disabled="true"], [aria-busy="true"]'));
+        if (buttons.length === 1 && form.reportValidity()) buttons[0].click();
+        return;
       }
 
       // Ctrl+P: Print active report / audit A4
       if ((e.ctrlKey || e.metaKey) && key === 'p') {
-        const printBtn = document.querySelector('#rfPrint, #tsPrint, #imPrint, #oilPrint, #auditPrintBtn');
+        const printBtn = activeTarget('#rfPrint, #tsPrint, #imPrint, #oilPrint, #auditPrintBtn');
         if (printBtn) {
           e.preventDefault();
           printBtn.click();
@@ -211,7 +257,7 @@
       }
 
       // Alt shortcuts work everywhere
-      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !topDialog() && !e.defaultPrevented) {
         if (key === 'n') { e.preventDefault(); triggerQuickNewTx('ANY'); return; }
         if (key === '1') { e.preventDefault(); triggerQuickNewTx('IN'); return; }
         if (key === '2') { e.preventDefault(); triggerQuickNewTx('OUT'); return; }
@@ -227,7 +273,7 @@
 
       // '/' focuses active search input
       if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const sEl = document.querySelector('#txSearch, #arcSearch, #iSearch, #mSearch, #cSearch, #afSearch, #rfSearch, #invLineSearch');
+        const sEl = activeTarget('#txSearch, #arcSearch, #iSearch, #mSearch, #cSearch, #afSearch, #rfSearch, #invLineSearch');
         if (sEl) {
           e.preventDefault();
           sEl.focus();
@@ -245,13 +291,15 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
-    loadSavedTabs();
+    try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
     bindGlobalShortcuts();
     renderTabsBar();
   });
 
   window.WorkspacePro = {
     registerOpenTab,
+    configureSession,
+    resetSession,
     openShortcutsModal,
     triggerQuickNewTx,
   };

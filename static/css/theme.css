@@ -5192,3 +5192,76 @@ table tbody tr:hover {
     inset-inline-end: auto;
   }
 }
+
+/* v19.2 enterprise work surfaces — preserve all existing theme palettes. */
+:root {
+  --erp-space-1: 4px;
+  --erp-space-2: 8px;
+  --erp-space-3: 12px;
+  --erp-space-4: 16px;
+  --erp-focus-ring: var(--primary);
+  --erp-control-height: 36px;
+}
+#masterView, #dashboardView, .erp-glass-modal-body, .table-wrap { min-inline-size: 0; }
+#masterView .toolbar, .erp-glass-modal .toolbar {
+  flex-wrap: wrap;
+  gap: var(--erp-space-2);
+}
+#masterView .toolbar-group, .erp-glass-modal .toolbar-group { flex-wrap: wrap; min-inline-size: 0; }
+#masterView .table-wrap, .erp-glass-modal .table-wrap {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+#masterView .btn, .erp-glass-modal .btn { min-block-size: var(--erp-control-height); }
+#masterView .input, #masterView .select, .erp-glass-modal .input, .erp-glass-modal .select {
+  max-inline-size: 100%;
+  min-block-size: var(--erp-control-height);
+}
+#masterView .mono, #dashboardView .mono, .erp-glass-modal .mono {
+  font-variant-numeric: tabular-nums;
+  unicode-bidi: isolate;
+}
+#masterView :is(button,input,select,textarea,a):focus-visible,
+.erp-glass-modal :is(button,input,select,textarea,a):focus-visible,
+.sidebar .nav-item:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 3px;
+}
+.erp-field-err { overflow-wrap: anywhere; line-height: 1.5; }
+.erp-glass-modal-body .field { min-inline-size: 0; }
+@media (max-width: 640px) {
+  #masterView .toolbar-group > .input,
+  #masterView .toolbar-group > .select { flex: 1 1 140px; min-inline-size: 0; }
+  .erp-glass-modal .form-grid-2 { grid-template-columns: minmax(0,1fr); }
+}
+@media print {
+  thead { display: table-header-group; }
+  tfoot { display: table-footer-group; }
+  tr { break-inside: avoid; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fx-enter-card, .fx-enter-row, .fx-kpi-pop, .fx-cyber-wipe {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* v19.2 reference-view correction: keep dashboard chart content in its own track.
+   Desktop dashboard has a 280px sidebar; at tablet widths a two-panel chart
+   row can leave less room than fixed-size SVGs and labels require. */
+#dashboardView .dash-grid > .section-card,
+#dashboardView .gauges-grid > .gauge-item,
+#dashboardView .donut-legend { min-inline-size: 0; }
+#dashboardView .gauges-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+}
+#dashboardView .gauge-item svg {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+#dashboardView .donut-wrap > svg { max-inline-size: 100%; block-size: auto; }
+#dashboardView .legend-row { flex-wrap: wrap; gap: 4px 8px; overflow-wrap: anywhere; }
+@media (min-width: 861px) and (max-width: 1120px) {
+  #dashboardView .dash-grid-2 { grid-template-columns: minmax(0, 1fr); }
+}

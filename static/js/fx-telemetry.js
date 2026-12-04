@@ -12,6 +12,23 @@
     canvas.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:0;';
     document.body.insertBefore(canvas, document.body.firstChild);
     const ctx = canvas.getContext('2d');
+    if (!ctx) { canvas.remove(); return; }
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let rafId = 0;
+    let lastFrame = 0;
+    let suspended = false;
+    const frameInterval = 1000 / 30;
+    const canRun = () => !suspended && !document.hidden && !motion.matches && canvas.isConnected;
+    const stop = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
+      lastFrame = 0;
+    };
+    const schedule = () => { if (!rafId && canRun()) rafId = requestAnimationFrame(draw); };
+    const sync = () => {
+      if (!canRun()) { stop(); if (motion.matches) ctx.clearRect(0,0,w,h); }
+      else schedule();
+    };
 
     let w = (canvas.width = window.innerWidth);
     let h = (canvas.height = window.innerHeight);
@@ -31,8 +48,12 @@
       r: 1.5 + Math.random() * 1.6,
     }));
 
-    function draw() {
-      if (!document.hidden) {
+    function draw(timestamp) {
+      rafId = 0;
+      if (!canRun()) return;
+      if (!lastFrame || timestamp - lastFrame >= frameInterval) {
+        const elapsed = lastFrame ? Math.min(timestamp - lastFrame, 100) / (1000 / 60) : 1;
+        lastFrame = timestamp;
         ctx.clearRect(0, 0, w, h);
         const isLight = document.documentElement.getAttribute('data-theme') === 'light';
         const nodeColor = isLight ? 'rgba(29, 78, 216, 0.22)' : 'rgba(56, 189, 248, 0.32)';
@@ -40,8 +61,8 @@
 
         for (let i = 0; i < nodes.length; i++) {
           const n = nodes[i];
-          n.x += n.vx;
-          n.y += n.vy;
+          n.x += n.vx * elapsed;
+          n.y += n.vy * elapsed;
           if (n.x < 0 || n.x > w) n.vx *= -1;
           if (n.y < 0 || n.y > h) n.vy *= -1;
 
@@ -76,9 +97,13 @@
           }
         }
       }
-      requestAnimationFrame(draw);
+      schedule();
     }
-    requestAnimationFrame(draw);
+    document.addEventListener('visibilitychange', sync);
+    motion.addEventListener('change', sync);
+    window.addEventListener('pagehide', () => { suspended = true; stop(); });
+    window.addEventListener('pageshow', () => { suspended = false; sync(); });
+    sync();
   }
 
   // 2. Smooth Cyber Wipe Transition Between Screens

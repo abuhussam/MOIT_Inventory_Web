@@ -380,6 +380,27 @@ class BusinessCycle:
         self.ev.amount('FX independent gain preview',prev['total_gain_loss_base'],5000)
         self.post('/api/closing/fx-reval/execute',currency_id=fxid,reval_date=self.today,closing_rate=550,branch_id=self.branch,auto_reverse=False)
         self.check('FX revaluation',[(bank,5000),(a['4202'],-5000)])
+        # Actual 100-line financial posting; new synthetic item in generated lab DB only.
+        if self.sql:
+            bulk_item=master.create_item('UAT 100-row item',cat,self.unit,1)['item_id']
+            quantities=[1 if n%2==0 else 2 for n in range(100)]
+            for kind,price,entries,total,cost in (
+                ('purchasing',10,[(inv,1500),(ap,-1500)],1500,None),
+                ('sales',15,[(ar,2250),(rev,-2250),(cogs,1500),(inv,-1500)],2250,1500),
+            ):
+                body=self.invoice_body(kind,bulk_item,1,price,'CREDIT')
+                body['lines']=[dict(item_id=bulk_item,unit_id=self.unit,quantity=q,unit_price_foreign=price) for q in quantities]
+                invoice=self.invoice(kind,body,'v192 100-row '+kind,entries,total,cost)
+                self.ev.equal(kind+' 100-row count',len(invoice['lines']),100)
+                self.ev.equal(kind+' exact 100 quantities',sorted(dec(x['quantity']) for x in invoice['lines']),sorted(dec(q) for q in quantities))
+                self.ev.equal(kind+' exact 100 prices',[dec(x['unit_price_foreign']) for x in invoice['lines']],[dec(price)]*100)
+                table='PurchaseInvoices' if kind=='purchasing' else 'SalesInvoices'
+                before=self.query(f'SELECT COUNT(*) FROM dbo.{table}')[0][0]
+                replay=self.post('/api/'+kind+'/invoices',**body)['invoice']
+                self.ev.equal(kind+' 100-row replay ID',replay['invoice_id'],invoice['invoice_id'])
+                self.ev.equal(kind+' replay document count',self.query(f'SELECT COUNT(*) FROM dbo.{table}')[0][0],before)
+                self.check(kind+' 100-row replay unchanged GL')
+                self.stock(bulk_item,{self.s1:150 if kind=='purchasing' else 0,self.s2:0},1500 if kind=='purchasing' else 0,10 if kind=='purchasing' else 0)
         pnl=self.reports('pre-close')
         prev=self.get('/api/closing/year-end/preview',fiscal_year_id=self.fy);self.ev.amount('closing preview',prev['net_income_base'],pnl)
         close_entries=[(aid,-amt) for aid,amt in self.expected.items() if amt and self.roots[aid] in ('REVENUE','EXPENSE')]+[(a['3103'],-pnl)]

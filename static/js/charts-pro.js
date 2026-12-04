@@ -148,14 +148,15 @@
   // ---------------- 2. GLOWING RADIAL DONUT CHART ----------------
   function renderDonutChart(container, segments, centerLabel) {
     if (!container) return;
-    const total = segments.reduce((acc, s) => acc + (Number(s.value) || 0), 0) || 1;
+    const total = segments.reduce((acc, s) => acc + (Number(s.value) || 0), 0);
+    const denominator = total || 1;
     const r = 68, cx = 92, cy = 92, circ = 2 * Math.PI * r;
     let offset = 0;
 
     const arcs = segments.map((s) => {
       const val = Number(s.value) || 0;
-      const pct = Math.round((val / total) * 100);
-      const len = (val / total) * circ;
+      const pct = Math.round((val / denominator) * 100);
+      const len = (val / denominator) * circ;
       const html = `<circle class="fx-donut-seg" data-label="${s.label}" data-val="${val}" data-pct="${pct}" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${s.color}" stroke-width="17" stroke-dasharray="${len.toFixed(1)} ${(circ - len).toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" style="cursor:pointer;"/>`;
       offset += len;
       return { ...s, pct, html };
@@ -191,14 +192,15 @@
     if (!container) return;
     const r = 52, circ = Math.PI * r;
     container.innerHTML = `<div class="gauges-grid">${gauges.map((g) => {
-      const pct = Math.max(0, Math.min(100, Number(g.pct) || 0));
+      const known = g.pct != null && Number.isFinite(Number(g.pct));
+      const pct = known ? Math.max(0, Math.min(100, Number(g.pct))) : 0;
       const fill = (pct / 100) * circ;
       return `
         <div class="gauge-item">
           <svg viewBox="0 0 130 82" width="136" height="86">
             <path d="M 13 68 A 52 52 0 0 1 117 68" fill="none" stroke="var(--border)" stroke-width="11" stroke-linecap="round"/>
             <path class="fx-gauge-arc" d="M 13 68 A 52 52 0 0 1 117 68" fill="none" stroke="${g.color}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${fill.toFixed(1)} ${circ.toFixed(1)}"/>
-            <text x="65" y="60" text-anchor="middle" fill="var(--text)" font-size="20" font-weight="700" font-family="IBM Plex Mono, monospace">${pct}%</text>
+            <text x="65" y="60" text-anchor="middle" fill="var(--text)" font-size="20" font-weight="700" font-family="IBM Plex Mono, monospace">${known ? pct + '%' : '—'}</text>
           </svg>
           <div style="font-size:13px;font-weight:700;color:var(--text);margin-top:2px;">${g.title}</div>
           <div style="font-size:11.5px;color:var(--muted);">${g.sub}</div>

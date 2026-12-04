@@ -1040,6 +1040,9 @@
     }
 
     await load();
+    if (ctx.record?.type === 'transaction' && container.isConnected) {
+      await openDetail(ctx.record.id);
+    }
   }
 
   async function renderAnnualInventory(item, container, ctx) {

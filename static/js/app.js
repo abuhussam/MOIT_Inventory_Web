@@ -463,15 +463,43 @@
     }
   }
 
-  function selectScreen(item) {
+  let activeViewController = null;
+  function selectScreen(item, record = null, discardConfirmed = false) {
+    const previous = document.getElementById('masterView');
+    if (!discardConfirmed && previous?.dataset.posDirty === '1') {
+      if (typeof window.openGlassConfirmModal !== 'function') return false;
+      return window.openGlassConfirmModal('توجد سلة بيع غير محفوظة. هل تريد تجاهلها والانتقال؟', 'تجاهل والانتقال')
+        .then(ok => ok === true ? selectScreen(item, record, true) : false);
+    }
+    if (window.WorkspacePro && !window.WorkspacePro.registerOpenTab(item.screen_name, item.title_ar)) return false;
+    if (activeViewController) activeViewController.abort();
+    const viewController = new AbortController();
+    activeViewController = viewController;
     state.activeScreen = item.screen_name;
-    if (window.WorkspacePro) window.WorkspacePro.registerOpenTab(item.screen_name, item.title_ar);
     document.querySelectorAll('.nav-item').forEach((el) => {
       el.classList.toggle('active', el.dataset.screen === item.screen_name);
     });
 
     const dashView = document.getElementById('dashboardView');
-    const masterView = document.getElementById('masterView');
+    const previousView = document.getElementById('masterView');
+    const masterView = previousView.cloneNode(false);
+    delete masterView.dataset.posDirty;
+    previousView.replaceWith(masterView);
+    const isCurrentView = () => activeViewController === viewController && masterView.isConnected;
+    const viewFetch = async (url, options = {}) => {
+      const read = !options.method || /^(GET|HEAD)$/i.test(options.method);
+      if (read && !isCurrentView()) throw new DOMException('View closed', 'AbortError');
+      const result = await apiFetch(url, read && !options.signal ? {...options, signal:viewController.signal} : options);
+      if (read && !isCurrentView()) throw new DOMException('View closed', 'AbortError');
+      return result;
+    };
+    const runRender = fn => {
+      Promise.resolve().then(() => { if (isCurrentView()) return fn(); }).catch(err => {
+        if (!isCurrentView() || err.name === 'AbortError') return;
+        masterView.textContent = 'تعذر تحميل الشاشة. أعد فتحها للمحاولة.';
+        if (window.showToast) window.showToast(err.message || 'تعذر تحميل الشاشة.', 'error');
+      });
+    };
     const stageView = document.getElementById('moduleStageView');
     masterView.style.display = 'none';
 
@@ -481,7 +509,7 @@
       dashView.style.display = 'none';
       stageView.style.display = 'none';
       masterView.style.display = 'block';
-      window.AuditUI.render(masterView, { apiFetch, escapeHtml, item });
+      runRender(() => window.AuditUI.render(masterView, { apiFetch: viewFetch, escapeHtml, item }));
       return;
     }
 
@@ -491,8 +519,8 @@
       dashView.style.display = 'none';
       stageView.style.display = 'none';
       masterView.style.display = 'block';
-      if (item.screen_name === 'BackupRestore' && window.BackupUI) { window.BackupUI.render(item, masterView, { apiFetch, escapeHtml }); return; }
-      if (window.ArchiveUI) { window.ArchiveUI.render(item, masterView, { apiFetch, escapeHtml }); return; }
+      if (item.screen_name === 'BackupRestore' && window.BackupUI) { runRender(() => window.BackupUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml })); return; }
+      if (window.ArchiveUI) { runRender(() => window.ArchiveUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, record })); return; }
     }
 
     if (item.phase === 4 && window.ReportsUI) {
@@ -501,7 +529,7 @@
       dashView.style.display = 'none';
       stageView.style.display = 'none';
       masterView.style.display = 'block';
-      window.ReportsUI.render(item, masterView, { apiFetch, escapeHtml });
+      runRender(() => window.ReportsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
       return;
     }
 
@@ -511,7 +539,7 @@
       dashView.style.display = 'none';
       stageView.style.display = 'none';
       masterView.style.display = 'block';
-      window.OpsUI.render(item, masterView, { apiFetch, escapeHtml, actorId: state.user && state.user.user_id });
+      runRender(() => window.OpsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, actorId: state.user && state.user.user_id, record }));
       return;
     }
 
@@ -521,7 +549,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.AccountingUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.AccountingUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.GeneralLedgerUI && window.GeneralLedgerUI.canHandle(item.screen_name)) {
@@ -530,7 +558,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.GeneralLedgerUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.GeneralLedgerUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.TreasuryUI && window.TreasuryUI.canHandle(item.screen_name)) {
@@ -539,7 +567,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.TreasuryUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.TreasuryUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.PurchasingUI && window.PurchasingUI.canHandle(item.screen_name)) {
@@ -548,7 +576,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.PurchasingUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.PurchasingUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.SalesUI && window.SalesUI.canHandle(item.screen_name)) {
@@ -557,7 +585,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.SalesUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.SalesUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, actorId: state.user && state.user.user_id }));
     return;
   }
   if (window.FinReportsUI && window.FinReportsUI.canHandle(item.screen_name)) {
@@ -566,7 +594,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.FinReportsUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.FinReportsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.ApprovalsCenterUI && window.ApprovalsCenterUI.canHandle(item.screen_name)) {
@@ -575,7 +603,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.ApprovalsCenterUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.ApprovalsCenterUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.AccountantGuideUI && window.AccountantGuideUI.canHandle(item.screen_name)) {
@@ -584,7 +612,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.AccountantGuideUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.AccountantGuideUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.FixedAssetsUI && window.FixedAssetsUI.canHandle(item.screen_name)) {
@@ -593,7 +621,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.FixedAssetsUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.FixedAssetsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.PartialReturnsUI && window.PartialReturnsUI.canHandle(item.screen_name)) {
@@ -602,7 +630,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.PartialReturnsUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.PartialReturnsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.VatReturnUI && window.VatReturnUI.canHandle(item.screen_name)) {
@@ -611,7 +639,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.VatReturnUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.VatReturnUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.OrganizationSettingsUI && window.OrganizationSettingsUI.canHandle(item.screen_name)) {
@@ -620,7 +648,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.OrganizationSettingsUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.OrganizationSettingsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.FiscalClosingUI && window.FiscalClosingUI.canHandle(item.screen_name)) {
@@ -629,7 +657,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.FiscalClosingUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.FiscalClosingUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.ExecutiveKPIUI && window.ExecutiveKPIUI.canHandle(item.screen_name)) {
@@ -640,8 +668,8 @@
     masterView.style.display = 'block';
     const kpiViewToken = {};
     masterView._kpiViewToken = kpiViewToken;
-    window.ExecutiveKPIUI.render(item, masterView, { apiFetch, escapeHtml,
-      isActive: () => state.activeScreen === 'ExecutiveKPIs' && masterView._kpiViewToken === kpiViewToken });
+    runRender(() => window.ExecutiveKPIUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml,
+      isActive: () => state.activeScreen === 'ExecutiveKPIs' && masterView._kpiViewToken === kpiViewToken }));
     return;
   }
     if (item.phase === 2 && window.MasterUI) {
@@ -650,7 +678,7 @@
       dashView.style.display = 'none';
       stageView.style.display = 'none';
       masterView.style.display = 'block';
-      window.MasterUI.render(item, masterView, { apiFetch, escapeHtml });
+      runRender(() => window.MasterUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, record }));
       return;
     }
 
@@ -880,43 +908,57 @@
       .replace(/"/g, '&quot;');
   }
 
+  let dashboardGeneration = 0;
   async function loadDashboard() {
+    const generation = ++dashboardGeneration;
+    const status = document.getElementById('dashboardLoadStatus') || document.createElement('div');
+    status.id = 'dashboardLoadStatus';
+    status.setAttribute('role', 'status');
+    const label = document.getElementById('chartPeriodLabel');
+    if (!status.isConnected) label.insertAdjacentElement('afterend', status);
+    status.textContent = 'جارٍ تحميل الفترة المحددة — القيم السابقة غير محدثة';
+    const current = () => generation === dashboardGeneration &&
+      document.getElementById('monthSelect')?.value === month &&
+      document.getElementById('yearSelect')?.value === year;
+    const countText = value => value == null || value === '' || !Number.isFinite(Number(value))
+      ? 'غير متوفر' : Number(value).toLocaleString('en-US');
     const month = document.getElementById('monthSelect').value;
     const year = document.getElementById('yearSelect').value;
     try {
       const data = await apiFetch(`/api/dashboard/stats?year=${year}&month=${month}`);
+      if (!current()) return;
       const k = data.stats.kpis;
-      document.getElementById('kpiActiveItems').textContent = Number(k.active_items_count).toLocaleString('en-US');
-      document.getElementById('kpiLeafStores').textContent = Number(k.leaf_stores_count).toLocaleString('en-US');
-      document.getElementById('kpiMonthTrans').textContent = Number(k.month_transactions_count).toLocaleString('en-US');
-      document.getElementById('kpiMonthTransfers').textContent = Number(k.month_transfers_count).toLocaleString('en-US');
+      document.getElementById('kpiActiveItems').textContent = countText(k.active_items_count);
+      document.getElementById('kpiLeafStores').textContent = countText(k.leaf_stores_count);
+      document.getElementById('kpiMonthTrans').textContent = countText(k.month_transactions_count);
+      document.getElementById('kpiMonthTransfers').textContent = countText(k.month_transfers_count);
 
       document.getElementById('chartPeriodLabel').textContent =
         `توزيع السندات خلال ${MONTHS_AR[Number(month) - 1]} ${year}`;
       if (window.ChartsPro) {
         window.ChartsPro.renderDailySplineChart(document.getElementById('dailyChartBox'), data.stats.daily_movements);
         const totals = { IN: 0, OUT: 0, TRANSFER: 0 };
-        (data.stats.daily_movements || []).forEach((m) => { if (m.trans_type in totals) totals[m.trans_type] += m.count; });
+        (data.stats.daily_movements || []).forEach((m) => { if (m.trans_type in totals) totals[m.trans_type] += Number(m.count); });
         window.ChartsPro.renderDonutChart(document.getElementById('transDonutBox'), [
           { label: 'سندات القبض (IN)', value: totals.IN, color: '#10B981' },
           { label: 'سندات الصرف (OUT)', value: totals.OUT, color: '#F43F5E' },
           { label: 'سندات التحويل (TRANSFER)', value: totals.TRANSFER, color: '#0EA5E9' },
         ], 'حركة');
-        const trfPct = k.month_transactions_count ? Math.min(100, Math.round((k.month_transfers_count / k.month_transactions_count) * 100)) : 0;
-        const inShare = (totals.IN + totals.OUT) ? Math.round((totals.IN / (totals.IN + totals.OUT)) * 100) : 50;
+        const ratio = (n, d) => n != null && d != null && n !== '' && d !== '' &&
+          Number.isFinite(Number(n)) && Number.isFinite(Number(d)) && Number(d) > 0 &&
+          Number(n) >= 0 && Number(n) <= Number(d) ? Math.round(Number(n) / Number(d) * 100) : null;
         window.ChartsPro.renderArcGauges(document.getElementById('readinessGaugesBox'), [
-          { title: 'توازن التوريد للصرف', sub: 'نسبة القبض من الإجمالي', pct: inShare, color: '#10B981' },
-          { title: 'نشاط التحويلات الداخلية', sub: 'من إجمالي حركات الشهر', pct: Math.max(12, trfPct), color: '#0EA5E9' },
-          { title: 'جاهزية المخازن والأمان', sub: 'التدقيق والصلاحيات فعالة', pct: 98, color: '#8B5CF6' },
+          { title: 'توازن التوريد للصرف', sub: 'نسبة القبض من الإجمالي', pct: ratio(totals.IN, totals.IN + totals.OUT), color: '#10B981' },
+          { title: 'نشاط التحويلات الداخلية', sub: 'من إجمالي حركات الشهر', pct: ratio(k.month_transfers_count, k.month_transactions_count), color: '#0EA5E9' },
+          { title: 'جاهزية المخازن والأمان', sub: 'غير مفحوصة', pct: null, color: '#8B5CF6' },
         ]);
-        const cards = document.querySelectorAll('#dashboardView .kpi-card');
-        const sparkData = [
-          [[380, 410, 435, 452, 470, k.active_items_count || 486], '#38BDF8'],
-          [[10, 11, 12, 12, 13, k.leaf_stores_count || 14], '#10B981'],
-          [[42, 55, 61, 74, 80, k.month_transactions_count || 87], '#F59E0B'],
-          [[4, 6, 9, 8, 10, k.month_transfers_count || 12], '#8B5CF6'],
-        ];
-        cards.forEach((c, i) => { if (sparkData[i]) window.ChartsPro.renderKpiSparkline(c, sparkData[i][0], sparkData[i][1]); });
+        document.querySelectorAll('#dashboardView .kpi-card').forEach(card => {
+          card.querySelector('.kpi-spark')?.remove();
+          const history = document.createElement('div');
+          history.className = 'kpi-spark';
+          history.textContent = 'السجل التاريخي غير متوفر';
+          card.appendChild(history);
+        });
       } else {
         renderDailyChart(data.stats.daily_movements);
       }
@@ -954,8 +996,14 @@
               <div class="audit-meta">بواسطة: ${escapeHtml(a.performed_by)}</div>
             </div>`).join('')
         : '<div style="color:var(--muted);font-size:13.5px;">لا توجد سجلات تدقيق حديثة.</div>';
+      status.textContent = 'تم تحديث الفترة المحددة';
       if (window.AlertsUI && window.AlertsUI.getState()) { window.AlertsUI.refresh(); }
     } catch (err) {
+      if (!current()) return;
+      status.textContent = 'تعذّر تحديث الفترة — البيانات المعروضة غير محدثة. ';
+      const retry = document.createElement('button');
+      retry.type = 'button'; retry.className = 'btn btn-sm'; retry.textContent = 'إعادة المحاولة';
+      retry.addEventListener('click', loadDashboard, { once: true }); status.appendChild(retry);
       console.error(err);
     }
   }
@@ -999,7 +1047,9 @@
     const palInput = document.getElementById('paletteInput');
     const palList = document.getElementById('paletteList');
 
-    async function renderPalette(query) {
+    let paletteGeneration = 0;
+    let paletteTimer;
+    async function renderPalette(query, generation) {
       const qRaw = (query || '').trim();
       const norm = window.TurboSearch ? window.TurboSearch.normalizeAr : ((s) => String(s || '').toLowerCase());
       const q = norm(qRaw);
@@ -1013,13 +1063,17 @@
         </div>`).join('');
 
       let liveHtml = '';
+      let searchFailed = false;
+      const current = () => generation === paletteGeneration && palModal.classList.contains('open');
+      if (!current()) return;
       if (qRaw.length >= 2 && window.TurboSearch) {
         try {
           const res = await window.TurboSearch.fetchCached(`/api/search/instant?q=${encodeURIComponent(qRaw)}&limit=10`, 'palette');
+          if (!current()) return;
           if (res && res.items && res.items.length) {
             liveHtml = `<div style="font-size:11.5px;color:var(--muted);padding:8px 10px 4px;border-top:1px dashed var(--border);margin-top:6px;">⚡ نتائج الفهرس الفوري (${res.elapsed_ms} مللي ثانية)</div>` +
               res.items.map((it) => `
-                <div class="palette-item" data-screen="${escapeHtml(it.screen)}">
+                <div class="palette-item" data-screen="${escapeHtml(it.screen)}" data-result-id="${escapeHtml(it.id)}" data-result-type="${escapeHtml(it.type)}" data-result-code="${escapeHtml(it.code || '')}">
                   <div style="min-width:0;">
                     <div style="font-weight:700;font-size:13px;">${escapeHtml(it.title)}</div>
                     <div style="font-size:11.5px;color:var(--muted);">${escapeHtml(it.subtitle || '')}</div>
@@ -1027,15 +1081,21 @@
                   <span class="pill pill-ok">${escapeHtml(it.type_ar)}</span>
                 </div>`).join('');
           }
-        } catch (_) {}
+        } catch (_) { searchFailed = true; }
       }
 
       let erpLiveHtml = '';
       if (qRaw.length >= 2 && window.ErpDrawer360 && typeof window.ErpDrawer360.searchPaletteItems === 'function') {
-        erpLiveHtml = await window.ErpDrawer360.searchPaletteItems(qRaw, escapeHtml);
+        try {
+          erpLiveHtml = await window.ErpDrawer360.searchPaletteItems(qRaw, escapeHtml, state.flatNav.map(i=>i.screen_name));
+        } catch (_) { searchFailed = true; }
       }
 
-      palList.innerHTML = (screensHtml + liveHtml + erpLiveHtml) || '<div style="padding:14px;color:var(--muted);text-align:center;">لا توجد نتائج مطابقة</div>';
+      if (!current()) return;
+      const notice = searchFailed ? '<div role="status" class="erp-callout erp-callout--danger">تعذر إكمال البحث — بعض النتائج غير متاحة.</div>' : '';
+      const scopeNote = qRaw.length >= 2 ? '<div role="note" style="padding:8px;color:var(--muted)">فهرس السندات الفوري يغطي أحدث 1500 حركة؛ استخدم شاشة الحركات للبحث التاريخي.</div>' : '';
+      palList.innerHTML = (notice + screensHtml + liveHtml + erpLiveHtml) || '<div style="padding:14px;color:var(--muted);text-align:center;">لا توجد نتائج مطابقة</div>';
+      if (scopeNote) palList.insertAdjacentHTML('beforeend', scopeNote);
 
       palList.querySelectorAll('.palette-item').forEach((el) => {
         el.addEventListener('click', () => {
@@ -1047,7 +1107,12 @@
             if (dType === 'supplier') { try { window.ErpDrawer360.openSupplier(JSON.parse(el.getAttribute('data-d360-json')), { apiFetch, escapeHtml }); return; } catch (_) {} }
           }
           const found = state.flatNav.find((x) => x.screen_name === el.dataset.screen);
-          if (found) selectScreen(found);
+          if (found) {
+            const recordId = Number(el.dataset.resultId);
+            const record = Number.isSafeInteger(recordId) && recordId > 0 ? {id:recordId,type:el.dataset.resultType,code:el.dataset.resultCode} : null;
+            if (record?.type === 'item' && window.ItemDrawer360) { window.ItemDrawer360.open(record.id, apiFetch); return; }
+            selectScreen(found, record);
+          }
         });
       });
     }
@@ -1055,12 +1120,19 @@
     function openPalette() {
       palModal.classList.add('open');
       palInput.value = '';
-      renderPalette('');
+      clearTimeout(paletteTimer);
+      renderPalette('', ++paletteGeneration);
       palInput.focus();
     }
 
     document.getElementById('openPaletteBtn').addEventListener('click', openPalette);
-    palInput.addEventListener('input', (e) => renderPalette(e.target.value));
+    palInput.addEventListener('input', (e) => {
+      const query = e.target.value;
+      const generation = ++paletteGeneration;
+      clearTimeout(paletteTimer);
+      palList.textContent = 'جارٍ البحث…';
+      paletteTimer = setTimeout(() => renderPalette(query, generation), 250);
+    });
     palModal.addEventListener('click', (e) => { if (e.target === palModal) palModal.classList.remove('open'); });
 
     document.addEventListener('keydown', (e) => {
@@ -1089,6 +1161,8 @@
     });
     document.getElementById('logoutBtn').addEventListener('click', async () => {
       await fetch('/api/auth/logout', { method: 'POST' });
+      window.WorkspacePro?.resetSession();
+      window.TurboSearch?.clearCache();
       window.location.href = '/login';
     });
 
@@ -1127,10 +1201,13 @@
       pill.innerHTML = `<span class="dot"></span> ${me.mode === 'demo' ? 'وضع المعاينة' : 'SQL Server متصل'}`;
 
       renderSidebar();
+      window.WorkspacePro?.configureSession(JSON.stringify([me.user.user_id,me.org_name,me.mode]), state.flatNav);
+      window.TurboSearch?.clearCache();
       window.moitNavigateToScreen = function (screenName, opts = {}) {
         if (opts && opts.tab) window.__moitPendingReportTab = opts.tab;
         const found = state.flatNav.find((x) => x.screen_name === screenName);
-        if (found) selectScreen(found);
+        if (found) return selectScreen(found);
+        return false;
       };
       const fullAuditBtn = document.getElementById('openFullAuditBtn');
       

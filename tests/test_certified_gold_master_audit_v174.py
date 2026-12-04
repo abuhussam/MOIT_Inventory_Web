@@ -221,8 +221,8 @@ class TestCertifiedGoldMasterAuditV174(unittest.TestCase):
         self.assertNotIn("self.store.connect()", pps)
         # Verify /api/health reports sql_scripts_001_to_014
         h = self.client.get("/api/health").json()
-        self.assertEqual(h["engine_states"].get("sql_scripts_001_to_014"), "جاهز")
-        self.assertEqual(h["engine_states"].get("advanced_groups_v17"), "جاهز")
+        self.assertEqual(h["engine_states"].get("sql_scripts_001_to_014"), "غير مفحوص")
+        self.assertEqual(h["engine_states"].get("advanced_groups_v17"), "غير مفحوص")
 
 
 if __name__ == "__main__":

@@ -450,7 +450,7 @@
           ${window.ErpInputPro ? window.ErpInputPro.kbdBarHtml([{ key: 'Alt+N', label: 'إضافة صنف' }, { key: 'F2', label: 'اختيار الصنف' }, { key: 'Ctrl+Enter', label: 'ترحيل الفاتورة' }]) : ''}
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
             <strong>أصناف الفاتورة (تُرحّل آلياً للمخزن وتحدّث متوسط التكلفة WAC)</strong>
-            <button type="button" id="piAddLnBtn" class="btn btn-sm">+ صنف</button>
+            <div class="toolbar-group"><button type="button" id="piPasteLnBtn" class="btn btn-sm">لصق من Excel</button><button type="button" id="piAddLnBtn" class="btn btn-sm">+ صنف</button></div>
           </div>
           <div class="table-wrap" style="margin-bottom:12px;">
             <table>
@@ -490,7 +490,7 @@
           const iid = Number(tr.querySelector('.pi-it').value || 0);
           if (!iid) continue;
           const qtyInp = tr.querySelector('.pi-qty');
-          const qty = Number(qtyInp.value || 0);
+          const qty = window.ErpInputPro.requireFinancialDecimal(qtyInp, 3, 0.001, 'الكمية');
           if (qty <= 0) {
             if (window.ErpInputPro) window.ErpInputPro.setFieldError(qtyInp, 'يجب إدخال كمية أكبر من صفر.');
             throw new Error('يجب إدخال كمية أكبر من صفر لكل صنف.');
@@ -499,7 +499,7 @@
             item_id: iid,
             unit_id: Number(tr.querySelector('.pi-un').value || 0),
             quantity: qty,
-            unit_price_foreign: Number(tr.querySelector('.pi-pr').value || 0),
+            unit_price_foreign: window.ErpInputPro.requireFinancialDecimal(tr.querySelector('.pi-pr'), 4, 0, 'سعر الشراء'),
           });
         }
         if (!lines.length) throw new Error('يجب إضافة صنف واحد على الأقل للفاتورة.');
@@ -588,7 +588,7 @@
           <td><select class="select pi-it" style="min-width:190px;">${itemOpts}</select></td>
           <td><select class="select pi-un" style="min-width:110px;">${unitOpts}</select></td>
           <td><input type="number" step="0.001" min="0.001" class="input mono pi-qty" value="1" style="width:90px;"></td>
-          <td><input type="number" step="0.0001" min="0" class="input mono pi-pr" value="0" style="width:105px;"></td>
+          <td><input type="number" step="0.0001" min="0" class="input mono pi-pr" value="" style="width:105px;"></td>
           <td class="mono pi-lt">0.00</td>
           <td><button type="button" class="btn btn-sm btn-danger pi-rm">✕</button></td>`;
         const itSel = tr.querySelector('.pi-it');
@@ -603,6 +603,7 @@
         tr.querySelector('.pi-pr').addEventListener('input', recalc);
         tr.querySelector('.pi-rm').addEventListener('click', () => { tr.remove(); recalc(); });
         bd.querySelector('#piLinesBody').appendChild(tr);
+        return tr;
       };
       const addLcRow = () => {
         const tr = document.createElement('tr');
@@ -618,6 +619,28 @@
 
       addItemRow();
       bd.querySelector('#piAddLnBtn').addEventListener('click', addItemRow);
+      window.ErpInputPro.attachInvoicePaste({
+        button:bd.querySelector('#piPasteLnBtn'),root:bd,items:itemsList,units,unitOf:x=>x.base_unit_id,
+        canApply:()=>Number(rateInp.value)>0,
+        addRows: rows=>{
+          for(const row of rows) {
+            const tr=addItemRow();
+            const select=tr.querySelector('.pi-it'), id=String(row.item.item_id);
+            if(!Array.from(select.options).some(opt=>opt.value===id)){
+              const option=new Option(String(row.item.item_code)+' — '+String(row.item.item_name),id);
+              option.dataset.unit=String(row.unit.unit_id);
+              select.appendChild(option);
+            }
+            select.value=id;
+            tr.querySelector('.pi-un').value=String(row.unit.unit_id);
+            tr.querySelector('.pi-qty').value=String(row.qty);
+            const price=tr.querySelector('.pi-pr');
+            price.value=String(row.price);
+            price.dispatchEvent(new Event('input',{bubbles:true}));
+          }
+          recalc();
+        }
+      });
       if (window.ErpInputPro) {
         window.ErpInputPro.bindShortcuts(bd, {
           onAltN: () => addItemRow(),

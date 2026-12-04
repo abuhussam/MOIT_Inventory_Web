@@ -83,14 +83,19 @@
     }, true);
   }
 
+  let fieldErrorSequence = 0;
   function clearFieldError(el) {
     if (!el) return;
     el.classList.remove('erp-field-invalid');
     el.removeAttribute('aria-invalid');
-    const parent = el.parentElement;
-    if (parent) {
-      parent.querySelectorAll(':scope > .erp-field-err').forEach((n) => n.remove());
-    }
+    const id = el.dataset.erpErrorId;
+    if (!id) return;
+    const err = document.getElementById(id);
+    if (err) err.remove();
+    const refs = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(x=>x && x!==id);
+    if (refs.length) el.setAttribute('aria-describedby',refs.join(' '));
+    else el.removeAttribute('aria-describedby');
+    delete el.dataset.erpErrorId;
   }
 
   function setFieldError(el, msg) {
@@ -101,8 +106,15 @@
     const parent = el.parentElement;
     if (parent && msg) {
       const div = document.createElement('div');
+      let id;
+      do { id = 'erp-field-error-' + (++fieldErrorSequence); } while(document.getElementById(id));
+      div.id = id;
       div.className = 'erp-field-err';
       div.textContent = msg;
+      div.setAttribute('role','alert');
+      el.dataset.erpErrorId = id;
+      const refs = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+      el.setAttribute('aria-describedby',[...refs,id].join(' '));
       parent.appendChild(div);
     }
     if (!el.dataset.erpErrBound) {
@@ -118,6 +130,91 @@
     const root = rootEl || document;
     root.querySelectorAll('.erp-field-invalid').forEach((el) => clearFieldError(el));
     root.querySelectorAll('.erp-field-err').forEach((el) => el.remove());
+  }
+
+  // Financial entry only: do not normalize identifiers or arbitrary text.
+  function parseFinancialDecimal(raw, precision, min = 0) {
+    const text = String(raw ?? '').trim();
+    if (text.includes('٬') && !/^[0-9٠-٩۰-۹]{1,3}(?:٬[0-9٠-٩۰-۹]{3})+(?:[٫.][0-9٠-٩۰-۹]+)?$/.test(text)) return null;
+    const normalized = normalizeDigits(text);
+    if (!/^\d+(?:\.\d+)?$/.test(normalized) || (normalized.split('.')[1] || '').length > precision) return null;
+    const value = Number(normalized);
+    return Number.isFinite(value) && value >= min ? value : null;
+  }
+  function requireFinancialDecimal(el, precision, min, label) {
+    const value = parseFinancialDecimal(el.value, precision, min);
+    if (value === null) {
+      const msg = label + ': أدخل قيمة صريحة صحيحة (حتى ' + precision + ' منازل عشرية).';
+      setFieldError(el, msg);
+      throw new Error(msg);
+    }
+    return value;
+  }
+
+  // Paste preview only. Exact codes, explicit default unit, no POST or implicit posting.
+  function parseInvoicePaste(raw, items, units, unitOf) {
+    const text = String(raw ?? '');
+    if (text.length > 65536) return {rows:[],errors:['النص أكبر من الحد المسموح.']};
+    const lines = text.replace(/\r\n?/g,'\n').split('\n');
+    while (lines.length && lines[lines.length-1] === '') lines.pop();
+    if (!lines.length || lines.length > 100) return {rows:[],errors:['ألصق من 1 إلى 100 سطر دون عنوان.']};
+    const byCode = new Map();
+    for (const item of items) {
+      const code=String(item.item_code ?? '').trim();
+      if (!code) continue;
+      if (!byCode.has(code)) byCode.set(code,[]);
+      byCode.get(code).push(item);
+    }
+    const byUnit = new Map(units.map(u=>[String(u.unit_id),u]));
+    const rows=[], errors=[];
+    lines.forEach((line,index)=>{
+      const fields=line.split('\t');
+      if(fields.length!==3) {errors.push('السطر '+(index+1)+': يلزم 3 أعمدة (الكود، الكمية، السعر).');return;}
+      const [code,qtyRaw,priceRaw]=fields;
+      const matches=byCode.get(code.trim()) || [];
+      const qty=parseFinancialDecimal(qtyRaw,3,0.001), price=parseFinancialDecimal(priceRaw,4,0);
+      if(matches.length!==1 || qty===null || price===null || !Number.isSafeInteger(Math.round(qty*1000)) || !Number.isSafeInteger(Math.round(price*10000))) {
+        errors.push('السطر '+(index+1)+': كود غير فريد أو كمية/سعر غير صالح.');return;
+      }
+      const item=matches[0], unit=byUnit.get(String(unitOf(item) ?? ''));
+      if(!unit) {errors.push('السطر '+(index+1)+': الوحدة الافتراضية غير متاحة.');return;}
+      rows.push({item,unit,qty,price});
+    });
+    return {rows,errors};
+  }
+
+  function attachInvoicePaste({button,root,items,units,unitOf,addRows,canApply}) {
+    if (!button) return;
+    button.addEventListener('click',()=>{
+      if(!root.isConnected || !root.classList.contains('open')) return;
+      const modal = openGlassModal({title:'لصق أسطر من Excel — مسودة فقط',widthPx:760,bodyHtml:
+        '<p>ألصق ثلاثة أعمدة مفصولة بعلامة Tab: كود الصنف، الكمية، السعر بعملة المستند. دون عنوان؛ الحد 100 سطر. ستُعرض الوحدة الافتراضية قبل الإضافة.</p>'+
+        '<textarea class="input" data-paste-source rows="6" style="width:100%" aria-label="أسطر Excel"></textarea>'+
+        '<div role="status" data-paste-status></div><div class="table-wrap"><table><thead><tr><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>السعر</th></tr></thead><tbody data-paste-preview></tbody></table></div>'+
+        '<div class="toolbar"><button type="button" class="btn" data-paste-check>معاينة وتحقق</button><button type="button" class="btn btn-primary" data-paste-apply disabled>إضافة إلى المسودة</button><button type="button" class="btn erp-m-close">إلغاء</button></div>'});
+      const bd=modal.bd, input=bd.querySelector('[data-paste-source]'), preview=bd.querySelector('[data-paste-preview]'), status=bd.querySelector('[data-paste-status]'), apply=bd.querySelector('[data-paste-apply]');
+      let checked=null, checkedText=null;
+      input.addEventListener('input',()=>{checked=null;apply.disabled=true;preview.replaceChildren();status.textContent='أعد المعاينة بعد التعديل.';});
+      bd.querySelector('[data-paste-check]').addEventListener('click',()=>{
+        checkedText=input.value;checked=parseInvoicePaste(checkedText,items,units,unitOf);preview.replaceChildren();
+        for(const row of checked.rows) {
+          const tr=document.createElement('tr');
+          for(const v of [String(row.item.item_code)+' — '+String(row.item.item_name),row.unit.unit_name,row.qty,row.price]){
+            const td=document.createElement('td');td.textContent=String(v);tr.appendChild(td);
+          }
+          preview.appendChild(tr);
+        }
+        status.textContent=checked.errors.length ? checked.errors.join(' | ') : 'عدد الأسطر الصالحة: '+checked.rows.length+' — لن يتم الترحيل تلقائياً.';
+        apply.disabled=!!checked.errors.length || !checked.rows.length;
+      });
+      apply.addEventListener('click',()=>{
+        if(apply.disabled || !checked || checkedText!==input.value || checked.errors.length || !root.isConnected || !root.classList.contains('open')) return;
+        if(canApply && !canApply()){status.textContent='أكمل إعداد العملة وسعر الصرف أولاً.';return;}
+        apply.disabled=true;
+        try {addRows(checked.rows);modal.close();}
+        catch(err){status.textContent=String(err.message || 'تعذر الإضافة؛ راجع المسودة.');}
+      });
+    });
   }
 
   function clearFieldWarn(el) {
@@ -142,6 +239,8 @@
     const root = rootEl || document;
     const h = handlers || {};
     const onKey = (e) => {
+      if (e.defaultPrevented || e.repeat || e.isComposing) return;
+      if (root !== document && (!root.getClientRects().length || root.closest('[inert], [aria-hidden="true"]'))) return;
       if (root !== document && !document.body.contains(root)) {
         document.removeEventListener('keydown', onKey);
         return;
@@ -303,7 +402,7 @@
     let observer = null;
     let unbindKbd = null;
     const form = bd.querySelector('form');
-    const guardDirty = !!(form && ['newSiForm','newPiForm','newJournalForm','newVoucherForm'].includes(form.id));
+    const guardDirty = !!form;
     const priorFocus = document.activeElement;
     const entry = {
       bd,
@@ -312,6 +411,8 @@
         closed = true;
         if (unbindKbd) unbindKbd();
         if (observer) observer.disconnect();
+        bd.classList.remove('open');
+        bd.setAttribute('aria-hidden','true');
         const idx = _modalStack.indexOf(entry);
         if (idx >= 0) _modalStack.splice(idx, 1);
         bd.classList.add('erp-glass-closing');
@@ -325,7 +426,7 @@
       requestClose: () => {
         if (closed || saving) return;
         if (!guardDirty || !dirty) { entry.close(); return; }
-        if (guardDialog && guardDialog.bd.isConnected) return;
+        if (guardDialog && guardDialog.bd.isConnected && guardDialog.bd.classList.contains('open')) return;
         guardDialog = openGlassConfirm({
           title: 'مدخلات لم تُحفظ',
           messageHtml: 'ستفقد المدخلات والأسطر غير المحفوظة عند الإغلاق. هل تريد تجاهلها؟',
@@ -367,7 +468,7 @@
       });
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        if (saving || closed || (guardDialog && guardDialog.bd.isConnected)) return;
+        if (saving || closed || (guardDialog && guardDialog.bd.isConnected && guardDialog.bd.classList.contains('open'))) return;
         saving = true;
         clearAllErrors(form);
         const submitBtn = form.querySelector('button[type="submit"]');
@@ -446,55 +547,18 @@
   // ==========================================================
   function animateCounters(rootEl) {
     const root = rootEl || document;
-    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const nodes = root.querySelectorAll('.kpi-value');
-
-    nodes.forEach((el) => {
-      if (el.dataset.erpCounted === '1') return;
-      el.dataset.erpCounted = '1';
-      if (reduceMotion) return;
-
-      const raw = (el.textContent || '').trim();
-      const m = raw.match(/^([+-]?)(\d{1,3}(?:,\d{3})*|\d+)(\.\d+)?(.*)$/);
-      if (!m) return;
-
-      const sign = m[1] || '';
-      const intStr = m[2].replace(/,/g, '');
-      const decStr = m[3] || '';
-      const suffix = m[4] || '';
-      const decimals = decStr ? decStr.length - 1 : 0;
-      const target = Number(sign + intStr + decStr);
-      if (!Number.isFinite(target) || target === 0) return;
-
-      const hasCommas = m[2].includes(',');
-      const duration = 520;
-      const startTs = performance.now();
-
-      function formatVal(val) {
-        if (hasCommas || decimals > 0) {
-          return val.toLocaleString('en-US', {
-            minimumFractionDigits: decimals,
-            maximumFractionDigits: decimals,
-          }) + suffix;
-        }
-        return String(Math.round(val)) + suffix;
-      }
-
-      function tick(now) {
-        if (!document.body.contains(el)) return;
-        const t = Math.min(1, (now - startTs) / duration);
-        const eased = 1 - Math.pow(1 - t, 3);
-        const cur = target * eased;
-        el.textContent = (t >= 1) ? raw : formatVal(cur);
-        if (t < 1) requestAnimationFrame(tick);
-      }
-
-      requestAnimationFrame(tick);
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    root.querySelectorAll('.kpi-value').forEach(el => {
+      const value = el.textContent;
+      if (el.dataset.erpCounted === value) return;
+      el.dataset.erpCounted = value;
+      el.classList.add('fx-kpi-pop');
+      setTimeout(() => el.classList.remove('fx-kpi-pop'), 420);
     });
   }
 
   function stampSeal(label) {
-    const text = label || 'تم الحفظ والترحيل المحاسبي ✓';
+    const text = label || 'اكتملت العملية';
     if (typeof window.fxCelebrateSave === 'function') {
       try {
         window.fxCelebrateSave(text);
@@ -510,7 +574,7 @@
       <span class="erp-seal-icon" aria-hidden="true">✓</span>
       <div>
         <div class="erp-seal-title">${text}</div>
-        <div class="erp-seal-sub">اعتماد رقمي موثّق للنظام المحاسبي</div>
+        <div class="erp-seal-sub">إشعار العملية</div>
       </div>`;
     document.body.appendChild(seal);
     setTimeout(() => {
@@ -723,15 +787,19 @@
     }
   }
 
-  async function searchPaletteItems(qRaw, escapeHtml) {
+  async function searchPaletteItems(qRaw, escapeHtml, allowedScreens) {
     if (!qRaw || qRaw.length < 2 || !window.TurboSearch) return '';
     const esc = escapeHtml || escH;
     try {
-      const [accRes, cusRes, supRes] = await Promise.all([
-        window.TurboSearch.fetchCached(`/api/accounting/accounts?search=${encodeURIComponent(qRaw)}`, 'pal-acc').catch(() => null),
-        window.TurboSearch.fetchCached(`/api/sales/customers?search=${encodeURIComponent(qRaw)}`, 'pal-cus').catch(() => null),
-        window.TurboSearch.fetchCached(`/api/purchasing/suppliers?search=${encodeURIComponent(qRaw)}`, 'pal-sup').catch(() => null),
+      const allowed = new Set(allowedScreens || []);
+      const query = (screen, url, channel) => allowed.has(screen) ? window.TurboSearch.fetchCached(url, channel) : Promise.resolve(null);
+      const settled = await Promise.allSettled([
+        query('ChartOfAccounts', `/api/accounting/accounts?search=${encodeURIComponent(qRaw)}`, 'pal-acc'),
+        query('Customers', `/api/sales/customers?search=${encodeURIComponent(qRaw)}`, 'pal-cus'),
+        query('Suppliers', `/api/purchasing/suppliers?search=${encodeURIComponent(qRaw)}`, 'pal-sup'),
       ]);
+      const [accRes,cusRes,supRes] = settled.map(r=>r.status === 'fulfilled' ? r.value : null);
+      const warning = settled.some(r=>r.status === 'rejected') ? '<div role="status" class="erp-callout erp-callout--danger">بعض نتائج المحاسبة غير متاحة.</div>' : '';
       const hits = [];
       ((accRes && accRes.items) || []).slice(0, 4).forEach((a) => {
         hits.push({
@@ -763,8 +831,8 @@
           d360Json: JSON.stringify(s),
         });
       });
-      if (!hits.length) return '';
-      return `<div style="font-size:11.5px;color:var(--muted);padding:8px 10px 4px;border-top:1px dashed var(--border);margin-top:6px;">💼 نتائج النظام المحاسبي (ERP 360°)</div>` +
+      if (!hits.length) return warning;
+      return warning + `<div style="font-size:11.5px;color:var(--muted);padding:8px 10px 4px;border-top:1px dashed var(--border);margin-top:6px;">💼 نتائج النظام المحاسبي (ERP 360°)</div>` +
         hits.map((h) => `
           <div class="palette-item" data-screen="${esc(h.screen)}" data-d360-type="${esc(h.d360Type || '')}" data-d360-id="${esc(h.d360Id || '')}" data-d360-json="${esc(h.d360Json || '')}">
             <div style="min-width:0;">
@@ -773,8 +841,8 @@
             </div>
             <span class="pill pill-transfer">${esc(h.badge)}</span>
           </div>`).join('');
-    } catch (_) {
-      return '';
+    } catch (err) {
+      throw err;
     }
   }
 
@@ -900,7 +968,7 @@
   <table>
     <thead><tr><th>الصنف</th><th>ك</th><th>سعر</th><th>إجمالي</th></tr></thead>
     <tbody>
-      ${items.map((x) => `<tr><td>${escH(x.item_name)}</td><td class="num">${x.qty}</td><td class="num">${fmtN(x.price)}</td><td class="num">${fmtN(x.qty * x.price)}</td></tr>`).join('')}
+      ${items.map((x) => `<tr><td>${escH(x.item_name)}</td><td class="num">${x.qty}</td><td class="num">${fmtN(x.price)}</td><td class="num">${fmtN(x.lineTotal ?? (x.qty * x.price))}</td></tr>`).join('')}
     </tbody>
   </table>
   <div class="hr"></div>
@@ -1073,6 +1141,10 @@
   };
   window.ErpInputPro = {
     normalizeDigits,
+    parseFinancialDecimal,
+    requireFinancialDecimal,
+    parseInvoicePaste,
+    attachInvoicePaste,
     attachDigitNormalizer,
     setFieldError,
     clearFieldError,
