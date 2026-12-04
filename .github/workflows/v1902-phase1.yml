@@ -1,7 +1,7 @@
 name: v19.0.2 verification (candidate)
 on:
   push:
-    branches: [fix/v19.0.2-hardening, fix/v19.1-financial-integrity, feature/v19.2-enterprise-ux-turbocore, feature/v19.2-phase2-workspace-lab]
+    branches: [fix/v19.0.2-hardening, fix/v19.1-financial-integrity, feature/v19.2-enterprise-ux-turbocore, feature/v19.2-phase2-workspace-lab, feature/v19.2-phase3-financial-entry-lab]
     paths: ['app/**', 'sql/**', 'static/**', 'tests/**', 'requirements.txt', 'acceptance/**.py', 'acceptance/**.sh', 'acceptance/**.cjs', '.github/workflows/v1902-phase1.yml']
   workflow_dispatch:
 permissions:
@@ -33,6 +33,7 @@ jobs:
           node acceptance/pos_contract.cjs
           node acceptance/v192_phase1_contract.cjs
           node acceptance/v192_phase2_contract.cjs
+          node acceptance/v192_phase3_contract.cjs
           node acceptance/v1902/phase3_sw_contract.cjs
       - name: Regression
         run: |
@@ -94,7 +95,7 @@ jobs:
           retention-days: 7
   invoice-dom:
     # Dedicated diagnostic: very large UI fixture; no SQL writes or production data.
-    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' }}
+    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -116,7 +117,7 @@ jobs:
           path: invoice-catalog-evidence/
           retention-days: 7
   supply-chain:
-    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' }}
+    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
