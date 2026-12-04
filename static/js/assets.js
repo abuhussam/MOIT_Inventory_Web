@@ -144,18 +144,18 @@
       }
     });
 
-    document.getElementById('faRunDeprBtn').addEventListener('click', async () => {
-      const ym = document.getElementById('faPeriodYm').value || defYm;
-      const ok = window.GlassModalPro && window.GlassModalPro.askConfirm
-        ? await window.GlassModalPro.askConfirm({
-            title: `تأكيد تشغيل إهلاك الفترة (${ym})`,
-            message: 'سيتم ترحيل قيود الإهلاك الشهري للأصول النشطة المستحقة فقط (ولن يُكرر إهلاك أي أصل سبق إهلاكه في نفس الشهر).',
-            confirmText: 'تشغيل الإهلاك',
-            cancelText: 'إلغاء',
-          })
-        : true;
-      if (!ok) return;
+    const deprButton = document.getElementById('faRunDeprBtn');
+    deprButton.addEventListener('click', async () => {
+      if (deprButton.disabled) return;
+      deprButton.disabled = true;
       try {
+      const ym = document.getElementById('faPeriodYm').value || defYm;
+      const ok = typeof window.openGlassConfirmModal === 'function'
+        ? await window.openGlassConfirmModal(
+            `تأكيد تشغيل إهلاك الفترة (${ym}) — سيتم ترحيل قيود الإهلاك الشهري للأصول النشطة المستحقة فقط.`,
+            'تشغيل الإهلاك')
+        : false;
+      if (ok !== true || !deprButton.isConnected) return;
         const res = await apiFetch('/api/assets/depreciate', {
           method: 'POST',
           body: JSON.stringify({ period_ym: ym }),
@@ -166,6 +166,8 @@
         await loadData();
       } catch (err) {
         if (window.showToast) window.showToast(err.message || 'تعذّر تشغيل الإهلاك.', 'error');
+      } finally {
+        deprButton.disabled = false;
       }
     });
 

@@ -446,55 +446,18 @@
   // ==========================================================
   function animateCounters(rootEl) {
     const root = rootEl || document;
-    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const nodes = root.querySelectorAll('.kpi-value');
-
-    nodes.forEach((el) => {
-      if (el.dataset.erpCounted === '1') return;
-      el.dataset.erpCounted = '1';
-      if (reduceMotion) return;
-
-      const raw = (el.textContent || '').trim();
-      const m = raw.match(/^([+-]?)(\d{1,3}(?:,\d{3})*|\d+)(\.\d+)?(.*)$/);
-      if (!m) return;
-
-      const sign = m[1] || '';
-      const intStr = m[2].replace(/,/g, '');
-      const decStr = m[3] || '';
-      const suffix = m[4] || '';
-      const decimals = decStr ? decStr.length - 1 : 0;
-      const target = Number(sign + intStr + decStr);
-      if (!Number.isFinite(target) || target === 0) return;
-
-      const hasCommas = m[2].includes(',');
-      const duration = 520;
-      const startTs = performance.now();
-
-      function formatVal(val) {
-        if (hasCommas || decimals > 0) {
-          return val.toLocaleString('en-US', {
-            minimumFractionDigits: decimals,
-            maximumFractionDigits: decimals,
-          }) + suffix;
-        }
-        return String(Math.round(val)) + suffix;
-      }
-
-      function tick(now) {
-        if (!document.body.contains(el)) return;
-        const t = Math.min(1, (now - startTs) / duration);
-        const eased = 1 - Math.pow(1 - t, 3);
-        const cur = target * eased;
-        el.textContent = (t >= 1) ? raw : formatVal(cur);
-        if (t < 1) requestAnimationFrame(tick);
-      }
-
-      requestAnimationFrame(tick);
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    root.querySelectorAll('.kpi-value').forEach(el => {
+      const value = el.textContent;
+      if (el.dataset.erpCounted === value) return;
+      el.dataset.erpCounted = value;
+      el.classList.add('fx-kpi-pop');
+      setTimeout(() => el.classList.remove('fx-kpi-pop'), 420);
     });
   }
 
   function stampSeal(label) {
-    const text = label || 'تم الحفظ والترحيل المحاسبي ✓';
+    const text = label || 'اكتملت العملية';
     if (typeof window.fxCelebrateSave === 'function') {
       try {
         window.fxCelebrateSave(text);
@@ -510,7 +473,7 @@
       <span class="erp-seal-icon" aria-hidden="true">✓</span>
       <div>
         <div class="erp-seal-title">${text}</div>
-        <div class="erp-seal-sub">اعتماد رقمي موثّق للنظام المحاسبي</div>
+        <div class="erp-seal-sub">إشعار العملية</div>
       </div>`;
     document.body.appendChild(seal);
     setTimeout(() => {
@@ -900,7 +863,7 @@
   <table>
     <thead><tr><th>الصنف</th><th>ك</th><th>سعر</th><th>إجمالي</th></tr></thead>
     <tbody>
-      ${items.map((x) => `<tr><td>${escH(x.item_name)}</td><td class="num">${x.qty}</td><td class="num">${fmtN(x.price)}</td><td class="num">${fmtN(x.qty * x.price)}</td></tr>`).join('')}
+      ${items.map((x) => `<tr><td>${escH(x.item_name)}</td><td class="num">${x.qty}</td><td class="num">${fmtN(x.price)}</td><td class="num">${fmtN(x.lineTotal ?? (x.qty * x.price))}</td></tr>`).join('')}
     </tbody>
   </table>
   <div class="hr"></div>

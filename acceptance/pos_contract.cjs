@@ -7,7 +7,7 @@ const text = fs.readFileSync(path.join(__dirname, '../static/js/sales.js'), 'utf
 const start = text.indexOf('async function addItem(it)');
 const end = text.indexOf('function renderPos()', start);
 assert(start >= 0 && end > start);
-const state = { paying:false, defaultUnitId:1, filterText:'', cart:[],
+const state = { paying:false, outcomeUnknown:false, defaultUnitId:1, filterText:'', cart:[],
   renderPos(){}, container:{querySelector(){return {focus(){}};}} };
 vm.runInNewContext(text.slice(start,end),state);
 (async () => {
@@ -29,5 +29,9 @@ vm.runInNewContext(text.slice(start,end),state);
   await assert.rejects(state.addItem(item));
   assert.equal(state.cart[0].qty,2);
   assert(text.includes('await addItem(exact)') && text.includes('await addItem(it)'));
+  state.outcomeUnknown = true;
+  state.apiFetch = async () => { throw Error('unexpected fetch while payment uncertain'); };
+  await state.addItem(item);
+  assert.equal(state.cart[0].qty,2);
   console.log('PASS shared click/scan handler, price 137.2500, repeated addition, missing/manual/invalid/offline price preserves cart.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

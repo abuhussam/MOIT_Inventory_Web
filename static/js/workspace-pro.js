@@ -192,12 +192,20 @@
 
       // Ctrl+S: Save currently open modal form
       if ((e.ctrlKey || e.metaKey) && key === 's') {
-        const openModal = document.querySelector('.modal-backdrop.open form button[type="submit"]');
-        if (openModal) {
-          e.preventDefault();
-          openModal.click();
-          return;
-        }
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        if (e.repeat || e.isComposing) return;
+        const visible = el => el.getClientRects().length > 0 &&
+          getComputedStyle(el).visibility === 'visible' && !el.closest('[inert], [aria-hidden="true"]');
+        const layers = Array.from(document.querySelectorAll('.modal-backdrop.open, [role="dialog"][aria-modal="true"], dialog[open]')).filter(visible);
+        layers.sort((a, b) => (Number(getComputedStyle(a).zIndex) || 0) - (Number(getComputedStyle(b).zIndex) || 0));
+        const top = layers[layers.length - 1];
+        if (!top || !top.contains(document.activeElement) || top.matches('.closing, [aria-busy="true"]')) return;
+        const form = document.activeElement.closest('form');
+        if (!form || !top.contains(form) || form.matches('[aria-busy="true"]')) return;
+        const buttons = Array.from(form.querySelectorAll('button[type="submit"]')).filter(el => visible(el) && !el.matches(':disabled, [aria-disabled="true"], [aria-busy="true"]'));
+        if (buttons.length === 1 && form.reportValidity()) buttons[0].click();
+        return;
       }
 
       // Ctrl+P: Print active report / audit A4

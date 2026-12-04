@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .permissions import enforce_permission
-from .posting_transaction import PostingConflict
+from .posting_transaction import PostingConflict, committed_request
 from .policies_store import PolicyDisabledError
 from .sales_store import SalesService
 
@@ -180,6 +180,15 @@ def build_sales_router(
     ):
         enforce_permission(session.permissions, "SalesInvoices", "view")
         return sales_svc.list_sales_invoices(customer_id, status_filter, search, page, page_size)
+
+    @router.get("/invoices/request-status/{request_id}")
+    def api_sales_request_status(request_id: str, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "SalesInvoices", "add")
+        try:
+            result = committed_request(sales_svc.store, "create_sales_invoice", session.user_id, request_id)
+            return {"state": "COMMITTED", "invoice": result} if result is not None else {"state": "UNKNOWN"}
+        except Exception as exc:
+            raise _map_err(exc)
 
     @router.get("/invoices/{invoice_id}")
     def api_get_sales_invoice(invoice_id: int, session=Depends(get_current_session)):

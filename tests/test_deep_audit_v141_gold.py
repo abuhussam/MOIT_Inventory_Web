@@ -81,8 +81,9 @@ class TestDeepAuditV141Gold(unittest.TestCase):
         j = r.json()
         from app import __version__
         self.assertEqual(j["version"], __version__)
-        self.assertEqual(j["engine_states"]["rbac_40_screens"], "جاهز")
-        self.assertEqual(j["engine_states"]["erp_8_phases_complete"], "جاهز")
+        self.assertEqual(j["engine_states"]["rbac_40_screens"], "غير مفحوص")
+        self.assertEqual(j["engine_states"]["erp_8_phases_complete"], "غير مفحوص")
+        self.assertNotIn("جاهز", j["engine_states"].values())
 
 
 if __name__ == "__main__":
