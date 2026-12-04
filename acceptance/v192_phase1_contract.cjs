@@ -17,7 +17,7 @@ async function verify(read) {
   async function depr(confirm,connected=true,repeat=false) {
     let handler, calls=0; const btn={disabled:false,isConnected:connected,addEventListener(_,fn){handler=fn;}};
     const document={getElementById(id){return id==='faRunDeprBtn'?btn:{value:'2026-12'};}};
-    const window={GlassModalPro:confirm?{askConfirm:confirm}:null,showToast(){}};
+    const window={openGlassConfirmModal:confirm,showToast(){}};
     new Function('document','window','apiFetch','loadData','fmtNum','defYm',assetCode)(document,window,async()=>{calls++;return {posted_count:0};},async()=>{},String,'2026-12');
     const p=handler();if(repeat)await handler();await p;eq(btn.disabled,false);return calls;
   }
