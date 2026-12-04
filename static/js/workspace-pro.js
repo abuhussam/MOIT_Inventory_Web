@@ -192,6 +192,23 @@
     return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
   }
 
+  function actionable(el) {
+    return el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible' &&
+      !el.closest('[inert], [aria-hidden="true"]') && !el.matches(':disabled, [aria-disabled="true"], [aria-busy="true"]');
+  }
+  function topDialog() {
+    const layers = Array.from(document.querySelectorAll('.modal-backdrop.open, [role="dialog"][aria-modal="true"], dialog[open]')).filter(actionable);
+    layers.sort((a,b)=>(Number(getComputedStyle(a).zIndex)||0)-(Number(getComputedStyle(b).zIndex)||0));
+    return layers[layers.length-1] || null;
+  }
+  function activeTarget(selector) {
+    const top = topDialog();
+    const root = top || document.getElementById(activeScreen === 'Dashboard' ? 'dashboardView' : 'masterView');
+    if (!root || !actionable(root)) return null;
+    const matches = Array.from(root.querySelectorAll(selector)).filter(actionable);
+    return matches.length === 1 ? matches[0] : null;
+  }
+
   function bindGlobalShortcuts() {
     if (document.body.dataset.wsShortcutsBound) return;
     document.body.dataset.wsShortcutsBound = '1';
@@ -226,7 +243,7 @@
 
       // Ctrl+P: Print active report / audit A4
       if ((e.ctrlKey || e.metaKey) && key === 'p') {
-        const printBtn = document.querySelector('#rfPrint, #tsPrint, #imPrint, #oilPrint, #auditPrintBtn');
+        const printBtn = activeTarget('#rfPrint, #tsPrint, #imPrint, #oilPrint, #auditPrintBtn');
         if (printBtn) {
           e.preventDefault();
           printBtn.click();
@@ -235,7 +252,7 @@
       }
 
       // Alt shortcuts work everywhere
-      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !topDialog() && !e.defaultPrevented) {
         if (key === 'n') { e.preventDefault(); triggerQuickNewTx('ANY'); return; }
         if (key === '1') { e.preventDefault(); triggerQuickNewTx('IN'); return; }
         if (key === '2') { e.preventDefault(); triggerQuickNewTx('OUT'); return; }
@@ -251,7 +268,7 @@
 
       // '/' focuses active search input
       if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const sEl = document.querySelector('#txSearch, #arcSearch, #iSearch, #mSearch, #cSearch, #afSearch, #rfSearch, #invLineSearch');
+        const sEl = activeTarget('#txSearch, #arcSearch, #iSearch, #mSearch, #cSearch, #afSearch, #rfSearch, #invLineSearch');
         if (sEl) {
           e.preventDefault();
           sEl.focus();
