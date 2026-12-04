@@ -19,3 +19,11 @@ Outstanding mandatory gates: actual SQL2014 Windows lab, all 32 finding closure 
 - Final code candidate 5e2303adbbbaf48b3f0f4e49febf74d9c70b6446, run 47292929685: regression completed successfully; 348 unittest cases, 347 pass / 1 Windows SQL2014 skip. Phase3 paste contracts executed; no actual 100-line posting evidence on this SHA yet. Other mandatory CI jobs queued at inspection.
 - Added FINDINGS_CLOSURE.csv with all 32 original findings, existing evidence scope and pending gate; no unverified closure marked. SCREEN_CONTROL_MATRIX.csv contains all 48 original definitions; it is an inventory, not completed dynamic per-control coverage.
 - Local clone retry failed DNS resolution of github.com; remote GitHub Actions and connector evidence used. No additional code changes after the candidate SHA in this checkpoint (documentation only). Actual Windows 2014 lab, full performance/zoom/accessibility and all finding gates still open.
+
+## Final candidate SQL / supply-chain / invoice evidence — 2026-12-04
+Code SHA: 5e2303adbbbaf48b3f0f4e49febf74d9c70b6446; run 47292929685.
+- Regression, SQL2022/120, supply-chain and invoice-dom jobs completed PASS. Browser job in progress at reference-view layout and screenshot step; its targeted financial UX contract step passed. Release-evidence dependency gate not completed.
+- SQL job 144905432029: both independent business cycles passed 100-line purchase and sale postings and replay unchanged GL; verified SQL engine 16.0.4325.4 Developer Edition compat 120, not SQL2014. Chromium and Firefox 100-row draft retention and intentional discard passed.
+- Supply-chain job 144905432039: 333 tracked files verified; pip advisory scan reported no known vulnerabilities in scanned dependencies. Not a guarantee of absence of all security defects.
+- Invoice DOM job 144905432143: eight diagnostics PASS, 1/10/50/100 rows and synthetic 10,000-item catalog for both sales and purchase. At 100 rows each 4,100 option nodes, first quantity and selection/manual price preserved. Opening sample: sales 514.698 ms; purchase 1050.498 ms. Single-run diagnostics, not matched baseline or P95 claims.
+- No new source fix warranted by completed jobs. No main merge. GoldMaster remains blocked by actual SQL2014, final visual/nav result and remaining original acceptance gates.
