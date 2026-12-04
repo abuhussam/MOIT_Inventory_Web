@@ -530,6 +530,62 @@ def run(server, output):
                             }""")
                             record("ErpInputPro","V191-07 semantic input normalization","admin",
                                    ["صنف ١٢٬٣٤","٠٠١۲۳","ملاحظة ١٢٬٣٤","٠٠١۲۳","1234.5","١٢٬٣٤","00123"],values)
+                            # V191-02: the real SQL write commits, but both response and
+                            # first status lookup are lost. Reload then recover, without POST.
+                            nav(page,"Transactions")
+                            page.locator("#newTxBtn").click()
+                            tx=page.locator("#txForm")
+                            tx.locator("#txTo").select_option(str(sid))
+                            tx.locator("#txOrdered").fill("V191-RECOVERY-"+engine)
+                            tx.locator('[data-ctab="lines"]').click()
+                            tx.locator(".ln-item").select_option(str(replay_item))
+                            tx.locator(".ln-unit").select_option(str(unit))
+                            tx.locator(".ln-qty").fill("1")
+                            before_tx=query("SELECT COUNT(*) FROM dbo.Transactions")[0][0]
+                            before_balance=query("SELECT Quantity FROM dbo.StockBalances WHERE StoreId=? AND ItemId=?",sid,replay_item)[0][0]
+                            committed=[]
+                            def lose_response(route):
+                                if route.request.method!="POST":
+                                    route.continue_()
+                                    return
+                                real=route.fetch()
+                                assert real.status==200,real.text()[:500]
+                                committed.append((route.request.post_data_json["request_id"],real.json()["item"]["trans_id"]))
+                                route.abort("failed")
+                            def lose_status(route): route.abort("failed")
+                            page.route("**/api/ops/transactions",lose_response)
+                            page.route("**/api/ops/transaction-requests/**",lose_status)
+                            tx.locator('button[type="submit"]').click()
+                            expect(page.locator("#opsModalAlert")).to_contain_text("غير مؤكدة",timeout=20000)
+                            assert len(committed)==1,committed
+                            recovery_id,trans_id=committed[0]
+                            record("Transactions","V191-02 committed despite lost response","admin",before_tx+1,query("SELECT COUNT(*) FROM dbo.Transactions")[0][0])
+                            pending=page.evaluate("JSON.parse(sessionStorage.getItem('moit.tx.pending.v191.'+String("+str(admin_id)+")))")
+                            assert pending=={"request_id":recovery_id,"operation":"create","trans_id":None},pending
+                            page.unroute("**/api/ops/transactions",lose_response)
+                            page.unroute("**/api/ops/transaction-requests/**",lose_status)
+                            page.reload()
+                            expect(page.locator("#userHandle")).to_have_text("@admin")
+                            nav(page,"Transactions")
+                            expect(page.locator("#txRecoverBtn")).to_be_visible()
+                            # A new composer cannot bypass the unresolved identity.
+                            page.locator("#newTxBtn").click()
+                            expect(page.locator("#txForm")).to_have_count(0)
+                            click_request(page,page.locator("#txRecoverBtn"),"GET",f"/api/ops/transaction-requests/{recovery_id}")
+                            expect(page.locator("#opsModalBackdrop.open h3")).to_contain_text("تفاصيل السند")
+                            record("Transactions","V191-02 reload recovery no second write","admin",before_tx+1,query("SELECT COUNT(*) FROM dbo.Transactions")[0][0])
+                            record("Transactions","V191-02 exact balance after recovery","admin",before_balance+Decimal("1"),query("SELECT Quantity FROM dbo.StockBalances WHERE StoreId=? AND ItemId=?",sid,replay_item)[0][0])
+                            assert page.evaluate("sessionStorage.getItem('moit.tx.pending.v191.'+String("+str(admin_id)+"))") is None
+                            page.locator("#opsModalClose").click()
+                            # Duplicate is a deliberate new POST, never PUT /null.
+                            page.locator(f'.dup-tx[data-id="{trans_id}"]').click()
+                            duplicate=page.locator("#txForm")
+                            expect(duplicate).to_be_visible()
+                            response=click_request(page,duplicate.locator('button[type="submit"]'),"POST","/api/ops/transactions")
+                            assert response.json()["item"]["trans_id"]!=trans_id
+                            record("Transactions","duplicate creates distinct document","admin",before_tx+2,query("SELECT COUNT(*) FROM dbo.Transactions")[0][0])
+                            record("Transactions","duplicate adds one unit","admin",before_balance+Decimal("2"),query("SELECT Quantity FROM dbo.StockBalances WHERE StoreId=? AND ItemId=?",sid,replay_item)[0][0])
+                            record("Transactions","recovery page errors","admin",[],errors)
                         finally:ctx.close()
                     finally:browser.close()
         finally:
