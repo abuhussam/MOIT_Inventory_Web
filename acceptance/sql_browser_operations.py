@@ -215,12 +215,13 @@ def run(server, output):
             # Verify denied advanced-filter export against a distinct authenticated role.
             reader_name,reader_pass=credentials["reader"]
             reader_uid=query("SELECT UserId FROM dbo.Users WHERE Username=?",reader_name)[0][0]
-            call("PUT",f"/api/master/users/{reader_uid}/permissions",json={"permissions":[
+            reader_perms=[
                 dict(screen_name="Reports",can_view=True,can_print=True),
                 dict(screen_name="Units",can_view=True),
                 dict(screen_name="Dashboard",can_view=True),
                 dict(screen_name="AuditLog",can_view=True,can_print=False),
-                dict(screen_name="PurchaseInvoices",can_view=True)]})
+                dict(screen_name="PurchaseInvoices",can_view=True)]
+            call("PUT",f"/api/master/users/{reader_uid}/permissions",json={"permissions":reader_perms})
             with TestClient(app) as restricted:
                 assert restricted.post("/api/auth/login",json={"username":reader_name,"password":reader_pass}).status_code==200
                 for key,value in (("oil_only","true"),("vehicle_id","1"),("driver_id","1"),("sector_id","1"),("director_id","1"),("entity_id","1")):
@@ -230,7 +231,17 @@ def run(server, output):
                 assert restricted.get("/api/audit/logs",params=audit_query).status_code==200
                 assert restricted.get("/api/audit/logs",params={**audit_query,"complete":True}).status_code==403
                 assert restricted.get("/api/audit/export/excel",params=audit_query).status_code==403
-            print("PASS SQL V191 report export advanced ACL parity and audit print denial",flush=True)
+                # Same UUID must not disclose a different actor's result. Rights
+                # are checked on every status lookup, including after revocation.
+                assert restricted.get(status_url).status_code==403
+                call("PUT",f"/api/master/users/{reader_uid}/permissions",json={"permissions":reader_perms+[
+                    dict(screen_name="Transactions",can_view=True,can_add=True)]})
+                actor_result=restricted.get(status_url)
+                assert actor_result.status_code==200 and actor_result.json()=={"status":"NOT_FOUND"},actor_result.text
+                call("PUT",f"/api/master/users/{reader_uid}/permissions",json={"permissions":reader_perms})
+                assert restricted.get(status_url).status_code==403
+                assert call("GET",status_url)=={"status":"COMMITTED","trans_id":next(iter(ids))}
+            print("PASS SQL V191 report ACL, audit print denial and actor-scoped recovery after permission revocation",flush=True)
         base="http://127.0.0.1:8091"
         svc=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=8091,log_level="warning"))
         th=threading.Thread(target=svc.run,daemon=True)
