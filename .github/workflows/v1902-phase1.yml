@@ -1,7 +1,7 @@
 name: v19.0.2 verification (candidate)
 on:
   push:
-    branches: [fix/v19.0.2-hardening, fix/v19.1-financial-integrity, feature/v19.2-enterprise-ux-turbocore, feature/v19.2-phase2-workspace-lab, feature/v19.2-phase3-financial-entry-lab, feature/v19.2-phase4-design-performance-lab]
+    branches: [fix/v19.0.2-hardening, fix/v19.1-financial-integrity, feature/v19.2-enterprise-ux-turbocore, feature/v19.2-phase2-workspace-lab, feature/v19.2-phase3-financial-entry-lab, feature/v19.2-phase4-design-performance-lab, feature/v19.2-phase5-certification-lab]
     paths: ['app/**', 'sql/**', 'static/**', 'tests/**', 'requirements.txt', 'acceptance/**.py', 'acceptance/**.sh', 'acceptance/**.cjs', '.github/workflows/v1902-phase1.yml']
   workflow_dispatch:
 permissions:
@@ -98,7 +98,7 @@ jobs:
           retention-days: 7
   invoice-dom:
     # Dedicated diagnostic: very large UI fixture; no SQL writes or production data.
-    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' }}
+    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -120,7 +120,7 @@ jobs:
           path: invoice-catalog-evidence/
           retention-days: 7
   supply-chain:
-    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' }}
+    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -147,4 +147,25 @@ jobs:
         with:
           name: supply-chain-evidence
           path: supply-chain-evidence/
+          retention-days: 14
+
+  release-evidence:
+    if: ${{ always() && github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' }}
+    needs: [regression, sql2022, browser, invoice-dom, supply-chain]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Candidate evidence and strict CI gate
+        env:
+          MOIT_CI_RESULTS: ${{ toJSON(needs) }}
+        run: python acceptance/v192_release_gate.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: release-candidate-evidence
+          path: release-evidence/
           retention-days: 14
