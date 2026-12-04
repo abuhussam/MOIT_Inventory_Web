@@ -1,5 +1,6 @@
 """Focused real browser -> SQL acceptance. Isolated synthetic lab only."""
 import argparse
+import io
 import json
 import secrets
 import sys
@@ -9,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import time
 from contextlib import closing
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from urllib.request import urlopen
@@ -116,6 +117,64 @@ def run(server, output):
             assert c.post("/api/ops/transactions",json={**payload,"notes":"conflict"},headers=headers).status_code==409
             assert query("SELECT COUNT(*) FROM dbo.Transactions")[0][0]==initial_count+1
             print("PASS SQL V191-02 twenty HTTP replays one document and balance",flush=True)
+            # Large read-only-report fixture on a dedicated synthetic store and item.
+            # Direct seed is solely for report coverage, never evidence of posting.
+            report_sid=master.create_store("V191 report fixture store",None,1)["store_id"]
+            report_item=master.create_item("V191 report fixture item",cat,unit,1)["item_id"]
+            prior=(date.today()-timedelta(days=1)).isoformat()
+            prefix="V191-RPT-"+uuid4().hex[:10]
+            admin_id=call("GET","/api/auth/me")["user"]["user_id"]
+            with app.state.store._connect() as db:
+                cur=db.cursor()
+                cur.execute("""INSERT dbo.Transactions(TransNo,TransType,ToStoreId,TransDate,CreatedBy)
+                    VALUES (?,N'IN',?,?,?);""",(prefix+"-0",report_sid,prior,admin_id))
+                cur.execute(""";WITH n AS (SELECT TOP (10001) ROW_NUMBER() OVER(ORDER BY (SELECT NULL)) AS v
+                     FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+                    INSERT dbo.Transactions(TransNo,TransType,ToStoreId,TransDate,CreatedBy)
+                    SELECT ?+N'-'+CONVERT(nvarchar(12),v),N'IN',?,?,? FROM n;""",(prefix,report_sid,today,admin_id))
+                cur.execute("""INSERT dbo.TransactionLines(TransId,ItemId,Quantity,UnitId,ConversionFactor,BaseQuantity)
+                    SELECT TransId,?,1,?,1,1 FROM dbo.Transactions WHERE ToStoreId=?;""",(report_item,unit,report_sid))
+                db.commit()
+            assert query("SELECT COUNT(*) FROM dbo.Transactions WHERE ToStoreId=? AND TransDate=?",report_sid,today)==[(10001,)]
+            assert query("SELECT COUNT(*) FROM dbo.TransactionLines WHERE ItemId=?",report_item)==[(10002,)]
+            from openpyxl import load_workbook
+            for path,kind,extra in (("transactions-summary","TransactionsSummary",{}),("item-movement","ItemMovement",{"item_id":report_item})):
+                params={"date_from":today,"date_to":today,"store_id":report_sid,**extra}
+                endpoint="/api/reports/"+path
+                first=call("GET",endpoint,params={**params,"page":1,"page_size":10000})
+                second=call("GET",endpoint,params={**params,"page":2,"page_size":10000})
+                full=call("GET",endpoint,params={**params,"complete":True})
+                assert first["total_count"]==second["total_count"]==full["total_count"]==10001
+                assert len(first["rows"])==10000 and len(second["rows"])==1
+                assert full["rows"]==first["rows"]+second["rows"]
+                if kind=="ItemMovement":
+                    for result in (first,second,full):
+                        assert result["opening_balance"]==1 and result["closing_balance"]==10002
+                else:
+                    assert full["total_lines"]==10001
+                excel=c.get("/api/reports/export-excel/"+kind,params=params)
+                assert excel.status_code==200,excel.status_code
+                book=load_workbook(io.BytesIO(excel.content),read_only=True)
+                try:
+                    assert sum(1 for _ in book.active.values)==10002
+                finally:
+                    book.close()
+                print("PASS SQL V191-06 10001 records pages and complete Excel",kind,flush=True)
+            # Verify denied advanced-filter export against a distinct authenticated role.
+            reader_name,reader_pass=credentials["reader"]
+            reader_uid=query("SELECT UserId FROM dbo.Users WHERE Username=?",reader_name)[0][0]
+            call("PUT",f"/api/master/users/{reader_uid}/permissions",json={"permissions":[
+                dict(screen_name="Reports",can_view=True,can_print=True),
+                dict(screen_name="Units",can_view=True),
+                dict(screen_name="Dashboard",can_view=True),
+                dict(screen_name="PurchaseInvoices",can_view=True)]})
+            with TestClient(app) as restricted:
+                assert restricted.post("/api/auth/login",json={"username":reader_name,"password":reader_pass}).status_code==200
+                for key,value in (("oil_only","true"),("vehicle_id","1"),("driver_id","1"),("sector_id","1"),("director_id","1"),("entity_id","1")):
+                    assert restricted.get("/api/reports/transactions-summary",params={key:value}).status_code==403,key
+                    assert restricted.get("/api/reports/export-excel/TransactionsSummary",params={key:value}).status_code==403,key
+                assert restricted.get("/api/reports/export-excel/TransactionsSummary",params={"date_from":prior,"date_to":prior}).status_code==200
+            print("PASS SQL V191 report export advanced ACL parity",flush=True)
         base="http://127.0.0.1:8091"
         svc=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=8091,log_level="warning"))
         th=threading.Thread(target=svc.run,daemon=True)
@@ -292,6 +351,20 @@ def run(server, output):
                             expect(dialog).to_have_count(0)
                             record("Customers","V191-03 phone edit preserves email","admin",[("003",engine+"@example.invalid")],
                                    query("SELECT Phone,Email FROM dbo.Customers WHERE CustomerId=?",customers[engine]))
+                            nav(page,"Reports")
+                            page.locator('[data-tab="ItemMovement"]').click()
+                            page.locator("#imItem").select_option(str(report_item))
+                            page.locator("#imStore").select_option(str(report_sid))
+                            page.locator("#imFrom").fill(today)
+                            page.locator("#imTo").fill(today)
+                            with page.expect_popup() as opened:
+                                page.locator("#imPrint").click()
+                            popup=opened.value
+                            try:
+                                expect(popup.locator("tbody tr")).to_have_count(10001,timeout=60000)
+                                record("Reports","V191-06 complete printed rows","admin",10001,popup.locator("tbody tr").count())
+                            finally:
+                                popup.close()
                         finally:ctx.close()
                     finally:browser.close()
         finally:
