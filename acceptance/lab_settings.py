@@ -28,6 +28,8 @@ def verify_engine(connection, *, database=False):
     expected={'container2022':16,'windows2014':12}[os.environ['MOIT_SQL_LAB_KIND']]
     if int(str(version).split('.')[0]) != expected:
         raise RuntimeError('Incorrect SQL engine for this laboratory')
+    if os.environ['MOIT_SQL_LAB_KIND']=='windows2014' and 'express' not in str(edition).casefold():
+        raise RuntimeError('Production certification requires SQL Server 2014 Express, not another edition')
     if database and cur.execute('SELECT compatibility_level FROM sys.databases WHERE name=DB_NAME()').fetchone()[0] != 120:
         raise RuntimeError('Compatibility level is not 120')
     print('SQL engine:',version,edition,'compatibility 120' if database else 'master preflight',flush=True)

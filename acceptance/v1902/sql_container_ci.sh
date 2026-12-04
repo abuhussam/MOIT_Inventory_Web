@@ -9,6 +9,8 @@ echo "::add-mask::$MOIT_SQL_LAB_PASSWORD"
 export MSSQL_SA_PASSWORD="$MOIT_SQL_LAB_PASSWORD"
 name="moit-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 mkdir -p backups sql-evidence
+printf '%s\n' "$GITHUB_SHA" > sql-evidence/source-sha.txt
+python -c 'import json,os,platform,sys,pyodbc; print(json.dumps({"python":sys.version,"os":platform.platform(),"cpu_count":os.cpu_count(),"odbc_drivers":pyodbc.drivers()}))' > sql-evidence/runtime-environment.json
 chmod 0777 backups
 cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; unset MSSQL_SA_PASSWORD MOIT_SQL_LAB_PASSWORD; }
 trap cleanup EXIT
