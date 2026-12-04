@@ -164,6 +164,33 @@ def run(server, output):
                 finally:
                     book.close()
                 print("PASS SQL V191-06 10001 records pages and complete Excel",kind,flush=True)
+            # Isolated synthetic audit output boundary: 501 matching rows and one excluded.
+            audit_entity="V191AuditFixture"
+            with app.state.store._connect() as db:
+                cur=db.cursor()
+                cur.execute(""";WITH n AS (SELECT TOP (501) ROW_NUMBER() OVER(ORDER BY (SELECT NULL)) AS v
+                    FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+                    INSERT dbo.AuditLog(EntityName,EntityId,ActionType,ActionDescription,PerformedBy)
+                    SELECT ?,v,N'ADD',N'Synthetic audit fixture',? FROM n;""",(audit_entity,admin_id))
+                cur.execute("INSERT dbo.AuditLog(EntityName,EntityId,ActionType,ActionDescription,PerformedBy) VALUES (N'V191OtherFixture',1,N'EDIT',N'Other fixture',?)",(admin_id,))
+                db.commit()
+            audit_query={"entity_name":audit_entity}
+            audit_expected=[r[0] for r in query("SELECT AuditId FROM dbo.AuditLog WHERE EntityName=? ORDER BY AuditId DESC",audit_entity)]
+            assert len(audit_expected)==501
+            audit_first=call("GET","/api/audit/logs",params={**audit_query,"page_size":500})
+            audit_last=call("GET","/api/audit/logs",params={**audit_query,"page_size":500,"page":2})
+            audit_full=call("GET","/api/audit/logs",params={**audit_query,"complete":True})
+            assert audit_full["total_count"]==501 and audit_full["kpis"]["creates"]==501
+            assert audit_full["rows"]==audit_first["rows"]+audit_last["rows"]
+            assert [r["audit_id"] for r in audit_full["rows"]]==audit_expected
+            excel=c.get("/api/audit/export/excel",params=audit_query)
+            assert excel.status_code==200,excel.status_code
+            book=load_workbook(io.BytesIO(excel.content),read_only=True)
+            try:
+                assert [r[0] for r in list(book.active.values)[3:]]==audit_expected
+            finally:
+                book.close()
+            print("PASS SQL V191 audit 501 records complete Excel and exact independent IDs",flush=True)
             # Verify denied advanced-filter export against a distinct authenticated role.
             reader_name,reader_pass=credentials["reader"]
             reader_uid=query("SELECT UserId FROM dbo.Users WHERE Username=?",reader_name)[0][0]
@@ -171,6 +198,7 @@ def run(server, output):
                 dict(screen_name="Reports",can_view=True,can_print=True),
                 dict(screen_name="Units",can_view=True),
                 dict(screen_name="Dashboard",can_view=True),
+                dict(screen_name="AuditLog",can_view=True,can_print=False),
                 dict(screen_name="PurchaseInvoices",can_view=True)]})
             with TestClient(app) as restricted:
                 assert restricted.post("/api/auth/login",json={"username":reader_name,"password":reader_pass}).status_code==200
@@ -178,7 +206,10 @@ def run(server, output):
                     assert restricted.get("/api/reports/transactions-summary",params={key:value}).status_code==403,key
                     assert restricted.get("/api/reports/export-excel/TransactionsSummary",params={key:value}).status_code==403,key
                 assert restricted.get("/api/reports/export-excel/TransactionsSummary",params={"date_from":prior,"date_to":prior}).status_code==200
-            print("PASS SQL V191 report export advanced ACL parity",flush=True)
+                assert restricted.get("/api/audit/logs",params=audit_query).status_code==200
+                assert restricted.get("/api/audit/logs",params={**audit_query,"complete":True}).status_code==403
+                assert restricted.get("/api/audit/export/excel",params=audit_query).status_code==403
+            print("PASS SQL V191 report export advanced ACL parity and audit print denial",flush=True)
         base="http://127.0.0.1:8091"
         svc=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=8091,log_level="warning"))
         th=threading.Thread(target=svc.run,daemon=True)
@@ -369,6 +400,79 @@ def run(server, output):
                                 record("Reports","V191-06 complete printed rows","admin",10001,popup.locator("tbody tr").count())
                             finally:
                                 popup.close()
+                            nav(page,"AuditLog")
+                            expect(page.locator("#afEntity option[value='V191AuditFixture']")).to_have_count(1)
+                            page.locator("#afEntity").select_option(audit_entity)
+                            page.locator("#afApplyBtn").click()
+                            expect(page.locator("#auditTableBody tr")).to_have_count(40)
+                            with page.expect_popup() as audit_opened:
+                                page.locator("#auditPrintBtn").click()
+                            audit_popup=audit_opened.value
+                            try:
+                                expect(audit_popup.locator("tbody tr")).to_have_count(501,timeout=60000)
+                                ids=audit_popup.locator("tbody tr td:first-child").all_text_contents()
+                                record("AuditLog","complete printed audit IDs","admin",audit_expected,[int(i) for i in ids])
+                            finally:
+                                audit_popup.close()
+                            # Delay an authentic old filtered response. Newer response wins.
+                            held=[]
+                            def delay_old(route):
+                                from urllib.parse import urlparse,parse_qs
+                                args=parse_qs(urlparse(route.request.url).query)
+                                if args.get("entity_name")==[audit_entity] and "complete" not in args:
+                                    held.append((route,route.fetch()))
+                                else:
+                                    route.continue_()
+                            page.route("**/api/audit/logs?**",delay_old)
+                            page.locator("#afApplyBtn").click()
+                            for _ in range(40):
+                                if held: break
+                                page.wait_for_timeout(50)
+                            assert len(held)==1,("old audit request not intercepted",engine)
+                            page.locator("#afEntity").select_option("V191OtherFixture")
+                            page.locator("#afApplyBtn").click()
+                            expect(page.locator("#auditTableBody")).to_contain_text("Other fixture")
+                            old_route,old_result=held.pop()
+                            old_route.fulfill(response=old_result)
+                            page.wait_for_timeout(250)
+                            record("AuditLog","V191-11 older authentic response ignored","admin",1,page.locator("#auditTableBody tr").count())
+                            expect(page.locator("#auditTableBody")).to_contain_text("Other fixture")
+                            # A delayed result must also be harmless after navigating away.
+                            page.locator("#afEntity").select_option(audit_entity)
+                            page.locator("#afApplyBtn").click()
+                            for _ in range(40):
+                                if held: break
+                                page.wait_for_timeout(50)
+                            assert len(held)==1
+                            nav(page,"Units")
+                            expect(page.locator("#addUnitBtn")).to_be_visible()
+                            old_route,old_result=held.pop()
+                            old_route.fulfill(response=old_result)
+                            page.wait_for_timeout(250)
+                            expect(page.locator("#addUnitBtn")).to_be_visible()
+                            record("AuditLog","V191-11 no JS errors after navigation","admin",[],errors)
+                            page.unroute("**/api/audit/logs?**",delay_old)
+                            # Actual browser input-event normalization contract:
+                            # text and identifiers remain literal; explicit numeric controls normalize.
+                            values=page.evaluate("""() => {
+                              const test=(tag,type,mode,value)=>{
+                                const el=document.createElement(tag);
+                                if(tag==='input') el.type=type;
+                                if(mode) el.setAttribute('inputmode',mode);
+                                document.body.appendChild(el); el.value=value;
+                                el.dispatchEvent(new Event('input',{bubbles:true}));
+                                const out=el.value; el.remove(); return out;
+                              };
+                              return [test('input','text','','صنف ١٢٬٣٤'),
+                                test('input','text','','٠٠١۲۳'),
+                                test('textarea','','','ملاحظة ١٢٬٣٤'),
+                                test('input','tel','','٠٠١۲۳'),
+                                test('input','text','decimal','١٬٢٣٤٫٥'),
+                                test('input','text','decimal','١٢٬٣٤'),
+                                test('input','text','numeric','۰۰۱۲۳')];
+                            }""")
+                            record("ErpInputPro","V191-07 semantic input normalization","admin",
+                                   ["صنف ١٢٬٣٤","٠٠١۲۳","ملاحظة ١٢٬٣٤","٠٠١۲۳","1234.5","١٢٬٣٤","00123"],values)
                         finally:ctx.close()
                     finally:browser.close()
         finally:
