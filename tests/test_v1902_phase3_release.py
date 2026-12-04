@@ -27,66 +27,8 @@ class ReleaseContracts(unittest.TestCase):
         self.assertEqual(h['version'], __version__)
         self.assertEqual(h['release_checkpoint'], 'v'+__version__)
         version = h['asset_version']
-        self.assertRegex(__version__, r'^\d+\.\d+(?:\.\d+)?-rc\d+
-        self.login()
-        for page in ('/', '/login'):
-            r = self.client.get(page)
-            self.assertEqual(r.status_code, 200)
-            self.assertEqual(r.headers['cache-control'], 'no-store')
-            self.assertNotIn('__ASSET_VERSION__', r.text)
-            urls = re.findall(r'(?:src|href)="(/static/[^\"]+)"', r.text)
-            self.assertTrue(urls)
-            for url in urls:
-                self.assertTrue(url.endswith('?v='+version), url)
-                self.assertEqual(self.client.get(url).status_code, 200, url)
-        self.assertEqual(self.client.get('/manifest.json').json()['version'], __version__)
-        self.assertIn('inv-sys-'+version, self.client.get('/sw.js').text)
-
-    def test_logout_shell_and_sensitive_cache(self):
-        self.login()
-        token = self.client.cookies.get(self.cookie)
-        for path in ('/api/auth/me','/api/health','/sw.js','/manifest.json'):
-            self.assertEqual(self.client.get(path).headers['cache-control'], 'no-store')
-        self.assertEqual(self.client.post('/api/auth/logout').status_code, 200)
-        self.client.cookies.set(self.cookie, token)
-        r = self.client.get('/', follow_redirects=False)
-        self.assertEqual(r.status_code, 302)
-        self.assertEqual(r.headers['location'], '/login')
-        self.assertEqual(self.client.get('/api/auth/me').status_code, 401)
-
-    def test_unauthenticated_shell(self):
-        self.assertEqual(self.client.get('/', follow_redirects=False).status_code, 302)
-)
-        self.assertRegex(version, r'^'+re.escape(__version__)+r'-[a-f0-9]{16}
-        self.login()
-        for page in ('/', '/login'):
-            r = self.client.get(page)
-            self.assertEqual(r.status_code, 200)
-            self.assertEqual(r.headers['cache-control'], 'no-store')
-            self.assertNotIn('__ASSET_VERSION__', r.text)
-            urls = re.findall(r'(?:src|href)="(/static/[^\"]+)"', r.text)
-            self.assertTrue(urls)
-            for url in urls:
-                self.assertTrue(url.endswith('?v='+version), url)
-                self.assertEqual(self.client.get(url).status_code, 200, url)
-        self.assertEqual(self.client.get('/manifest.json').json()['version'], __version__)
-        self.assertIn('inv-sys-'+version, self.client.get('/sw.js').text)
-
-    def test_logout_shell_and_sensitive_cache(self):
-        self.login()
-        token = self.client.cookies.get(self.cookie)
-        for path in ('/api/auth/me','/api/health','/sw.js','/manifest.json'):
-            self.assertEqual(self.client.get(path).headers['cache-control'], 'no-store')
-        self.assertEqual(self.client.post('/api/auth/logout').status_code, 200)
-        self.client.cookies.set(self.cookie, token)
-        r = self.client.get('/', follow_redirects=False)
-        self.assertEqual(r.status_code, 302)
-        self.assertEqual(r.headers['location'], '/login')
-        self.assertEqual(self.client.get('/api/auth/me').status_code, 401)
-
-    def test_unauthenticated_shell(self):
-        self.assertEqual(self.client.get('/', follow_redirects=False).status_code, 302)
-)
+        self.assertRegex(__version__, r'^\d+\.\d+(?:\.\d+)?-rc\d+$')
+        self.assertRegex(version, r'^'+re.escape(__version__)+r'-[a-f0-9]{16}$')
         self.login()
         for page in ('/', '/login'):
             r = self.client.get(page)
