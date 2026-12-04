@@ -15,20 +15,39 @@
   ];
   let activeScreen = 'Dashboard';
 
-  function loadSavedTabs() {
+  let storageKey = null;
+  let allowedScreens = new Map();
+
+  function resetSession() {
+    if (storageKey) { try { sessionStorage.removeItem(storageKey); } catch (_) {} }
+    storageKey = null;
+    allowedScreens = new Map();
+    openTabs = [{screen_name:'Dashboard',title_ar:'لوحة القيادة',pinned:true}];
+    activeScreen = 'Dashboard';
+    renderTabsBar();
+  }
+  function configureSession(identity, items) {
+    try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+    if (!identity || !Array.isArray(items)) { resetSession(); return; }
+    allowedScreens = new Map(items.map(i => [i.screen_name,i.title_ar]));
+    allowedScreens.set('Dashboard','لوحة القيادة');
+    storageKey = STORAGE_KEY + ':' + encodeURIComponent(identity);
+    openTabs = [{screen_name:'Dashboard',title_ar:allowedScreens.get('Dashboard'),pinned:true}];
+    activeScreen = 'Dashboard';
     try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (Array.isArray(raw) && raw.length) {
-        openTabs = raw.slice(0, MAX_TABS);
-        if (!openTabs.some((t) => t.screen_name === 'Dashboard')) {
-          openTabs.unshift({ screen_name: 'Dashboard', title_ar: 'لوحة القيادة', pinned: true });
-        }
+      const raw = JSON.parse(sessionStorage.getItem(storageKey) || '[]');
+      if (Array.isArray(raw)) for (const t of raw) {
+        if (openTabs.length >= MAX_TABS) break;
+        if (!t || !allowedScreens.has(t.screen_name) || openTabs.some(x=>x.screen_name===t.screen_name)) continue;
+        openTabs.push({screen_name:t.screen_name,title_ar:allowedScreens.get(t.screen_name),pinned:t.pinned===true});
       }
     } catch (_) {}
+    saveTabs();
+    renderTabsBar();
   }
-
   function saveTabs() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(openTabs)); } catch (_) {}
+    if (!storageKey) return;
+    try { sessionStorage.setItem(storageKey, JSON.stringify(openTabs.map(t=>({screen_name:t.screen_name,pinned:t.pinned})))); } catch (_) {}
   }
 
   function esc(str) {
@@ -110,21 +129,18 @@
   }
 
   function registerOpenTab(screenName, titleAr) {
-    if (!screenName) return;
-    activeScreen = screenName;
-    const existing = openTabs.find((t) => t.screen_name === screenName);
-    if (!existing) {
-      if (openTabs.length >= MAX_TABS) {
-        const dropIdx = openTabs.findIndex((t) => t.screen_name !== 'Dashboard' && !t.pinned);
-        if (dropIdx >= 0) openTabs.splice(dropIdx, 1);
-      }
-      openTabs.push({ screen_name: screenName, title_ar: titleAr || screenName, pinned: false });
-      saveTabs();
-    } else if (titleAr && existing.title_ar !== titleAr) {
-      existing.title_ar = titleAr;
-      saveTabs();
+    if (!screenName || !allowedScreens.has(screenName)) return false;
+    const existing = openTabs.find(t=>t.screen_name===screenName);
+    if (!existing && openTabs.length >= MAX_TABS) {
+      if (window.showToast) window.showToast('مساحة العمل ممتلئة (6 تبويبات). أغلق تبويباً غير مثبت قبل فتح شاشة جديدة.', 'error');
+      return false;
     }
+    activeScreen = screenName;
+    if (!existing) openTabs.push({screen_name:screenName,title_ar:allowedScreens.get(screenName),pinned:false});
+    else existing.title_ar = allowedScreens.get(screenName);
+    saveTabs();
     renderTabsBar();
+    return true;
   }
 
   function triggerQuickNewTx(txType = 'ANY') {
@@ -253,13 +269,15 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
-    loadSavedTabs();
+    try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
     bindGlobalShortcuts();
     renderTabsBar();
   });
 
   window.WorkspacePro = {
     registerOpenTab,
+    configureSession,
+    resetSession,
     openShortcutsModal,
     triggerQuickNewTx,
   };
