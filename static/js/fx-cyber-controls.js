@@ -22,7 +22,9 @@
   };
 
   function injectSidebarIcons(root) {
-    const navButtons = document.querySelectorAll('.sidebar .nav-item[data-screen]');
+    if (!root || !root.querySelectorAll) return;
+    const navButtons = Array.from(root.querySelectorAll('.sidebar .nav-item[data-screen]'));
+    if (root.matches?.('.sidebar .nav-item[data-screen]')) navButtons.unshift(root);
     navButtons.forEach((btn) => {
       if (btn.dataset.fxIconized) return;
       btn.dataset.fxIconized = '1';
@@ -41,36 +43,19 @@
     });
   }
 
-  // Subtle Magnetic Pull on Primary & Danger Buttons
-  if (!prefersReduced) {
-    document.addEventListener('pointermove', (e) => {
-      const btn = e.target.closest && e.target.closest('.btn-primary, .btn-danger');
-      document.querySelectorAll('.fx-mag-active').forEach((el) => {
-        if (el !== btn) {
-          el.classList.remove('fx-mag-active');
-          el.style.transform = '';
-        }
-      });
-      if (!btn || btn.disabled) return;
-      const r = btn.getBoundingClientRect();
-      const dx = ((e.clientX - r.left) / r.width - 0.5) * 7;
-      const dy = ((e.clientY - r.top) / r.height - 0.5) * 5;
-      btn.classList.add('fx-mag-active');
-      btn.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
-    }, { passive: true });
-  }
-
+  // Keep action targets stationary; keyboard and pointer hit areas must not move.
   function initCyberControls() {
     injectSidebarIcons(document.body);
     if (!window.MutationObserver) return;
+    const sidebar = document.querySelector('.sidebar');
+    if (!sidebar) return;
     const obs = new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        for (const node of m.addedNodes) {
-          if (node.nodeType === 1) injectSidebarIcons(node);
-        }
-      }
+      if (!mutations.some(m => Array.from(m.addedNodes).some(n => n.nodeType === 1 && (n.matches('.nav-item[data-screen]') || n.querySelector('.nav-item[data-screen]'))))) return;
+      injectSidebarIcons(sidebar);
     });
-    obs.observe(document.body, { childList: true, subtree: true });
+    obs.observe(sidebar, { childList: true, subtree: true });
+    window.addEventListener('pagehide', () => obs.disconnect());
+    window.addEventListener('pageshow', () => { injectSidebarIcons(sidebar); obs.observe(sidebar,{childList:true,subtree:true}); });
   }
 
   if (document.readyState === 'loading') {
