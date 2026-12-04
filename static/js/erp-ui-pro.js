@@ -151,6 +151,72 @@
     return value;
   }
 
+  // Paste preview only. Exact codes, explicit default unit, no POST or implicit posting.
+  function parseInvoicePaste(raw, items, units, unitOf) {
+    const text = String(raw ?? '');
+    if (text.length > 65536) return {rows:[],errors:['النص أكبر من الحد المسموح.']};
+    const lines = text.replace(/\r\n?/g,'\n').split('\n');
+    while (lines.length && lines[lines.length-1] === '') lines.pop();
+    if (!lines.length || lines.length > 100) return {rows:[],errors:['ألصق من 1 إلى 100 سطر دون عنوان.']};
+    const byCode = new Map();
+    for (const item of items) {
+      const code=String(item.item_code ?? '').trim();
+      if (!code) continue;
+      if (!byCode.has(code)) byCode.set(code,[]);
+      byCode.get(code).push(item);
+    }
+    const byUnit = new Map(units.map(u=>[String(u.unit_id),u]));
+    const rows=[], errors=[];
+    lines.forEach((line,index)=>{
+      const fields=line.split('\t');
+      if(fields.length!==3) {errors.push('السطر '+(index+1)+': يلزم 3 أعمدة (الكود، الكمية، السعر).');return;}
+      const [code,qtyRaw,priceRaw]=fields;
+      const matches=byCode.get(code.trim()) || [];
+      const qty=parseFinancialDecimal(qtyRaw,3,0.001), price=parseFinancialDecimal(priceRaw,4,0);
+      if(matches.length!==1 || qty===null || price===null || !Number.isSafeInteger(Math.round(qty*1000)) || !Number.isSafeInteger(Math.round(price*10000))) {
+        errors.push('السطر '+(index+1)+': كود غير فريد أو كمية/سعر غير صالح.');return;
+      }
+      const item=matches[0], unit=byUnit.get(String(unitOf(item) ?? ''));
+      if(!unit) {errors.push('السطر '+(index+1)+': الوحدة الافتراضية غير متاحة.');return;}
+      rows.push({item,unit,qty,price});
+    });
+    return {rows,errors};
+  }
+
+  function attachInvoicePaste({button,root,items,units,unitOf,addRows,canApply}) {
+    if (!button) return;
+    button.addEventListener('click',()=>{
+      if(!root.isConnected || !root.classList.contains('open')) return;
+      const modal = openGlassModal({title:'لصق أسطر من Excel — مسودة فقط',widthPx:760,bodyHtml:
+        '<p>ألصق ثلاثة أعمدة مفصولة بعلامة Tab: كود الصنف، الكمية، السعر بعملة المستند. دون عنوان؛ الحد 100 سطر. ستُعرض الوحدة الافتراضية قبل الإضافة.</p>'+
+        '<textarea class="input" data-paste-source rows="6" style="width:100%" aria-label="أسطر Excel"></textarea>'+
+        '<div role="status" data-paste-status></div><div class="table-wrap"><table><thead><tr><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>السعر</th></tr></thead><tbody data-paste-preview></tbody></table></div>'+
+        '<div class="toolbar"><button type="button" class="btn" data-paste-check>معاينة وتحقق</button><button type="button" class="btn btn-primary" data-paste-apply disabled>إضافة إلى المسودة</button><button type="button" class="btn erp-m-close">إلغاء</button></div>'});
+      const bd=modal.bd, input=bd.querySelector('[data-paste-source]'), preview=bd.querySelector('[data-paste-preview]'), status=bd.querySelector('[data-paste-status]'), apply=bd.querySelector('[data-paste-apply]');
+      let checked=null, checkedText=null;
+      input.addEventListener('input',()=>{checked=null;apply.disabled=true;preview.replaceChildren();status.textContent='أعد المعاينة بعد التعديل.';});
+      bd.querySelector('[data-paste-check]').addEventListener('click',()=>{
+        checkedText=input.value;checked=parseInvoicePaste(checkedText,items,units,unitOf);preview.replaceChildren();
+        for(const row of checked.rows) {
+          const tr=document.createElement('tr');
+          for(const v of [String(row.item.item_code)+' — '+String(row.item.item_name),row.unit.unit_name,row.qty,row.price]){
+            const td=document.createElement('td');td.textContent=String(v);tr.appendChild(td);
+          }
+          preview.appendChild(tr);
+        }
+        status.textContent=checked.errors.length ? checked.errors.join(' | ') : 'عدد الأسطر الصالحة: '+checked.rows.length+' — لن يتم الترحيل تلقائياً.';
+        apply.disabled=!!checked.errors.length || !checked.rows.length;
+      });
+      apply.addEventListener('click',()=>{
+        if(apply.disabled || !checked || checkedText!==input.value || checked.errors.length || !root.isConnected || !root.classList.contains('open')) return;
+        if(canApply && !canApply()){status.textContent='أكمل إعداد العملة وسعر الصرف أولاً.';return;}
+        apply.disabled=true;
+        try {addRows(checked.rows);modal.close();}
+        catch(err){status.textContent=String(err.message || 'تعذر الإضافة؛ راجع المسودة.');}
+      });
+    });
+  }
+
   function clearFieldWarn(el) {
     if (!el) return;
     el.classList.remove('erp-field-warn');
@@ -1077,6 +1143,8 @@
     normalizeDigits,
     parseFinancialDecimal,
     requireFinancialDecimal,
+    parseInvoicePaste,
+    attachInvoicePaste,
     attachDigitNormalizer,
     setFieldError,
     clearFieldError,
