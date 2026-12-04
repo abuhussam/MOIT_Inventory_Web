@@ -858,6 +858,7 @@
     let itemsList = itRes.items || [];
     const defaultUnitId = (unRes.items && unRes.items[0]) ? unRes.items[0].unit_id : 1;
     let cart = [];
+    let confirmedPosInvoiceId = null;
     let filterText = '';
 
     let requestId = window.newPostingId();
@@ -989,21 +990,28 @@
       container.querySelectorAll('.pos-c-qty').forEach((inp) => inp.addEventListener('change', (e) => { cart[Number(inp.dataset.idx)].qty = Math.max(0.001, Number(e.target.value || 1)); renderPos(); }));
       container.querySelectorAll('.pos-c-pr').forEach((inp) => inp.addEventListener('change', (e) => { cart[Number(inp.dataset.idx)].price = Math.max(0, Number(e.target.value || 0)); renderPos(); }));
       container.querySelectorAll('.pos-c-rm').forEach((b) => b.addEventListener('click', () => { cart.splice(Number(b.dataset.idx), 1); renderPos(); }));
-      const posPrBtn = document.getElementById('posPrint80Btn');
+      const posPrBtn = container.querySelector('#posPrint80Btn');
       if (posPrBtn) {
-        posPrBtn.addEventListener('click', () => {
-          if (!cart.length) { toast('السلة فارغة — أضف أصنافاً لطباعة الإيصال.', 'error'); return; }
-          const cusSel = document.getElementById('posCus');
-          const cusName = cusSel && cusSel.options[cusSel.selectedIndex] ? cusSel.options[cusSel.selectedIndex].textContent : '';
-          if (window.ErpPrintPro) {
+        posPrBtn.disabled = !confirmedPosInvoiceId;
+        posPrBtn.title = 'طباعة آخر فاتورة مؤكدة من الخادم';
+        posPrBtn.addEventListener('click', async () => {
+          if (!confirmedPosInvoiceId || posPrBtn.disabled) return;
+          posPrBtn.disabled = true;
+          try {
+            const inv = await apiFetch(`/api/sales/invoices/${confirmedPosInvoiceId}`);
+            if (!posPrBtn.isConnected || !inv.invoice_no || inv.status !== 'POSTED' ||
+                !Array.isArray(inv.lines) || !inv.lines.length || inv.net_total_base == null ||
+                !inv.payment_type || !inv.invoice_date || !window.ErpPrintPro) {
+              throw new Error('لا تتوفر بيانات فاتورة مرحلة قابلة للطباعة.');
+            }
             window.ErpPrintPro.printPosReceipt80mm({
-              invoiceNo: 'POS-' + new Date().toISOString().slice(11, 19).replace(/:/g, ''),
-              customerName: cusName,
-              paymentLabel: 'نقدي / كاشير',
-              items: cart,
-              total: subtotal,
+              invoiceNo: inv.invoice_no, date: inv.invoice_date,
+              customerName: inv.customer_name, paymentLabel: inv.payment_type_ar || inv.payment_type,
+              items: inv.lines.map(ln => ({ item_name: ln.item_name, qty: ln.quantity, price: ln.unit_price_foreign, lineTotal: ln.line_total_base })),
+              total: inv.net_total_base,
             });
-          }
+          } catch (err) { toast(arErr(err, 'تعذرت طباعة الفاتورة المؤكدة.'), 'error'); }
+          finally { posPrBtn.disabled = false; }
         });
       }
       document.getElementById('posClear').addEventListener('click', () => { cart = []; renderPos(); });
@@ -1024,6 +1032,7 @@
               lines: cart.map((c) => ({ item_id: c.item_id, unit_id: c.unit_id, quantity: c.qty, unit_price_foreign: c.price })),
             }),
           });
+          confirmedPosInvoiceId = resp.invoice?.invoice_id || null;
           toast(`تم إصدار فاتورة البيع السريع ${resp.invoice ? resp.invoice.invoice_no : ''} بنجاح.`, 'success');
           requestId = window.newPostingId();
           cart = [];
