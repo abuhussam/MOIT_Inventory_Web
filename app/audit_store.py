@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import math
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .validators import validate_date_range
@@ -67,10 +67,13 @@ class AuditService:
         date_to: str = "",
         search: str = "",
         page: int = 1,
-        page_size: int = 50,
+        page_size: Optional[int] = 50,
     ) -> Dict[str, Any]:
         page = max(1, int(page))
-        page_size = max(1, min(500, int(page_size)))
+        complete = page_size is None
+        page_size = None if complete else max(1, min(500, int(page_size)))
+        if complete:
+            page = 1
         ent_f = entity_name.strip()
         act_f = action_type.strip()
         usr_f = performed_by.strip()
@@ -129,9 +132,8 @@ class AuditService:
                 "deletes": sum(1 for x in matched if x["action_category"] == "delete"),
                 "auth": sum(1 for x in matched if x["action_category"] == "auth"),
             }
-            total_pages = max(1, math.ceil(total / page_size))
-            start_i = (page - 1) * page_size
-            rows = matched[start_i : start_i + page_size]
+            total_pages = 1 if complete else max(1, math.ceil(total / page_size))
+            rows = matched if complete else matched[(page - 1) * page_size:page * page_size]
             return {
                 "ok": True,
                 "rows": rows,
@@ -168,7 +170,25 @@ class AuditService:
             params.extend([like, like, like, like])
 
         where_sql = " AND ".join(where_clauses)
-        offset = (page - 1) * page_size
+        offset = 0 if complete else (page - 1) * page_size
+
+        # Complete output uses one ordered result set. Its count and categories
+        # are derived from exactly the rows returned, not a separate page/count.
+        if complete:
+            with sql_store._connect() as conn:
+                cur = conn.cursor()
+                cur.execute(f"""SELECT AuditId, EntityName, EntityId, ActionType,
+                    ISNULL(ActionDescription, N''), ISNULL(PerformedByName, N'النظام'),
+                    CONVERT(NVARCHAR(19), PerformedAt, 120)
+                    FROM dbo.vw_AuditLogDetailed WHERE {where_sql}
+                    ORDER BY AuditId DESC;""", params)
+                rows = [self._audit_row(r) for r in cur.fetchall()]
+            kpis = {"total": len(rows), "creates": 0, "updates": 0, "deletes": 0, "auth": 0}
+            for row in rows:
+                category = row["action_category"]
+                kpis[{"create":"creates", "update":"updates", "delete":"deletes", "auth":"auth"}[category]] += 1
+            return {"ok": True, "rows": rows, "total_count": len(rows), "page": 1,
+                    "page_size": None, "total_pages": 1, "kpis": kpis}
 
         with sql_store._connect() as conn:
             cur = conn.cursor()
@@ -207,19 +227,7 @@ class AuditService:
                 """,
                 [*params, offset, page_size],
             )
-            rows = [
-                {
-                    "audit_id": int(r[0]),
-                    "entity_name": str(r[1]),
-                    "entity_id": int(r[2]) if r[2] is not None else None,
-                    "action_type": str(r[3]),
-                    "action_category": _classify_action(str(r[3])),
-                    "description": str(r[4]),
-                    "performed_by": str(r[5]),
-                    "performed_at": str(r[6]),
-                }
-                for r in cur.fetchall()
-            ]
+            rows = [self._audit_row(r) for r in cur.fetchall()]
 
         total_pages = max(1, math.ceil(total / page_size))
         return {
@@ -231,6 +239,13 @@ class AuditService:
             "total_pages": total_pages,
             "kpis": kpis,
         }
+
+    @staticmethod
+    def _audit_row(r):
+        return {"audit_id": int(r[0]), "entity_name": str(r[1]),
+                "entity_id": int(r[2]) if r[2] is not None else None,
+                "action_type": str(r[3]), "action_category": _classify_action(str(r[3])),
+                "description": str(r[4]), "performed_by": str(r[5]), "performed_at": str(r[6])}
 
     def export_audit_excel(self, rows: List[Dict[str, Any]], filters_summary: str = "") -> bytes:
         from openpyxl import Workbook

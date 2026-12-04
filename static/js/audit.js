@@ -11,8 +11,8 @@
     auth: { label: 'دخول / أمان', cls: 'pill-phase' },
   };
 
-  function printAuditA4(rows, filtersText, escapeHtml) {
-    const win = window.open('', '_blank', 'width=1000,height=740');
+  function printAuditA4(rows, filtersText, escapeHtml, targetWindow) {
+    const win = targetWindow || window.open('', '_blank', 'width=1000,height=740');
     if (!win) { if (window.showToast) window.showToast('يرجى السماح بالنوافذ المنبثقة للطباعة.', 'error'); return; }
     const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const qrPayload = `INV-SYS|AUDIT|ROWS:${rows.length}|AT:${nowStr}`;
@@ -42,6 +42,7 @@
         table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px;}
         th,td{border:1px solid #94A3B8;padding:6px 8px;text-align:right;}
         th{background:#F1F5F9;font-weight:700;}
+        thead{display:table-header-group;}
         @media print { .no-print{display:none;} }
       </style></head><body>
       <div class="no-print" style="margin-bottom:12px;"><button onclick="window.print()" style="padding:8px 18px;font-weight:bold;cursor:pointer;">طباعة سجل التدقيق (A4)</button></div>
@@ -90,7 +91,7 @@
             <div class="section-sub">استعلام مباشر من <code>dbo.vw_AuditLogDetailed</code> مع فلاتر متعددة وتصدير Excel RTL</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button id="auditPrintBtn" type="button" class="btn">🖨️ طباعة A4 + QR</button>
+            ${(item && item.can_print === false) ? '' : '<button id="auditPrintBtn" type="button" class="btn">🖨️ طباعة A4 + QR</button>'}
             ${(item && item.can_print === false) ? '' : '<button id="auditExcelBtn" type="button" class="btn btn-primary">📊 تصدير Excel</button>'}
           </div>
         </div>
@@ -137,6 +138,10 @@
       </div>
     `;
 
+    const screenRoot = container.querySelector('#auditKpiGrid');
+    const alive = () => screenRoot.isConnected && container.contains(screenRoot);
+    let loadVersion = 0;
+
     function buildQueryParams() {
       const p = new URLSearchParams();
       if (state.entity_name) p.set('entity_name', state.entity_name);
@@ -153,6 +158,7 @@
     async function loadFilters() {
       try {
         const f = await apiFetch('/api/audit/filters');
+        if (!alive()) return;
         const fill = (id, list, allLabel) => {
           const sel = container.querySelector(id);
           if (!sel) return;
@@ -166,12 +172,16 @@
     }
 
     async function loadLogs() {
+      if (!alive()) return;
+      const version = ++loadVersion;
       const tbody = container.querySelector('#auditTableBody');
+      const isCurrent = () => alive() && version === loadVersion && container.contains(tbody);
       tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">جاري الاستعلام...</td></tr>';
       try {
         const _df = document.getElementById('afFrom')?.value || '', _dt = document.getElementById('afTo')?.value || '';
       if (window.validateDateRangeUI && !window.validateDateRangeUI(_df, _dt)) return;
       const res = await apiFetch(`/api/audit/logs?${buildQueryParams()}`);
+        if (!isCurrent()) return;
         state.lastRows = res.rows || [];
         const k = res.kpis || {};
         container.querySelector('#akTotal').textContent = (k.total ?? 0).toLocaleString('ar-EG');
@@ -210,6 +220,7 @@
             `صفحة ${res.page} من ${res.total_pages} — إجمالي السجلات: ${res.total_count}`;
         }
       } catch (err) {
+        if (!isCurrent()) return;
         tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--rose);padding:24px;">${escapeHtml(err.message)}</td></tr>`;
       }
     }
@@ -258,11 +269,36 @@
       if (window.showToast) window.showToast('جاري تنزيل سجل التدقيق بصيغة Excel...');
     });
 
-    container.querySelector('#auditPrintBtn').addEventListener('click', () => {
-      const fDesc = [state.entity_name, state.action_type, state.performed_by, state.date_from, state.date_to]
-        .filter(Boolean)
-        .join(' | ');
-      printAuditA4(state.lastRows, fDesc, escapeHtml);
+    const printBtn = container.querySelector('#auditPrintBtn');
+    if (printBtn) printBtn.addEventListener('click', async () => {
+      if (!alive() || printBtn.disabled) return;
+      readInputs();
+      if (window.validateDateRangeUI && !window.validateDateRangeUI(state.date_from, state.date_to)) return;
+      const fDesc = [state.entity_name, state.action_type, state.performed_by, state.date_from, state.date_to, state.search]
+        .filter(Boolean).join(' | ');
+      const qs = new URLSearchParams(buildQueryParams());
+      qs.set('complete','true');
+      const win = window.open('', '_blank', 'width=1000,height=740');
+      if (!win) { if (window.showToast) window.showToast('يرجى السماح بالنوافذ المنبثقة للطباعة.', 'error'); return; }
+      printBtn.disabled = true;
+      const oldText = printBtn.textContent;
+      printBtn.textContent = 'جاري إعداد سجل التدقيق...';
+      win.document.write('<html lang="ar" dir="rtl"><body>جاري إعداد سجل التدقيق الكامل...</body></html>');
+      win.document.close();
+      try {
+        const result = await apiFetch('/api/audit/logs?' + qs.toString());
+        if (!Array.isArray(result.rows) || result.total_count !== result.rows.length) throw new Error('لم تكتمل سجلات التدقيق. لم تتم الطباعة.');
+        if (!win.closed) {
+          win.document.open();
+          printAuditA4(result.rows, fDesc, escapeHtml, win);
+        }
+      } catch (err) {
+        if (!win.closed) win.close();
+        if (window.showToast) window.showToast(err.message || 'تعذر إعداد سجل التدقيق.', 'error');
+      } finally {
+        printBtn.disabled = false;
+        printBtn.textContent = oldText;
+      }
     });
 
     await loadFilters();

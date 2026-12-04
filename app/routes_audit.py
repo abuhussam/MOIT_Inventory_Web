@@ -36,9 +36,12 @@ def build_audit_router(svc: AuditService, get_current_session: Callable) -> APIR
         search: str = Query(default=""),
         page: int = Query(default=1, ge=1),
         page_size: int = Query(default=50, ge=1, le=500),
+        complete: bool = False,
         session=Depends(get_current_session),
     ) -> Dict[str, Any]:
         _enforce_audit_view(session.permissions)
+        if complete and not has_permission(session.permissions, "AuditLog", "print"):
+            raise HTTPException(status_code=403, detail="ليس لديك صلاحية طباعة سجل التدقيق الكامل.")
         try:
             return svc.list_audit_logs(
                 entity_name=entity_name,
@@ -47,8 +50,8 @@ def build_audit_router(svc: AuditService, get_current_session: Callable) -> APIR
                 date_from=date_from,
                 date_to=date_to,
                 search=search,
-                page=page,
-                page_size=page_size,
+                page=1 if complete else page,
+                page_size=None if complete else page_size,
             )
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
@@ -78,7 +81,7 @@ def build_audit_router(svc: AuditService, get_current_session: Callable) -> APIR
                 date_to=date_to,
                 search=search,
                 page=1,
-                page_size=500,
+                page_size=None,
             )
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
