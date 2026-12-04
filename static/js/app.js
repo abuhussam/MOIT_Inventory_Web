@@ -557,7 +557,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.SalesUI.render(item, masterView, { apiFetch, escapeHtml });
+    window.SalesUI.render(item, masterView, { apiFetch, escapeHtml, actorId: state.user && state.user.user_id });
     return;
   }
   if (window.FinReportsUI && window.FinReportsUI.canHandle(item.screen_name)) {
