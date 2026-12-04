@@ -476,9 +476,29 @@ class ReportsService:
             raise ValueError("يجب تحديد الصنف.")
         # Match the historical procedure's NULL/0 global scope.
         sid = store_id or None
-        populate = """
+        # ODBC parameterized batches can execute in a nested prepared scope.
+        # Create local temp objects in a parameter-free outer-session batch
+        # before any parameterized INSERT. SELECT INTO inside sp_prepexec
+        # can otherwise leave no table visible to the next cursor.execute.
+        create = """
             SET NOCOUNT ON;
+            CREATE TABLE #MovementBase (
+                TransId INT NOT NULL, LineId INT NOT NULL, TransDate DATE NOT NULL,
+                TransNo NVARCHAR(50), TransType NVARCHAR(20), FromStoreId INT, ToStoreId INT,
+                OrderedBy NVARCHAR(200), Notes NVARCHAR(MAX),
+                InQuantity DECIMAL(18,3), OutQuantity DECIMAL(18,3),
+                DeltaQuantity DECIMAL(18,3), BeforePeriod BIT NOT NULL
+            );
+            CREATE TABLE #MovementPage (
+                TransId INT NOT NULL, LineId INT NOT NULL, TransDate DATE NOT NULL,
+                RunningBalance DECIMAL(18,3)
+            );
+        """
+        populate = """
             DECLARE @ItemId INT=?, @StoreId INT=?, @DateFrom DATE=?, @DateTo DATE=?;
+            INSERT INTO #MovementBase
+                (TransId,LineId,TransDate,TransNo,TransType,FromStoreId,ToStoreId,OrderedBy,Notes,
+                 InQuantity,OutQuantity,DeltaQuantity,BeforePeriod)
             SELECT T.TransId, TL.LineId, T.TransDate, T.TransNo, T.TransType,
                    T.FromStoreId, T.ToStoreId, T.OrderedBy,
                    CASE WHEN T.TransDate>=@DateFrom THEN T.Notes END AS Notes,
@@ -497,7 +517,6 @@ class ReportsService:
                        WHEN T.TransType=N'TRANSFER' AND @StoreId>0 AND T.FromStoreId=@StoreId THEN -TL.BaseQuantity
                        ELSE 0 END AS decimal(18,3)) AS DeltaQuantity,
                    CAST(CASE WHEN T.TransDate<@DateFrom THEN 1 ELSE 0 END AS bit) AS BeforePeriod
-            INTO #MovementBase
             FROM dbo.TransactionLines TL
             JOIN dbo.Transactions T ON T.TransId=TL.TransId
             JOIN dbo.Items I ON I.ItemId=TL.ItemId
@@ -522,7 +541,8 @@ class ReportsService:
                         AS decimal(18,3)) AS RunningBalance
                 FROM #MovementBase WHERE BeforePeriod=0
             )
-            SELECT TransId,LineId,TransDate,RunningBalance INTO #MovementPage FROM Running
+            INSERT INTO #MovementPage (TransId,LineId,TransDate,RunningBalance)
+            SELECT TransId,LineId,TransDate,RunningBalance FROM Running
             ORDER BY """ + order + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY;"
         decorate = """
             DECLARE @StoreId INT=?;
@@ -545,6 +565,7 @@ class ReportsService:
         with self.store._connect() as conn:
             cur=conn.cursor()
             try:
+                cur.execute(create)
                 cur.execute(populate,(item_id,sid,date_from,date_to))
                 cur.execute(totals)
                 total,opening,closing=cur.fetchone()
