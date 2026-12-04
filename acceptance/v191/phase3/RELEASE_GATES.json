@@ -1,0 +1,68 @@
+{
+  "decision": "NO-GO",
+  "scope": "preliminary phase 3 preparation; not final release authorization",
+  "latest_verified_full_ci": {
+    "sha": "2dec81de069ac534c7c7230cd3ed5de25c27a015",
+    "run": 47235628016
+  },
+  "last_completed_run": {
+    "sha": "8b177a9a6c9de1bacda6836e376375a2512ebdf6",
+    "run": 47261658161,
+    "regression": "PASS",
+    "navigation": "PASS",
+    "sql": "FAIL"
+  },
+  "candidate_status": "NOT_RUN at time of authoring; bind results to actual HEAD SHA after CI",
+  "gates": {
+    "phase2_critical_closure": {
+      "status": "BLOCKED",
+      "reason": "new recovery and browser corrective tests pending; full draft/permissions scope not closed"
+    },
+    "regression": {
+      "status": "NOT_RUN"
+    },
+    "browser": {
+      "status": "NOT_RUN",
+      "reason": "full control matrix and all roles not yet certified"
+    },
+    "sql2022_compat120": {
+      "status": "NOT_RUN"
+    },
+    "sql2014_express": {
+      "status": "BLOCKED",
+      "reason": "target Windows SQL Server 2014 Express not connected"
+    },
+    "mixed_workloads": {
+      "status": "NOT_RUN",
+      "reason": "new 1/5/10/20-session small synthetic workloads; 1k/10k/100k scale and soak remain open"
+    },
+    "populated_restore": {
+      "status": "NOT_RUN",
+      "reason": "new snapshot/attachment/DBCC test; actual SQL2014 and RTO/RPO still required"
+    },
+    "historical_upgrade": {
+      "status": "BLOCKED",
+      "reason": "synthetic historical marker lab exists; populated representative historical database required"
+    },
+    "financial_reconciliation": {
+      "status": "BLOCKED",
+      "reason": "scoped suites exist; full financial combinations and failure matrix not certified"
+    },
+    "security": {
+      "status": "BLOCKED",
+      "reason": "full role/control/security scan not complete"
+    },
+    "performance": {
+      "status": "BLOCKED",
+      "reason": "matched before/after baseline, scale, memory and connections missing"
+    },
+    "distribution": {
+      "status": "NOT_RUN",
+      "reason": "no approved package, install/unzip test or complete supply-chain evidence"
+    },
+    "release": {
+      "status": "BLOCKED",
+      "reason": "mandatory gates open; no merge or production deployment"
+    }
+  }
+}
