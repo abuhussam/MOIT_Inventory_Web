@@ -464,8 +464,14 @@
   }
 
   let activeViewController = null;
-  function selectScreen(item, record = null) {
-    if (window.WorkspacePro && !window.WorkspacePro.registerOpenTab(item.screen_name, item.title_ar)) return;
+  function selectScreen(item, record = null, discardConfirmed = false) {
+    const previous = document.getElementById('masterView');
+    if (!discardConfirmed && previous?.dataset.posDirty === '1') {
+      if (typeof window.openGlassConfirmModal !== 'function') return false;
+      return window.openGlassConfirmModal('توجد سلة بيع غير محفوظة. هل تريد تجاهلها والانتقال؟', 'تجاهل والانتقال')
+        .then(ok => ok === true ? selectScreen(item, record, true) : false);
+    }
+    if (window.WorkspacePro && !window.WorkspacePro.registerOpenTab(item.screen_name, item.title_ar)) return false;
     if (activeViewController) activeViewController.abort();
     const viewController = new AbortController();
     activeViewController = viewController;
@@ -1199,7 +1205,8 @@
       window.moitNavigateToScreen = function (screenName, opts = {}) {
         if (opts && opts.tab) window.__moitPendingReportTab = opts.tab;
         const found = state.flatNav.find((x) => x.screen_name === screenName);
-        if (found) selectScreen(found);
+        if (found) return selectScreen(found);
+        return false;
       };
       const fullAuditBtn = document.getElementById('openFullAuditBtn');
       
