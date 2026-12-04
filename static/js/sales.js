@@ -930,6 +930,7 @@
     }
     let unbindPosShortcuts = null;
     function renderPos() {
+      container.dataset.posDirty = cart.length ? '1' : '0';
       if (unbindPosShortcuts) { unbindPosShortcuts(); unbindPosShortcuts = null; }
       const prevStore = container.querySelector('#posStore')?.value;
       const prevCustomer = container.querySelector('#posCus')?.value;
