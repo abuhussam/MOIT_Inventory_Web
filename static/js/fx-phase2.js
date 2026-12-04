@@ -198,7 +198,7 @@
     requestAnimationFrame(step);
   }
 
-  function showDigitalSeal(label = 'تم الاعتماد والحفظ الرقمي') {
+  function showDigitalSeal(label = 'اكتملت العملية') {
     let seal = document.getElementById('fxDigitalSeal');
     if (seal) seal.remove();
     seal = document.createElement('div');
@@ -211,7 +211,7 @@
       </svg>
       <div>
         <div style="font-weight:700;font-size:13.5px;color:var(--text);">${label}</div>
-        <div style="font-size:11.5px;color:var(--emerald);">توقيع خادم المخازن والأرشفة ✓</div>
+        <div style="font-size:11.5px;color:var(--emerald);">إشعار العملية</div>
       </div>`;
     document.body.appendChild(seal);
     setTimeout(() => {
@@ -226,49 +226,17 @@
     showDigitalSeal(label || 'تم الاعتماد والحفظ الرقمي');
   };
 
-  // Intercept successful mutating API calls (POST / PUT) to trigger Digital Seal + Sparks automatically
-  const origFetch = window.fetch.bind(window);
-  window.fetch = async function (input, init) {
-    const res = await origFetch(input, init);
-    try {
-      const url = typeof input === 'string' ? input : (input && input.url) || '';
-      const method = ((init && init.method) || 'GET').toUpperCase();
-      if (res.ok && (method === 'POST' || method === 'PUT') && url.includes('/api/') && !url.includes('/api/auth/login') && !url.includes('/api/auth/logout') && !url.includes('/unlock')) {
-        window.fxCelebrateSave();
-      }
-    } catch (_) {}
-    return res;
-  };
+  // Success effects are explicit UI calls; HTTP success is not financial approval.
 
   // ---------------- 5. ANIMATED TELEMETRY KPI COUNTERS ----------------
   function animateKpiValue(el) {
     if (prefersReduced || !el) return;
-    const rawText = (el.textContent || '').trim();
-    const cleaned = rawText.replace(/,/g, '');
-    if (!/^\d+(\.\d+)?$/.test(cleaned)) return;
-    const target = parseFloat(cleaned);
-    if (el.dataset.fxCountedVal === cleaned) return;
-    el.dataset.fxCountedVal = cleaned;
-
-    const decimals = cleaned.includes('.') ? cleaned.split('.')[1].length : 0;
-    const duration = 520;
-    const start = performance.now();
-
-    function tick(now) {
-      const p = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - p, 3);
-      const cur = target * eased;
-      el.textContent = decimals > 0
-        ? cur.toFixed(decimals)
-        : Math.round(cur).toLocaleString('en-US');
-      if (p < 1) requestAnimationFrame(tick);
-      else {
-        el.textContent = decimals > 0 ? target.toFixed(decimals) : target.toLocaleString('en-US');
-        el.classList.add('fx-kpi-pop');
-        setTimeout(() => el.classList.remove('fx-kpi-pop'), 420);
-      }
-    }
-    requestAnimationFrame(tick);
+    const value = (el.textContent || '').trim();
+    if (el.dataset.fxCountedVal === value) return;
+    el.dataset.fxCountedVal = value;
+    // Never rewrite the authoritative text with intermediate numeric values.
+    el.classList.add('fx-kpi-pop');
+    setTimeout(() => el.classList.remove('fx-kpi-pop'), 420);
   }
 
   function scanPhase2(root) {
