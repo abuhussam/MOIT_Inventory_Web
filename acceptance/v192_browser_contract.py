@@ -110,5 +110,29 @@ with sync_playwright() as p:
         assert page.locator('.pos-c-qty').count() == 0
         assert page.evaluate('window.postCalls') == 0
         results.append({'browser':name,'case':'UX-0019/0022 actual POS invalid values and confirmed clear','status':'PASS'})
+        # Actual shared paste preview UI, deliberately no backend writes.
+        page.reload()
+        page.set_content('<main id="masterView"></main>')
+        page.add_script_tag(content=source('erp-ui-pro.js'))
+        page.evaluate("""() => {
+          window.applied=[];
+          const root=GlassModalPro.open({title:'Invoice fixture',bodyHtml:'<button type="button" id="pasteBtn">Paste</button>'}).bd;
+          ErpInputPro.attachInvoicePaste({button:root.querySelector('#pasteBtn'),root,
+            items:[{item_id:1,item_code:'001',item_name:'Fixture',base_unit_id:7}],
+            units:[{unit_id:7,unit_name:'Unit'}],unitOf:x=>x.base_unit_id,
+            addRows:rows=>window.applied=rows.map(r=>[r.item.item_code,r.qty,r.price])});
+        }""")
+        page.locator('#pasteBtn').click()
+        page.locator('[data-paste-source]').fill('001\t1\t')
+        page.locator('[data-paste-check]').click()
+        assert page.locator('[data-paste-apply]').is_disabled()
+        page.locator('[data-paste-source]').fill('\n'.join(['001\t1.125\t12.3456']*100))
+        page.locator('[data-paste-check]').click()
+        assert page.locator('[data-paste-preview] tr').count()==100
+        assert page.evaluate('window.applied.length')==0
+        page.locator('[data-paste-apply]').click()
+        assert page.evaluate('window.applied.length')==100
+        assert page.evaluate('window.applied[99]')==['001',1.125,12.3456]
+        results.append({'browser':name,'case':'actual paste preview and 100-row draft callback','status':'PASS'})
         browser.close()
 print(json.dumps(results, ensure_ascii=False, indent=2))
