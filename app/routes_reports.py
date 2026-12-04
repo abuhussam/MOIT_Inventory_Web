@@ -50,9 +50,12 @@ def build_reports_router(reports_svc: ReportsService, get_current_session: Calla
         entity_id: Optional[int] = Query(default=None),
         page: int = Query(default=1, ge=1),
         page_size: int = Query(default=50, ge=1, le=10000),
+        complete: bool = False,
         session=Depends(get_current_session),
     ):
         enforce_permission(session.permissions, "Reports", "view")
+        if complete:
+            enforce_permission(session.permissions, "Reports", "print")
         if oil_only or vehicle_id or driver_id or sector_id or director_id or entity_id:
             enforce_permission(session.permissions, "TransactionReportsAdvanced", "view")
         df = date_from or dt.date.today().replace(day=1).isoformat()
@@ -60,7 +63,7 @@ def build_reports_router(reports_svc: ReportsService, get_current_session: Calla
         return reports_svc.report_transactions_summary(
             df, d_to, trans_type, store_id, oil_only,
             vehicle_id=vehicle_id, driver_id=driver_id, sector_id=sector_id,
-            director_id=director_id, entity_id=entity_id, page=page, page_size=page_size,
+            director_id=director_id, entity_id=entity_id, page=1 if complete else page, page_size=None if complete else page_size,
         )
 
     @router.get("/item-movement")
@@ -71,12 +74,15 @@ def build_reports_router(reports_svc: ReportsService, get_current_session: Calla
         store_id: Optional[int] = Query(default=None),
         page: int = Query(default=1, ge=1),
         page_size: int = Query(default=100, ge=1, le=10000),
+        complete: bool = False,
         session=Depends(get_current_session),
     ):
         enforce_permission(session.permissions, "Reports", "view")
+        if complete:
+            enforce_permission(session.permissions, "Reports", "print")
         df = date_from or dt.date.today().replace(day=1).isoformat()
         d_to = date_to or dt.date.today().isoformat()
-        return reports_svc.report_item_movement(item_id, df, d_to, store_id, page, page_size)
+        return reports_svc.report_item_movement(item_id, df, d_to, store_id, 1 if complete else page, None if complete else page_size)
 
     @router.get("/vehicle-oil-due")
     def api_vehicle_oil_due(
@@ -150,7 +156,7 @@ def build_reports_router(reports_svc: ReportsService, get_current_session: Calla
                 director_id=director_id,
                 entity_id=entity_id,
                 page=1,
-                page_size=5000,
+                page_size=None,
             )["rows"]
         elif report_name == "ItemMovement":
             if not item_id:
@@ -158,7 +164,7 @@ def build_reports_router(reports_svc: ReportsService, get_current_session: Calla
             df = date_from or dt.date.today().replace(day=1).isoformat()
             d_to = date_to or dt.date.today().isoformat()
             rows = reports_svc.report_item_movement(
-                item_id=item_id, date_from=df, date_to=d_to, store_id=store_id, page=1, page_size=5000
+                item_id=item_id, date_from=df, date_to=d_to, store_id=store_id, page=1, page_size=None
             )["rows"]
         elif report_name == "VehicleOilDue":
             rows = reports_svc.report_vehicle_oil_due(

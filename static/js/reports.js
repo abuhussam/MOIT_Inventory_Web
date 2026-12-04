@@ -33,8 +33,8 @@
     return next;
   }
 
-  function printOfficialReportA4(title, cols, rows, settings, summaryLine, escapeHtml) {
-    const win = window.open('', '_blank', 'width=1060,height=780');
+  function printOfficialReportA4(title, cols, rows, settings, summaryLine, escapeHtml, targetWindow = null) {
+    const win = targetWindow || window.open('', '_blank', 'width=1060,height=780');
     if (!win) { if (window.showToast) window.showToast('يرجى السماح بالنوافذ المنبثقة للطباعة.', 'error'); return; }
     const prefs = getStudioPrefs();
     const h = settings.header || {};
@@ -115,6 +115,34 @@
     const firstDay = today.slice(0, 8) + '01';
     const lookups = await apiFetch('/api/ops/lookups');
     let printSettings = await apiFetch('/api/reports/print-settings');
+
+    // Open synchronously with the click (avoids popup blockers); print only a
+    // complete verified response, never substitute stale visible page rows.
+    async function printComplete(button, url, title, reportName, summary) {
+      if (button.disabled) return;
+      const win = window.open('', '_blank', 'width=1060,height=780');
+      if (!win) { if (window.showToast) window.showToast('يرجى السماح بالنوافذ المنبثقة للطباعة.', 'error'); return; }
+      button.disabled = true;
+      const originalText = button.textContent;
+      button.textContent = 'جاري إعداد التقرير...';
+      win.document.write('<html lang="ar" dir="rtl"><body>جاري إعداد التقرير الكامل...</body></html>');
+      win.document.close();
+      try {
+        const res = await apiFetch(url);
+        if (!Array.isArray(res.rows) || res.total_count !== res.rows.length) {
+          throw new Error('لم تكتمل جميع سجلات التقرير. لم تتم الطباعة.');
+        }
+        if (win.closed) return;
+        win.document.open();
+        printOfficialReportA4(title, getVisibleCols(reportName), res.rows, printSettings, summary(res), escapeHtml, win);
+      } catch (err) {
+        if (!win.closed) win.close();
+        if (window.showToast) window.showToast(err.message || 'تعذّر إعداد التقرير.', 'error');
+      } finally {
+        button.disabled = false;
+        button.textContent = originalText;
+      }
+    }
 
     function getVisibleCols(reportName) {
       const defs = (printSettings.column_definitions || {})[reportName] || [];
@@ -336,9 +364,8 @@
             const sid = document.getElementById('rfStore').value;
             const bf = document.getElementById('rfBal').value;
             const q = document.getElementById('rfSearch').value;
-            const fullRes = await apiFetch(`/api/reports/stock-balances?balance_filter=${bf}&search=${encodeURIComponent(q)}${sid ? '&store_id=' + sid : ''}&page=1&page_size=10000`);
-            const allRows = fullRes.rows || lastRows;
-            printOfficialReportA4('تقرير أرصدة المخازن', getVisibleCols('StockBalances'), allRows, printSettings, `إجمالي السجلات: ${allRows.length}`, escapeHtml);
+            await printComplete(document.getElementById('rfPrint'), `/api/reports/stock-balances?balance_filter=${bf}&search=${encodeURIComponent(q)}${sid ? '&store_id=' + sid : ''}&page=1&page_size=10000`,
+              'تقرير أرصدة المخازن', 'StockBalances', res => `إجمالي السجلات: ${res.total_count}`);
           });
           document.getElementById('rfXlsx').addEventListener('click', () => {
             const sid = document.getElementById('rfStore').value;
@@ -400,8 +427,8 @@
             const df = document.getElementById('tsFrom').value, dt = document.getElementById('tsTo').value;
             if (window.validateDateRangeUI && !window.validateDateRangeUI(df, dt)) return;
             const tt = document.getElementById('tsType').value, sid = document.getElementById('tsStore').value, vid = document.getElementById('tsVeh').value, did = document.getElementById('tsDrv').value, oil = document.getElementById('tsOil').checked;
-            const fullRes = await apiFetch(`/api/reports/transactions-summary?date_from=${df}&date_to=${dt}&trans_type=${tt}${sid ? '&store_id=' + sid : ''}${vid ? '&vehicle_id=' + vid : ''}${did ? '&driver_id=' + did : ''}${oil ? '&oil_only=true' : ''}&page=1&page_size=10000`);
-            printOfficialReportA4('تقرير ملخص الحركات المخزنية', getVisibleCols('TransactionsSummary'), fullRes.rows || lastRows, printSettings, `الفترة: ${df} إلى ${dt}`, escapeHtml);
+            await printComplete(document.getElementById('tsPrint'), `/api/reports/transactions-summary?date_from=${df}&date_to=${dt}&trans_type=${tt}${sid ? '&store_id=' + sid : ''}${vid ? '&vehicle_id=' + vid : ''}${did ? '&driver_id=' + did : ''}${oil ? '&oil_only=true' : ''}&complete=true`,
+              'تقرير ملخص الحركات المخزنية', 'TransactionsSummary', () => `الفترة: ${df} إلى ${dt}`);
           });
           document.getElementById('tsXlsx').addEventListener('click', () => {
             const sid = document.getElementById('tsStore').value, vid = document.getElementById('tsVeh').value, did = document.getElementById('tsDrv').value, oil = document.getElementById('tsOil').checked; window.location.href = `/api/reports/export-excel/TransactionsSummary?date_from=${document.getElementById('tsFrom').value}&date_to=${document.getElementById('tsTo').value}&trans_type=${document.getElementById('tsType').value}${sid ? '&store_id=' + sid : ''}${vid ? '&vehicle_id=' + vid : ''}${did ? '&driver_id=' + did : ''}${oil ? '&oil_only=true' : ''}`;
@@ -455,8 +482,8 @@
           document.getElementById('imPrint').addEventListener('click', async () => {
             const iid = document.getElementById('imItem').value, sid = document.getElementById('imStore').value, df = document.getElementById('imFrom').value, dt = document.getElementById('imTo').value;
             if (window.validateDateRangeUI && !window.validateDateRangeUI(df, dt)) return;
-            const fullRes = await apiFetch(`/api/reports/item-movement?item_id=${iid}&date_from=${df}&date_to=${dt}${sid ? '&store_id=' + sid : ''}&page=1&page_size=10000`);
-            printOfficialReportA4('تقرير حركة الصنف', getVisibleCols('ItemMovement'), fullRes.rows || lastRows, printSettings, `الفترة: ${df} إلى ${dt} | افتتاحي: ${fullRes.opening_balance ?? 0} | ختامي: ${fullRes.closing_balance ?? 0}`, escapeHtml);
+            await printComplete(document.getElementById('imPrint'), `/api/reports/item-movement?item_id=${iid}&date_from=${df}&date_to=${dt}${sid ? '&store_id=' + sid : ''}&complete=true`,
+              'تقرير حركة الصنف', 'ItemMovement', res => `الفترة: ${df} إلى ${dt} | افتتاحي: ${res.opening_balance} | ختامي: ${res.closing_balance}`);
           });
           document.getElementById('imXlsx').addEventListener('click', () => {
             const sid = document.getElementById('imStore').value; window.location.href = `/api/reports/export-excel/ItemMovement?item_id=${document.getElementById('imItem').value}&date_from=${document.getElementById('imFrom').value}&date_to=${document.getElementById('imTo').value}${sid ? '&store_id=' + sid : ''}`;

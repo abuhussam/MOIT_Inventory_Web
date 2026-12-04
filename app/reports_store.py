@@ -224,14 +224,15 @@ class ReportsService:
         director_id: Optional[int] = None,
         entity_id: Optional[int] = None,
         page: int = 1,
-        page_size: int = 50,
+        page_size: Optional[int] = 50,
     ) -> Dict[str, Any]:
         d_from, d_to = validate_date_range(date_from, date_to)
         date_from, date_to = d_from or date_from, d_to or date_to
         tt = "" if trans_type.upper() == "ALL" else trans_type.upper()
         if self.is_demo:
             raw_by_id = {x["trans_id"]: x for x in self.store.transactions}  # type: ignore
-            all_tx = self.ops.list_transactions(trans_type=tt, store_id=store_id, include_cancelled=False, limit=5000)
+            all_tx = self.ops.list_transactions(trans_type=tt, store_id=store_id, include_cancelled=False, limit=len(raw_by_id))
+            all_tx.sort(key=lambda t: (t["trans_date"], t["trans_id"]), reverse=True)
             filtered = []
             for t in all_tx:
                 raw = raw_by_id.get(t["trans_id"], {})
@@ -252,37 +253,56 @@ class ReportsService:
                 filtered.append(t)
             total = len(filtered)
             total_lines = sum(int(x.get("lines_count") or 0) for x in filtered)
-            start = (page - 1) * page_size
-            return {"rows": filtered[start:start + page_size], "total_count": total, "total_lines": total_lines, "page": page, "page_size": page_size}
+            rows = filtered if page_size is None else filtered[(page - 1) * page_size:page * page_size]
+            return {"rows": rows, "total_count": total, "total_lines": total_lines, "page": page, "page_size": page_size}
 
-        sql_store: SqlServerDataStore = self.store  # type: ignore
-        with sql_store._connect() as conn:
+        # The legacy procedure caps pages at 1000 and returns no total.
+        # Reuse its existing detailed view with one fixed, parameterized filter
+        # for both paging and complete export; exclude cancelled rows as Demo does.
+        where = ["V.TransDate>=?", "V.TransDate<=?", "V.IsCancelled=0"]
+        params = [date_from, date_to]
+        if tt:
+            where.append("V.TransType=?")
+            params.append(tt)
+        if store_id:
+            where.append("(V.FromStoreId=? OR V.ToStoreId=?)")
+            params.extend((store_id, store_id))
+        if oil_only:
+            where.append("V.IsOilChange=1")
+        for column, value in (("VehicleId", vehicle_id), ("DriverId", driver_id),
+                              ("SectorId", sector_id), ("DirectorId", director_id),
+                              ("DirectedEntityId", entity_id)):
+            if value:
+                where.append("V." + column + "=?")
+                params.append(value)
+        source = " FROM dbo.vw_TransactionSummaryDetailed V WHERE " + " AND ".join(where)
+        sql = """SELECT V.TransId,V.TransNo,V.TransTypeName,V.TransDate,
+                        V.FromStorePath,V.ToStorePath,V.DisplayDirectorName,V.LinesCount,V.CreatedByName,
+                        COUNT_BIG(*) OVER() AS TotalCount,
+                        SUM(CONVERT(bigint,V.LinesCount)) OVER() AS TotalLines""" + source + " ORDER BY V.TransDate DESC,V.TransId DESC"
+        args = list(params)
+        if page_size is not None:
+            sql += " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
+            args.extend(((page - 1) * page_size, page_size))
+        with self.store._connect() as conn:
             cur = conn.cursor()
-            tt_u = trans_type.upper()
-            from_sid = store_id if tt_u in ("", "ALL", "OUT", "TRANSFER") else None
-            to_sid = store_id if tt_u == "IN" else None
-            cur.execute(
-                "EXEC dbo.usp_Report_TransactionsSummaryPaged @DateFrom=?, @DateTo=?, @TransType=?, @PageNumber=?, @PageSize=?, @DirectorId=?, @DirectedEntityId=?, @DriverId=?, @SectorId=?, @VehicleId=?, @FromStoreId=?, @ToStoreId=?;",
-                (date_from, date_to, tt_u, page, page_size, director_id, entity_id, driver_id, sector_id, vehicle_id, from_sid, to_sid),
-            )
-            cols = [c[0] for c in cur.description] if cur.description else []
+            cur.execute(sql, tuple(args))
             raw_rows = cur.fetchall()
-            rows = []
-            for r in raw_rows:
-                d = dict(zip(cols, r))
-                if oil_only and not bool(d.get("IsOilChange", False)):
-                    continue
-                rows.append({
-                    "trans_no": str(d.get("TransNo") or ""),
-                    "trans_type_ar": str(d.get("TransTypeName") or TYPE_AR.get(str(d.get("TransType") or ""), str(d.get("TransType") or ""))),
-                    "trans_date": str(d.get("TransDate") or "")[:10],
-                    "from_store": str(d.get("FromStorePath") or d.get("FromStore") or ""),
-                    "to_store": str(d.get("ToStorePath") or d.get("ToStore") or ""),
-                    "ordered_by": str(d.get("DisplayDirectorName") or d.get("DirectedEntityName") or d.get("OrderedBy") or ""),
-                    "lines_count": int(d.get("LinesCount") or d.get("ItemsCount") or 1),
-                    "user_name": str(d.get("CreatedByName") or d.get("FullName") or d.get("DriverName") or ""),
-                })
-        return {"rows": rows, "total_count": len(rows), "page": page, "page_size": page_size}
+            if raw_rows:
+                total, total_lines = int(raw_rows[0][9]), int(raw_rows[0][10] or 0)
+            elif page > 1 and page_size is not None:
+                # Out-of-range page still reports the actual total.
+                cur.execute("SELECT COUNT_BIG(*),COALESCE(SUM(CONVERT(bigint,V.LinesCount)),0)" + source, tuple(params))
+                counts = cur.fetchone()
+                total, total_lines = int(counts[0]), int(counts[1])
+            else:
+                total, total_lines = 0, 0
+            rows = [{"trans_no": str(r[1] or ""), "trans_type_ar": str(r[2] or ""),
+                     "trans_date": str(r[3] or "")[:10], "from_store": str(r[4] or ""),
+                     "to_store": str(r[5] or ""), "ordered_by": str(r[6] or ""),
+                     "lines_count": int(r[7] or 0), "user_name": str(r[8] or "")}
+                    for r in raw_rows]
+        return {"rows": rows, "total_count": total, "total_lines": total_lines, "page": page, "page_size": page_size}
 
     # ---------------- 3. ITEM MOVEMENT WITH OPENING BALANCE ----------------
     def report_item_movement(
@@ -292,7 +312,7 @@ class ReportsService:
         date_to: str,
         store_id: Optional[int] = None,
         page: int = 1,
-        page_size: int = 100,
+        page_size: Optional[int] = 100,
     ) -> Dict[str, Any]:
         d_from, d_to = validate_date_range(date_from, date_to)
         date_from, date_to = d_from or date_from, d_to or date_to
@@ -350,48 +370,67 @@ class ReportsService:
                 running = round(running + ev["in_qty"] - ev["out_qty"], 3)
                 ev["running_balance"] = running
                 ev["running_balance_breakdown"] = format_unit_breakdown(running, item_units, base_u)
-            start = (page - 1) * page_size
+            page_rows = period_events if page_size is None else period_events[(page - 1) * page_size:page * page_size]
             return {
                 "opening_balance": round(opening, 3),
                 "opening_breakdown": format_unit_breakdown(opening, item_units, base_u),
                 "closing_balance": running,
                 "closing_breakdown": format_unit_breakdown(running, item_units, base_u),
                 "total_count": len(period_events),
-                "rows": period_events[start:start + page_size],
+                "rows": page_rows,
+                "page": page, "page_size": page_size,
             }
 
-        sql_store: SqlServerDataStore = self.store  # type: ignore
-        with sql_store._connect() as conn:
+        # Reuse the existing unpaged accounting procedure; its paged wrapper
+        # already materializes the complete movement but drops global totals.
+        # Keep materialization in SQL and transfer only the requested page,
+        # except for an explicit print/export. No persistent schema changes.
+        sql = """
+            SET NOCOUNT ON;
+            CREATE TABLE #ReportMovement (
+                TransId INT, LineId INT, TransNo NVARCHAR(50), TransTypeName NVARCHAR(50),
+                TransType NVARCHAR(20), TransDate DATE, FromStoreId INT NULL,
+                FromStorePath NVARCHAR(MAX), ToStoreId INT NULL, ToStorePath NVARCHAR(MAX),
+                ItemId INT, ItemCode NVARCHAR(100), ItemName NVARCHAR(200), UnitId INT,
+                UnitName NVARCHAR(100), Quantity DECIMAL(18,3), ConversionFactor DECIMAL(18,3),
+                BaseQuantity DECIMAL(18,3), InQuantity DECIMAL(18,3), OutQuantity DECIMAL(18,3),
+                RunningBalance DECIMAL(18,3), OrderedBy NVARCHAR(200), Notes NVARCHAR(MAX),
+                IsCancelled BIT, IsOpeningRow BIT);
+            INSERT INTO #ReportMovement
+            EXEC dbo.usp_Report_ItemMovementWithOpeningBalance
+                @ItemId=?, @StoreId=?, @DateFrom=?, @DateTo=?;
+            SELECT COUNT_BIG(CASE WHEN IsOpeningRow=0 THEN 1 END),
+                COALESCE(MAX(CASE WHEN IsOpeningRow=1 THEN RunningBalance END),0),
+                COALESCE((SELECT TOP(1) RunningBalance FROM #ReportMovement
+                    ORDER BY IsOpeningRow ASC,TransDate DESC,TransId DESC,LineId DESC),0)
+            FROM #ReportMovement;
+            SELECT TransNo,TransTypeName,TransDate,FromStorePath,ToStorePath,
+                   InQuantity,OutQuantity,RunningBalance,OrderedBy,Notes
+            FROM #ReportMovement WHERE IsOpeningRow=0
+            ORDER BY TransDate,TransId,LineId
+        """
+        params = [item_id, store_id, date_from, date_to]
+        if page_size is not None:
+            sql += " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
+            params.extend(((page - 1) * page_size, page_size))
+        sql += "; DROP TABLE #ReportMovement;"
+        with self.store._connect() as conn:
             cur = conn.cursor()
-            cur.execute(
-                "EXEC dbo.usp_Report_ItemMovementWithOpeningBalancePaged @ItemId=?, @StoreId=?, @DateFrom=?, @DateTo=?, @PageNumber=?, @PageSize=?;",
-                (item_id, store_id, date_from, date_to, page, page_size),
-            )
-            cols = [c[0] for c in cur.description] if cur.description else []
+            cur.execute(sql, tuple(params))
+            total, opening, closing = cur.fetchone()
+            if not cur.nextset():
+                raise RuntimeError("تعذر قراءة نتيجة تقرير حركة الصنف.")
             rows = []
-            opening = 0.0
-            closing = 0.0
             for r in cur.fetchall():
-                d = dict(zip(cols, r))
-                bal = float(d.get("RunningBalance") or 0)
-                if d.get("IsOpeningRow"):
-                    opening = bal
-                    closing = bal
-                    continue
-                closing = bal
-                sp = str(d.get("ToStorePath") or d.get("FromStorePath") or d.get("StorePath") or "")
-                if d.get("FromStorePath") and d.get("ToStorePath"):
-                    sp = f"{d['FromStorePath']} → {d['ToStorePath']}"
-                rows.append({
-                    "trans_no": str(d.get("TransNo") or ""),
-                    "trans_type_ar": str(d.get("TransTypeName") or TYPE_AR.get(str(d.get("TransType") or ""), str(d.get("TransType") or ""))),
-                    "trans_date": str(d.get("TransDate") or "")[:10],
-                    "store_path": sp,
-                    "in_qty": float(d.get("InQuantity") if d.get("InQuantity") is not None else (d.get("InQty") or 0)),
-                    "out_qty": float(d.get("OutQuantity") if d.get("OutQuantity") is not None else (d.get("OutQty") or 0)),
-                    "running_balance": bal,
-                    "ordered_by": str(d.get("OrderedBy") or d.get("Notes") or ""),
-                })
+                from_path, to_path = str(r[3] or ""), str(r[4] or "")
+                sp = f"{from_path} → {to_path}" if from_path and to_path else (to_path or from_path)
+                rows.append({"trans_no": str(r[0] or ""), "trans_type_ar": str(r[1] or ""),
+                             "trans_date": str(r[2] or "")[:10], "store_path": sp,
+                             "in_qty": float(r[5] or 0), "out_qty": float(r[6] or 0),
+                             "running_balance": float(r[7]), "ordered_by": str(r[8] or r[9] or "")})
+            while cur.nextset():
+                pass
+        opening, closing = float(opening), float(closing)
         item_units = self.master.list_item_units(item_id)
         for ev in rows:
             ev["running_balance_breakdown"] = format_unit_breakdown(ev["running_balance"], item_units)
@@ -400,8 +439,9 @@ class ReportsService:
             "opening_breakdown": format_unit_breakdown(opening, item_units),
             "closing_balance": closing,
             "closing_breakdown": format_unit_breakdown(closing, item_units),
-            "total_count": len(rows),
+            "total_count": int(total),
             "rows": rows,
+            "page": page, "page_size": page_size,
         }
 
     # ---------------- 4. VEHICLE OIL DUE REPORT ----------------
