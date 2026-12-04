@@ -134,7 +134,9 @@
 
   // Financial entry only: do not normalize identifiers or arbitrary text.
   function parseFinancialDecimal(raw, precision, min = 0) {
-    const normalized = normalizeDigits(String(raw ?? '').trim());
+    const text = String(raw ?? '').trim();
+    if (text.includes('٬') && !/^[0-9٠-٩۰-۹]{1,3}(?:٬[0-9٠-٩۰-۹]{3})+(?:[٫.][0-9٠-٩۰-۹]+)?$/.test(text)) return null;
+    const normalized = normalizeDigits(text);
     if (!/^\d+(?:\.\d+)?$/.test(normalized) || (normalized.split('.')[1] || '').length > precision) return null;
     const value = Number(normalized);
     return Number.isFinite(value) && value >= min ? value : null;
