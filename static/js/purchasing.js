@@ -450,7 +450,7 @@
           ${window.ErpInputPro ? window.ErpInputPro.kbdBarHtml([{ key: 'Alt+N', label: 'إضافة صنف' }, { key: 'F2', label: 'اختيار الصنف' }, { key: 'Ctrl+Enter', label: 'ترحيل الفاتورة' }]) : ''}
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
             <strong>أصناف الفاتورة (تُرحّل آلياً للمخزن وتحدّث متوسط التكلفة WAC)</strong>
-            <button type="button" id="piAddLnBtn" class="btn btn-sm">+ صنف</button>
+            <div class="toolbar-group"><button type="button" id="piPasteLnBtn" class="btn btn-sm">لصق من Excel</button><button type="button" id="piAddLnBtn" class="btn btn-sm">+ صنف</button></div>
           </div>
           <div class="table-wrap" style="margin-bottom:12px;">
             <table>
@@ -603,6 +603,7 @@
         tr.querySelector('.pi-pr').addEventListener('input', recalc);
         tr.querySelector('.pi-rm').addEventListener('click', () => { tr.remove(); recalc(); });
         bd.querySelector('#piLinesBody').appendChild(tr);
+        return tr;
       };
       const addLcRow = () => {
         const tr = document.createElement('tr');
@@ -618,6 +619,28 @@
 
       addItemRow();
       bd.querySelector('#piAddLnBtn').addEventListener('click', addItemRow);
+      window.ErpInputPro.attachInvoicePaste({
+        button:bd.querySelector('#piPasteLnBtn'),root:bd,items:itemsList,units,unitOf:x=>x.base_unit_id,
+        canApply:()=>Number(rateInp.value)>0,
+        addRows: rows=>{
+          for(const row of rows) {
+            const tr=addItemRow();
+            const select=tr.querySelector('.pi-it'), id=String(row.item.item_id);
+            if(!Array.from(select.options).some(opt=>opt.value===id)){
+              const option=new Option(String(row.item.item_code)+' — '+String(row.item.item_name),id);
+              option.dataset.unit=String(row.unit.unit_id);
+              select.appendChild(option);
+            }
+            select.value=id;
+            tr.querySelector('.pi-un').value=String(row.unit.unit_id);
+            tr.querySelector('.pi-qty').value=String(row.qty);
+            const price=tr.querySelector('.pi-pr');
+            price.value=String(row.price);
+            price.dispatchEvent(new Event('input',{bubbles:true}));
+          }
+          recalc();
+        }
+      });
       if (window.ErpInputPro) {
         window.ErpInputPro.bindShortcuts(bd, {
           onAltN: () => addItemRow(),
