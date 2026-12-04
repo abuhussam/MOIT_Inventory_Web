@@ -132,6 +132,23 @@
     root.querySelectorAll('.erp-field-err').forEach((el) => el.remove());
   }
 
+  // Financial entry only: do not normalize identifiers or arbitrary text.
+  function parseFinancialDecimal(raw, precision, min = 0) {
+    const normalized = normalizeDigits(String(raw ?? '').trim());
+    if (!/^\d+(?:\.\d+)?$/.test(normalized) || (normalized.split('.')[1] || '').length > precision) return null;
+    const value = Number(normalized);
+    return Number.isFinite(value) && value >= min ? value : null;
+  }
+  function requireFinancialDecimal(el, precision, min, label) {
+    const value = parseFinancialDecimal(el.value, precision, min);
+    if (value === null) {
+      const msg = label + ': أدخل قيمة صريحة صحيحة (حتى ' + precision + ' منازل عشرية).';
+      setFieldError(el, msg);
+      throw new Error(msg);
+    }
+    return value;
+  }
+
   function clearFieldWarn(el) {
     if (!el) return;
     el.classList.remove('erp-field-warn');
@@ -1056,6 +1073,8 @@
   };
   window.ErpInputPro = {
     normalizeDigits,
+    parseFinancialDecimal,
+    requireFinancialDecimal,
     attachDigitNormalizer,
     setFieldError,
     clearFieldError,
