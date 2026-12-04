@@ -246,7 +246,7 @@ def run(server, output):
                             rows.append(dict(engine=engine,screen=screen,control_id=control,role=role,expected=str(expected),actual=str(actual),status="PASS",engine_mode="sqlserver"))
                             print("PASS browser SQL",engine,screen,control,flush=True)
                         def login(role):
-                            ctx=browser.new_context(viewport={"width":1440,"height":900})
+                            ctx=browser.new_context(viewport={"width":1440,"height":900},service_workers="block")  # deterministic interception; SW covered separately
                             page=ctx.new_page()
                             errors=[]
                             page.on("pageerror",lambda e:errors.append(str(e)))
@@ -349,26 +349,39 @@ def run(server, output):
                             # V191-04: delay authentic quote A while selecting B; no
                             # synthetic financial values, only controlled network ordering.
                             held_quotes=[]
+                            observed_quotes=[]
                             def hold_quote(route):
                                 from urllib.parse import urlparse,parse_qs
                                 args=parse_qs(urlparse(route.request.url).query)
+                                observed_quotes.append(args.get("item_id"))
                                 if args.get("item_id")==[str(items[engine])]:
-                                    held_quotes.append((route,route.fetch()))
+                                    # Record interception before any nested network call.
+                                    held_quotes.append(route)
                                 else:
                                     route.continue_()
-                            page.route("**/api/sales/prices/resolve?**",hold_quote)
                             other=items["firefox" if engine=="chromium" else "chromium"]
                             form.locator(".si-it").select_option(str(other))
                             expect(form.locator(".si-pr")).to_have_value("2")
+                            page.route("**/api/sales/prices/resolve?**",hold_quote)
                             form.locator(".si-it").select_option(str(items[engine]))
-                            for _ in range(40):
-                                if held_quotes: break
+                            expect(form.locator(".si-it")).to_have_value(str(items[engine]))
+                            deadline=time.monotonic()+10
+                            while not held_quotes and time.monotonic()<deadline:
                                 page.wait_for_timeout(50)
-                            assert len(held_quotes)==1
+                            assert held_quotes,("no matching authentic quote intercepted",engine,observed_quotes,
+                                form.locator(".si-pr").get_attribute("data-price-state"))
+                            # Obtain genuine SQL response(s), withholding delivery to the browser.
+                            captured=[]
+                            for held in held_quotes:
+                                actual=held.fetch()
+                                assert actual.status==200,actual.text()[:300]
+                                assert Decimal(str(actual.json()["sale_price_foreign"]))==Decimal("2"),actual.json()
+                                captured.append((held,actual))
                             form.locator(".si-pr").fill("2.125")
-                            old_quote,old_response=held_quotes.pop()
-                            old_quote.fulfill(response=old_response)
-                            page.wait_for_timeout(250)
+                            for old_quote,old_response in captured:
+                                old_quote.fulfill(response=old_response)
+                            expect(form.locator(".si-pr")).to_have_value("2.125")
+                            page.wait_for_timeout(350)
                             record("SalesInvoices","V191-04 delayed quote preserves manual input","admin","2.125",form.locator(".si-pr").input_value())
                             page.unroute("**/api/sales/prices/resolve?**",hold_quote)
                             form.locator(".si-it").select_option(str(other))
