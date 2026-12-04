@@ -846,7 +846,7 @@
   // 3. QUICK POS (شاشة البيع السريع — كاشير اختياري)
   // ==========================================================
   async function renderQuickPOS(item, container, ctx) {
-    const { apiFetch, escapeHtml } = ctx;
+    const { apiFetch, escapeHtml, actorId } = ctx;
     const [cusRes, stRes, itRes, unRes] = await Promise.all([
       apiFetch('/api/sales/customers'),
       apiFetch('/api/master/stores'),
@@ -864,6 +864,26 @@
     let requestId = window.newPostingId();
     let paying = false;
     let outcomeUnknown = false;
+    const pendingKey = 'moit.pos.pending.v192.' + String(actorId);
+    let pendingStorageReady = Number.isInteger(Number(actorId)) && Number(actorId) > 0;
+    try {
+      const pending = sessionStorage.getItem(pendingKey);
+      if (pending) {
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pending)) throw Error('invalid pending ID');
+        requestId = pending;
+        outcomeUnknown = true;
+      }
+    } catch (_) { pendingStorageReady = false; }
+    function rememberPending() {
+      if (!pendingStorageReady) throw Error('تعذر تأمين معرف طلب البيع.');
+      const pending = sessionStorage.getItem(pendingKey);
+      if (pending && pending !== requestId) throw Error('يوجد طلب بيع سابق غير مؤكد.');
+      sessionStorage.setItem(pendingKey, requestId);
+      if (sessionStorage.getItem(pendingKey) !== requestId) throw Error('تعذر حفظ معرف الطلب.');
+    }
+    function clearPending() {
+      if (sessionStorage.getItem(pendingKey) === requestId) sessionStorage.removeItem(pendingKey);
+    }
     let searchSequence = 0;
     let renderVersion = 0;
     async function lookup(text) {
@@ -886,6 +906,7 @@
     }
     function applyConfirmedInvoice(inv) {
       if (!inv || inv.status !== 'POSTED' || !inv.invoice_id || !inv.invoice_no) return false;
+      clearPending();
       confirmedPosInvoiceId = inv.invoice_id;
       outcomeUnknown = false;
       requestId = window.newPostingId();
@@ -1050,11 +1071,13 @@
         container.querySelectorAll('#posPayCash, #posPayBank, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
       }
       const checkout = async (payType) => {
-        if (paying) return;
+        if (paying || outcomeUnknown) return;
+        if (!pendingStorageReady) { toast('تعذر تأمين سجل طلب البيع؛ لا يمكن بدء الدفع.', 'error'); return; }
         if (!cart.length) { toast('السلة فارغة — أضف صنفاً أولاً.', 'error'); return; }
         try {
           paying = true;
           container.querySelectorAll('#posPayCash, #posPayBank, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
+          rememberPending();
           const resp = await apiFetch('/api/sales/invoices', {
             method: 'POST',
             body: JSON.stringify({
@@ -1072,6 +1095,7 @@
             outcomeUnknown = true;
             toast('نتيجة البيع غير مؤكدة — تحقق من الطلب قبل أي إعادة للدفع.', 'error');
           } else {
+            clearPending();
             toast(arErr(err, 'تعذّر إتمام البيع.'), 'error');
           }
         } finally {
