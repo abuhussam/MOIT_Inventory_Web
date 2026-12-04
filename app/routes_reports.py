@@ -129,6 +129,8 @@ def build_reports_router(reports_svc: ReportsService, get_current_session: Calla
         session=Depends(get_current_session),
     ):
         enforce_permission(session.permissions, "Reports", "print")
+        if report_name == "TransactionsSummary" and (oil_only or vehicle_id or driver_id or sector_id or director_id or entity_id):
+            enforce_permission(session.permissions, "TransactionReportsAdvanced", "view")
         if report_name == "StockBalances":
             rows = reports_svc.report_stock_balances(
                 store_id=store_id, search=search, balance_filter=balance_filter
