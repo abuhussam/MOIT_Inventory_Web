@@ -969,9 +969,9 @@
                   ${cart.map((c, idx) => `
                     <tr>
                       <td>${escapeHtml(c.item_name)}</td>
-                      <td><input type="number" min="0.001" step="0.001" class="input mono pos-c-qty" data-idx="${idx}" value="${c.qty}" style="width:65px;padding:4px 6px;"></td>
-                      <td><input type="number" min="0" step="0.0001" class="input mono pos-c-pr" data-idx="${idx}" value="${c.price}" style="width:82px;padding:4px 6px;"></td>
-                      <td class="mono">${fmtNum(c.qty * c.price)}</td>
+                      <td><input type="number" required min="0.001" step="0.001" class="input mono pos-c-qty" data-idx="${idx}" value="${c.qty}" style="width:65px;padding:4px 6px;"></td>
+                      <td><input type="number" required min="0" step="0.0001" class="input mono pos-c-pr" data-idx="${idx}" value="${c.price}" style="width:82px;padding:4px 6px;"></td>
+                      <td class="mono pos-line-total">${fmtNum(c.qty * c.price)}</td>
                       <td><button type="button" class="btn btn-sm btn-danger pos-c-rm" data-idx="${idx}">✕</button></td>
                     </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:18px;">اضغط على أي صنف لإضافته للسلة</td></tr>'}
                 </tbody>
@@ -979,7 +979,7 @@
             </div>
             <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border-radius:12px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);margin-bottom:12px;">
               <strong>الإجمالي المطلوب:</strong>
-              <strong class="mono" style="font-size:20px;color:var(--emerald);">${fmtNum(subtotal)}</strong>
+              <strong id="posSubtotal" class="mono" style="font-size:20px;color:var(--emerald);">${fmtNum(subtotal)}</strong>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               ${item.can_add ? '<button type="button" id="posPayCash" class="btn btn-primary" style="flex:1;">💵 بيع نقدي فوري</button><button type="button" id="posPayBank" class="btn" style="flex:1;">🏦 بيع بنكي</button>' : ''}
@@ -1002,6 +1002,7 @@
           try {
             const rows = await lookup(filterText);
             if (seq !== searchSequence || view !== renderVersion || !posSearchEl.isConnected) return;
+            if (container.querySelector('.pos-c-qty:invalid, .pos-c-pr:invalid')) return;
             itemsList = rows;
             const focused = document.activeElement === posSearchEl;
             renderPos();
@@ -1066,10 +1067,19 @@
         inp.addEventListener('input', () => inp.setCustomValidity(''));
         inp.addEventListener('change', () => {
           if (paying || outcomeUnknown) return;
-          if (validateCart()) renderPos();
+          if (validateCart()) {
+            numericInputs().forEach(field => {
+              const row = cart[Number(field.dataset.idx)];
+              field.closest('tr').querySelector('.pos-line-total').textContent = fmtNum(row.qty * row.price);
+            });
+            container.querySelector('#posSubtotal').textContent = fmtNum(cart.reduce((sum,row)=>sum+row.qty*row.price,0));
+          }
         });
       });
-      container.querySelectorAll('.pos-c-rm').forEach((b) => b.addEventListener('click', () => { cart.splice(Number(b.dataset.idx), 1); renderPos(); }));
+      container.querySelectorAll('.pos-c-rm').forEach(b => b.addEventListener('click', () => {
+        if (paying || outcomeUnknown || !validateCart()) return;
+        cart.splice(Number(b.dataset.idx), 1); renderPos();
+      }));
       const posPrBtn = container.querySelector('#posPrint80Btn');
       if (posPrBtn) {
         posPrBtn.disabled = !confirmedPosInvoiceId;
