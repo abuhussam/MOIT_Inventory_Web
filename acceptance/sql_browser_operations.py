@@ -615,6 +615,31 @@ def run(server, output):
                             expect(page.locator("#kpiScope")).to_contain_text("الفرع المحدد")
                             record("ExecutiveKPIs","scope clearly distinguishes current and selected period","admin",True,True)
                             record("ExecutiveKPIs","page errors","admin",[],errors)
+                            # V191-05: 100 actual rows through the invoice composer.
+                            # No posting here; the test exercises intentional discard,
+                            # cancellation and exact draft retention.
+                            nav(page,"SalesInvoices")
+                            page.locator("#addSiBtn").click()
+                            long_form=page.locator("#newSiForm")
+                            expect(long_form).to_be_visible()
+                            for n in range(99):
+                                long_form.locator("#siAddLnBtn").click()
+                            expect(long_form.locator("#siLinesBody tr")).to_have_count(100)
+                            for index,value in ((0,"3"),(49,"17"),(99,"29")):
+                                long_form.locator(".si-qty").nth(index).fill(value)
+                            page.keyboard.press("Escape")
+                            guard=page.locator(".erp-glass-backdrop.open").filter(has_text="مدخلات لم تُحفظ")
+                            expect(guard).to_be_visible()
+                            page.keyboard.press("Escape")
+                            expect(guard).to_have_count(0)
+                            record("SalesInvoices","V191-05 100-row draft retained","admin",100,long_form.locator("#siLinesBody tr").count())
+                            record("SalesInvoices","V191-05 first middle last quantities retained","admin",["3","17","29"],
+                                   [long_form.locator(".si-qty").nth(i).input_value() for i in (0,49,99)])
+                            page.keyboard.press("Escape")
+                            expect(guard).to_be_visible()
+                            guard.get_by_text("تجاهل وإغلاق",exact=True).click()
+                            expect(long_form).to_have_count(0)
+                            record("SalesInvoices","V191-05 intentional discard closes form","admin",0,long_form.count())
                         finally:ctx.close()
                     finally:browser.close()
         finally:
