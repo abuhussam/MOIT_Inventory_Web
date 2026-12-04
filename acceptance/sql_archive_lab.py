@@ -65,7 +65,12 @@ def exercise(app, password):
         before=counts()
         require(visible(reader)["total_count"]==0,"denied count")
         require(not any(f["folder_id"] in (folder,child) for f in call(reader,"GET","/api/archive/folders").json()["items"]),"denied folder hierarchy")
-        require(not call(reader,"GET","/api/search/instant",params=dict(q=marker,scope="archive")).json()["items"],"denied search")
+        for scope in ("archive","all"):
+            require(not call(reader,"GET","/api/search/instant",params=dict(q=marker,scope=scope)).json()["items"],"denied search "+scope)
+        denied_report=call(reader,"GET","/api/archive/reports").json()
+        require(denied_report["stats"]["total_documents"]==0,"denied report count")
+        require(not denied_report["protected_list"] and not denied_report["audit_log"],"denied report metadata")
+        require(not any(marker in row["label"] for row in denied_report["by_folder"]),"denied folder report metadata")
         call(reader,"GET",f"/api/archive/files/{first['file_id']}",403)
         call(reader,"POST",f"/api/archive/files/{first['file_id']}/unlock",403,json={"password":""})
         call(reader,"POST",f"/api/archive/folders/{child}/unlock",403,json={"password":""})
@@ -82,6 +87,12 @@ def exercise(app, password):
         require(visible(admin)["total_count"]==3,"admin authorized count")
         call(admin,"DELETE",f"/api/archive/security-groups/{deny}/members/{uid}")
         require(visible(reader)["total_count"]==2,"membership refresh and secret excluded")
+        for scope in ("archive","all"):
+            hits=call(reader,"GET","/api/search/instant",params=dict(q=marker,scope=scope,limit=50)).json()["items"]
+            require({h["id"] for h in hits if h["type"]=="archive"}=={first["document_id"],second["document_id"]},"authorized search exact identities "+scope)
+        allowed_report=call(reader,"GET","/api/archive/reports").json()
+        require(allowed_report["stats"]["total_documents"]==2,"authorized report count")
+        require(all(row.get("document_id")!=secret["document_id"] for row in allowed_report["audit_log"]),"secret audit metadata excluded")
         page2=call(reader,"GET","/api/archive/documents",params=dict(search=marker,page=2,page_size=1)).json()
         require(page2["items"][0]["document_id"]!=visible(reader)["items"][0]["document_id"],"distinct authorized pages")
         r=call(reader,"GET",f"/api/archive/files/{first['file_id']}")
@@ -105,6 +116,39 @@ def exercise(app, password):
                 require(cur.execute("SELECT IsDeleted FROM dbo.ArchiveDocuments WHERE DocumentId=?",secret["document_id"]).fetchone()[0]==1,"independent soft deletion")
                 require(cur.execute("SELECT COUNT(*) FROM dbo.ArchiveDocumentAudit WHERE DocumentId=? AND ActionType=N'DELETED'",secret["document_id"]).fetchone()[0]==1,"atomic deletion audit")
         print("PASS archive ACL inherited deny, membership refresh, pagination visibility, search, attachment bytes, secret deletion and audit RBAC",flush=True)
+        if app.state.settings.mode=="sqlserver":
+            # Real SQL legacy hash migration and independent app instances sharing
+            # the isolated security state. Never use a production account.
+            from app.security import create_user_password_hash, verify_user_password
+            from app.main import create_app
+            legacy_password=secrets.token_urlsafe(24)
+            legacy_hash,legacy_salt=create_user_password_hash(legacy_password,modern=False)
+            legacy_name="legacy_"+uuid4().hex[:8]
+            legacy_id=item("POST","/api/master/users",dict(username=legacy_name,full_name="Synthetic legacy account",is_active=True,password=legacy_password))["user_id"]
+            require(app.state.store.update_user_password(legacy_id,legacy_hash,legacy_salt),"legacy fixture stored")
+            peer=create_app(settings=app.state.settings,security_state=SecurityStateStore(app.state.security_state.state_path))
+            with TestClient(app) as first_session, TestClient(peer) as second_session, TestClient(peer) as probe:
+                login=call(first_session,"POST","/api/auth/login",json={"username":legacy_name,"password":legacy_password}).json()
+                require(login["upgraded_legacy_password"] is True,"legacy upgraded on SQL login")
+                with app.state.store._connect() as db:
+                    stored=db.cursor().execute("SELECT PasswordHash,PasswordSalt FROM dbo.Users WHERE UserId=?",legacy_id).fetchone()
+                    require(stored[0]!=legacy_hash and verify_user_password(legacy_password,stored[0],stored[1])==(True,False),"independent modern credential verification")
+                login2=call(second_session,"POST","/api/auth/login",json={"username":legacy_name,"password":legacy_password}).json()
+                require(login2["upgraded_legacy_password"] is False,"already-modern login")
+                cookie=app.state.settings.cookie_name
+                token1=first_session.cookies.get(cookie)
+                token2=second_session.cookies.get(cookie)
+                require(token1 and token2 and token1!=token2,"independent sessions")
+                call(first_session,"POST","/api/auth/logout")
+                call(probe,"GET","/api/auth/me",401,headers={"Authorization":"Bearer "+token1})
+                call(second_session,"GET","/api/auth/me")
+                new_password=secrets.token_urlsafe(24)
+                call(second_session,"POST","/api/auth/change-password",json={"current_password":legacy_password,"new_password":new_password})
+                call(probe,"GET","/api/auth/me",401,headers={"Authorization":"Bearer "+token2})
+                call(second_session,"GET","/api/auth/me")
+                call(admin,"PUT",f"/api/master/users/{legacy_id}",json={"username":legacy_name,"full_name":"Synthetic disabled account","is_active":False})
+                call(second_session,"GET","/api/auth/me",401)
+            print("PASS SQL V191 AUTH legacy upgrade, independent app session revocation, password rotation and disabled account",flush=True)
 
 
 def run(server):
