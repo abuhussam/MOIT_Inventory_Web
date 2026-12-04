@@ -532,7 +532,7 @@
       dashView.style.display = 'none';
       stageView.style.display = 'none';
       masterView.style.display = 'block';
-      runRender(() => window.OpsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, actorId: state.user && state.user.user_id }));
+      runRender(() => window.OpsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, actorId: state.user && state.user.user_id, record }));
       return;
     }
 
