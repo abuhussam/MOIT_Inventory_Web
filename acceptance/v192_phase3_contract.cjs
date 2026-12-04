@@ -20,6 +20,17 @@ async function verify(read) {
  const api=new Function('document',cut(erp,'  let fieldErrorSequence','  function clearAllErrors')+';return {setFieldError,clearFieldError};')(document);
  await test('UX-0004 independent aria-describedby',()=>{let a=mk(),b=mk();api.setFieldError(a,'A');api.setFieldError(b,'B');equal(nodes.size,2);equal(a.getAttribute('aria-describedby'),'help '+a.dataset.erpErrorId);equal(b.getAttribute('aria-describedby'),'help '+b.dataset.erpErrorId);equal(a.dataset.erpErrorId===b.dataset.erpErrorId,false);});
  await test('UX-0030 clearing one field preserves sibling error',()=>{nodes.clear();let a=mk(),b=mk();api.setFieldError(a,'A');api.setFieldError(b,'B');let id=b.dataset.erpErrorId;api.clearFieldError(a);equal(nodes.size,1);equal(nodes.has(id),true);equal(a.getAttribute('aria-describedby'),'help');equal(b.getAttribute('aria-invalid'),'true');});
+ const parse = new Function(cut(erp,"  const ARABIC_DIGITS","  function attachDigitNormalizer")+cut(erp,"  function parseFinancialDecimal","  function requireFinancialDecimal")+";return parseFinancialDecimal;")();
+ for(const [label,value,precision,min,expected] of [
+   ['Arabic decimal','١٢٣٫٤٥٦',3,0,123.456],
+   ['Persian decimal','۱۲۳٫۴۵۶۷',4,0,123.4567],
+   ['valid grouping','١٬٢٣٤٫٥',3,0,1234.5],
+   ['invalid grouping','١٢٬٣٤',3,0,null],
+   ['empty','',4,0,null],['zero price','0',4,0,0],
+   ['zero quantity','0',3,0.001,null],['excess precision','1.12345',4,0,null],
+   ['negative','-1',4,0,null],['exponent','1e3',4,0,null],
+   ['invalid identifier','ABC-001',4,0,null]
+ ]) await test('invoice decimal '+label,()=>equal(parse(value,precision,min),expected));
  return out;
 }
 verify(p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8')).then(r=>{console.log(JSON.stringify(r,null,2));if(r.some(x=>x.status!=='PASS'))process.exitCode=1;}).catch(e=>{console.error(e);process.exitCode=1;});
