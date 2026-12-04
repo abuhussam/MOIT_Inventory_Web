@@ -490,7 +490,7 @@
           const iid = Number(tr.querySelector('.pi-it').value || 0);
           if (!iid) continue;
           const qtyInp = tr.querySelector('.pi-qty');
-          const qty = Number(qtyInp.value || 0);
+          const qty = window.ErpInputPro.requireFinancialDecimal(qtyInp, 3, 0.001, 'الكمية');
           if (qty <= 0) {
             if (window.ErpInputPro) window.ErpInputPro.setFieldError(qtyInp, 'يجب إدخال كمية أكبر من صفر.');
             throw new Error('يجب إدخال كمية أكبر من صفر لكل صنف.');
@@ -499,7 +499,7 @@
             item_id: iid,
             unit_id: Number(tr.querySelector('.pi-un').value || 0),
             quantity: qty,
-            unit_price_foreign: Number(tr.querySelector('.pi-pr').value || 0),
+            unit_price_foreign: window.ErpInputPro.requireFinancialDecimal(tr.querySelector('.pi-pr'), 4, 0, 'سعر الشراء'),
           });
         }
         if (!lines.length) throw new Error('يجب إضافة صنف واحد على الأقل للفاتورة.');
@@ -588,7 +588,7 @@
           <td><select class="select pi-it" style="min-width:190px;">${itemOpts}</select></td>
           <td><select class="select pi-un" style="min-width:110px;">${unitOpts}</select></td>
           <td><input type="number" step="0.001" min="0.001" class="input mono pi-qty" value="1" style="width:90px;"></td>
-          <td><input type="number" step="0.0001" min="0" class="input mono pi-pr" value="0" style="width:105px;"></td>
+          <td><input type="number" step="0.0001" min="0" class="input mono pi-pr" value="" style="width:105px;"></td>
           <td class="mono pi-lt">0.00</td>
           <td><button type="button" class="btn btn-sm btn-danger pi-rm">✕</button></td>`;
         const itSel = tr.querySelector('.pi-it');
