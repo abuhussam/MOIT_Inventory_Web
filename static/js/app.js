@@ -1019,7 +1019,9 @@
     const palInput = document.getElementById('paletteInput');
     const palList = document.getElementById('paletteList');
 
-    async function renderPalette(query) {
+    let paletteGeneration = 0;
+    let paletteTimer;
+    async function renderPalette(query, generation) {
       const qRaw = (query || '').trim();
       const norm = window.TurboSearch ? window.TurboSearch.normalizeAr : ((s) => String(s || '').toLowerCase());
       const q = norm(qRaw);
@@ -1033,9 +1035,13 @@
         </div>`).join('');
 
       let liveHtml = '';
+      let searchFailed = false;
+      const current = () => generation === paletteGeneration && palModal.classList.contains('open');
+      if (!current()) return;
       if (qRaw.length >= 2 && window.TurboSearch) {
         try {
           const res = await window.TurboSearch.fetchCached(`/api/search/instant?q=${encodeURIComponent(qRaw)}&limit=10`, 'palette');
+          if (!current()) return;
           if (res && res.items && res.items.length) {
             liveHtml = `<div style="font-size:11.5px;color:var(--muted);padding:8px 10px 4px;border-top:1px dashed var(--border);margin-top:6px;">⚡ نتائج الفهرس الفوري (${res.elapsed_ms} مللي ثانية)</div>` +
               res.items.map((it) => `
@@ -1047,15 +1053,21 @@
                   <span class="pill pill-ok">${escapeHtml(it.type_ar)}</span>
                 </div>`).join('');
           }
-        } catch (_) {}
+        } catch (_) { searchFailed = true; }
       }
 
       let erpLiveHtml = '';
       if (qRaw.length >= 2 && window.ErpDrawer360 && typeof window.ErpDrawer360.searchPaletteItems === 'function') {
-        erpLiveHtml = await window.ErpDrawer360.searchPaletteItems(qRaw, escapeHtml);
+        try {
+          erpLiveHtml = await window.ErpDrawer360.searchPaletteItems(qRaw, escapeHtml, state.flatNav.map(i=>i.screen_name));
+        } catch (_) { searchFailed = true; }
       }
 
-      palList.innerHTML = (screensHtml + liveHtml + erpLiveHtml) || '<div style="padding:14px;color:var(--muted);text-align:center;">لا توجد نتائج مطابقة</div>';
+      if (!current()) return;
+      const notice = searchFailed ? '<div role="status" class="erp-callout erp-callout--danger">تعذر إكمال البحث — بعض النتائج غير متاحة.</div>' : '';
+      const scopeNote = qRaw.length >= 2 ? '<div role="note" style="padding:8px;color:var(--muted)">فهرس السندات الفوري يغطي أحدث 1500 حركة؛ استخدم شاشة الحركات للبحث التاريخي.</div>' : '';
+      palList.innerHTML = (notice + screensHtml + liveHtml + erpLiveHtml) || '<div style="padding:14px;color:var(--muted);text-align:center;">لا توجد نتائج مطابقة</div>';
+      if (scopeNote) palList.insertAdjacentHTML('beforeend', scopeNote);
 
       palList.querySelectorAll('.palette-item').forEach((el) => {
         el.addEventListener('click', () => {
@@ -1075,12 +1087,19 @@
     function openPalette() {
       palModal.classList.add('open');
       palInput.value = '';
-      renderPalette('');
+      clearTimeout(paletteTimer);
+      renderPalette('', ++paletteGeneration);
       palInput.focus();
     }
 
     document.getElementById('openPaletteBtn').addEventListener('click', openPalette);
-    palInput.addEventListener('input', (e) => renderPalette(e.target.value));
+    palInput.addEventListener('input', (e) => {
+      const query = e.target.value;
+      const generation = ++paletteGeneration;
+      clearTimeout(paletteTimer);
+      palList.textContent = 'جارٍ البحث…';
+      paletteTimer = setTimeout(() => renderPalette(query, generation), 250);
+    });
     palModal.addEventListener('click', (e) => { if (e.target === palModal) palModal.classList.remove('open'); });
 
     document.addEventListener('keydown', (e) => {
