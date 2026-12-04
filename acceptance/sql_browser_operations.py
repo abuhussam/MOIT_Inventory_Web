@@ -237,6 +237,16 @@ def run(server, output):
                             form.locator(".si-it").select_option(str(items[engine]))
                             form.locator(".si-un").select_option(str(unit))
                             expect(form.locator(".si-pr")).to_have_value("2")
+                            # Actual Escape on a dirty form must open only the
+                            # discard confirmation; cancellation retains the line.
+                            form.locator(".si-qty").fill("2")
+                            page.keyboard.press("Escape")
+                            discard=page.locator(".erp-glass-backdrop.open").filter(has_text="مدخلات لم تُحفظ")
+                            expect(discard).to_be_visible()
+                            page.keyboard.press("Escape")
+                            expect(discard).to_have_count(0)
+                            record("SalesInvoices","V191-05 Escape retains dirty row","admin","2",form.locator(".si-qty").input_value())
+                            form.locator(".si-qty").fill("1")
                             if engine=="chromium":
                                 # Reproduce the exact missing configuration through the real UI.
                                 before=query("SELECT COUNT(*) FROM dbo.Transactions")

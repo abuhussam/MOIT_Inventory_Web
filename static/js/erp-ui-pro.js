@@ -139,6 +139,11 @@
         document.removeEventListener('keydown', onKey);
         return;
       }
+      if (root.classList && root.classList.contains('modal-backdrop')) {
+        const top = _modalStack[_modalStack.length - 1];
+        if (top && top.bd !== root) return;
+        if (document.getElementById('glassConfirmBackdrop') || document.getElementById('wsShortcutsBackdrop')) return;
+      }
       if (e.key === 'F2' && typeof h.onF2 === 'function') {
         e.preventDefault();
         h.onF2(e);
@@ -228,11 +233,13 @@
     if (_escBound) return;
     _escBound = true;
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && _modalStack.length > 0) {
+      if (e.key === 'Escape' && !e.defaultPrevented && _modalStack.length > 0) {
+        // The legacy Glass confirmation and shortcuts overlay own their own Escape.
+        if (document.getElementById('glassConfirmBackdrop') || document.getElementById('wsShortcutsBackdrop')) return;
         const top = _modalStack[_modalStack.length - 1];
         if (top && typeof top.close === 'function') {
           e.preventDefault();
-          top.close();
+          (top.requestClose || top.close)();
         }
       }
     });
@@ -283,33 +290,67 @@
     attachDigitNormalizer(bd);
 
     let closed = false;
+    let saving = false;
+    let dirty = false;
+    let guardDialog = null;
+    let observer = null;
     let unbindKbd = null;
+    const form = bd.querySelector('form');
+    const guardDirty = !!(form && ['newSiForm','newPiForm','newJournalForm','newVoucherForm'].includes(form.id));
+    const priorFocus = document.activeElement;
     const entry = {
       bd,
       close: () => {
         if (closed) return;
         closed = true;
         if (unbindKbd) unbindKbd();
+        if (observer) observer.disconnect();
         const idx = _modalStack.indexOf(entry);
         if (idx >= 0) _modalStack.splice(idx, 1);
         bd.classList.add('erp-glass-closing');
         setTimeout(() => {
           if (bd.parentNode) bd.remove();
+          if (priorFocus && priorFocus.isConnected && !document.querySelector('.erp-glass-backdrop.open:not(.erp-glass-closing)')) {
+            try { priorFocus.focus({preventScroll:true}); } catch (_) {}
+          }
         }, 160);
+      },
+      requestClose: () => {
+        if (closed || saving) return;
+        if (!guardDirty || !dirty) { entry.close(); return; }
+        if (guardDialog && guardDialog.bd.isConnected) return;
+        guardDialog = openGlassConfirm({
+          title: 'مدخلات لم تُحفظ',
+          messageHtml: 'ستفقد المدخلات والأسطر غير المحفوظة عند الإغلاق. هل تريد تجاهلها؟',
+          confirmText: 'تجاهل وإغلاق',
+          cancelText: 'متابعة الإدخال',
+          onConfirm: () => { if (!saving) entry.close(); },
+        });
       },
     };
     _modalStack.push(entry);
-
-    const closeSel = '.erp-m-close, .acct-m-close, .gl-m-close, .trs-m-close, .pur-m-close, .sls-m-close, .cls-m-close';
-    bd.querySelectorAll(closeSel).forEach((b) => b.addEventListener('click', entry.close));
-
-    if (closeOnBackdrop) {
-      bd.addEventListener('click', (e) => {
-        if (e.target === bd) entry.close();
+    if (guardDirty) {
+      const markDirty = () => { dirty = true; };
+      form.addEventListener('input', markDirty);
+      form.addEventListener('change', markDirty);
+      // Rows inserted/removed by button or keyboard are changes as well.
+      // Start after the synchronous initial row construction.
+      queueMicrotask(() => {
+        if (closed) return;
+        observer = new MutationObserver(markDirty);
+        form.querySelectorAll('tbody').forEach(tbody => observer.observe(tbody, {childList:true}));
       });
     }
 
-    const form = bd.querySelector('form');
+    const closeSel = '.erp-m-close, .acct-m-close, .gl-m-close, .trs-m-close, .pur-m-close, .sls-m-close, .cls-m-close';
+    bd.querySelectorAll(closeSel).forEach((b) => b.addEventListener('click', entry.requestClose));
+
+    if (closeOnBackdrop) {
+      bd.addEventListener('click', (e) => {
+        if (e.target === bd) entry.requestClose();
+      });
+    }
+
     if (form && typeof onSubmit === 'function') {
       unbindKbd = bindShortcuts(bd, {
         onCtrlEnter: () => {
@@ -319,6 +360,8 @@
       });
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (saving || closed || (guardDialog && guardDialog.bd.isConnected)) return;
+        saving = true;
         clearAllErrors(form);
         const submitBtn = form.querySelector('button[type="submit"]');
         const prevText = submitBtn ? submitBtn.textContent : '';
@@ -331,6 +374,7 @@
         } catch (err) {
           toast(arErr(err, errorFallback), 'error');
         } finally {
+          saving = false;
           if (submitBtn && document.body.contains(submitBtn)) {
             submitBtn.disabled = false;
           }
@@ -340,7 +384,7 @@
 
     requestAnimationFrame(() => {
       const firstInput = bd.querySelector('.erp-glass-modal-body input:not([type="hidden"]):not([disabled]), .erp-glass-modal-body select:not([disabled]), .erp-glass-modal-body textarea:not([disabled])');
-      if (firstInput && typeof firstInput.focus === 'function') {
+      if (firstInput && typeof firstInput.focus === 'function' && !bd.contains(document.activeElement)) {
         try { firstInput.focus({ preventScroll: true }); } catch (_) {}
       }
     });
