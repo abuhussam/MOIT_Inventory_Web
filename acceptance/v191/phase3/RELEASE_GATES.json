@@ -6,15 +6,15 @@
     "run": 47268029342
   },
   "last_completed_run": {
-    "sha": "a132c99e75f16a8347c66191cd515c2803a970ec",
-    "run": 47268029342,
+    "sha": "8049b2d90047a7c112f715e26b8659844a7d52d1",
+    "run": 47269527456,
     "regression": "PASS",
     "navigation": "PASS",
-    "sql": "PASS",
+    "sql": "FAIL",
     "invoice_dom": "PASS",
     "supply_chain": "PASS"
   },
-  "candidate_status": "Paged movement optimization and paired acceptance added; new candidate requires CI",
+  "candidate_status": "ODBC temporary table scope corrected; real integrated rerun required",
   "gates": {
     "phase2_critical_closure": {
       "status": "BLOCKED",
@@ -30,7 +30,7 @@
     },
     "sql2022_compat120": {
       "status": "NOT_RUN",
-      "reason": "Latest verified checkpoint PASS; new candidate NOT_RUN"
+      "reason": "Run 47269527456 failed SQLSTATE 42S02/208 at first movement page; explicit outer-session temp DDL correction pending actual SQL"
     },
     "sql2014_express": {
       "status": "BLOCKED",
@@ -58,7 +58,7 @@
     },
     "performance": {
       "status": "BLOCKED",
-      "reason": "Compact catalog 4100 vs 1000100 options PASS. 100k movement P95 8366.78ms on checkpoint; paired optimization test pending. Representative mixed scale/soak incomplete."
+      "reason": "Paired 100k performance gate not reached due to ODBC scope failure; candidate corrected without bypassing gate"
     },
     "distribution": {
       "status": "NOT_RUN",
