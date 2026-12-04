@@ -75,8 +75,11 @@ class DeepAuditRegressionTests(unittest.TestCase):
     def test_reports_sql_and_zero_alert_deep_link_contract(self) -> None:
         base = Path(__file__).resolve().parent.parent
         rep_py = (base / "app/reports_store.py").read_text(encoding="utf-8")
-        self.assertIn("@FromStoreId=?, @ToStoreId=?", rep_py)
-        self.assertIn('if oil_only and not bool(d.get("IsOilChange", False)):', rep_py)
+        # The new parameterized view query applies both predicates before paging.
+        self.assertIn("(V.FromStoreId=? OR V.ToStoreId=?)", rep_py)
+        self.assertIn("params.extend((store_id, store_id))", rep_py)
+        self.assertIn('where.append("V.IsOilChange=1")', rep_py)
+        self.assertIn("COUNT_BIG(*) OVER() AS TotalCount", rep_py)
 
         al_js = (base / "static/js/alerts.js").read_text(encoding="utf-8")
         rep_js = (base / "static/js/reports.js").read_text(encoding="utf-8")

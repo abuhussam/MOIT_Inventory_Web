@@ -277,7 +277,7 @@ class ReportsService:
                 params.append(value)
         source = " FROM dbo.vw_TransactionSummaryDetailed V WHERE " + " AND ".join(where)
         sql = """SELECT V.TransId,V.TransNo,V.TransTypeName,V.TransDate,
-                        V.FromStorePath,V.ToStorePath,V.DisplayDirectorName,V.LinesCount,V.CreatedByName,
+                        V.FromStorePath,V.ToStorePath,COALESCE(NULLIF(V.DisplayDirectorName,N''),V.DirectedEntityName),V.LinesCount,V.CreatedByName,
                         COUNT_BIG(*) OVER() AS TotalCount,
                         SUM(CONVERT(bigint,V.LinesCount)) OVER() AS TotalLines""" + source + " ORDER BY V.TransDate DESC,V.TransId DESC"
         args = list(params)
@@ -385,7 +385,7 @@ class ReportsService:
         # already materializes the complete movement but drops global totals.
         # Keep materialization in SQL and transfer only the requested page,
         # except for an explicit print/export. No persistent schema changes.
-        sql = """
+        create_sql = """
             SET NOCOUNT ON;
             CREATE TABLE #ReportMovement (
                 TransId INT, LineId INT, TransNo NVARCHAR(50), TransTypeName NVARCHAR(50),
@@ -396,40 +396,50 @@ class ReportsService:
                 BaseQuantity DECIMAL(18,3), InQuantity DECIMAL(18,3), OutQuantity DECIMAL(18,3),
                 RunningBalance DECIMAL(18,3), OrderedBy NVARCHAR(200), Notes NVARCHAR(MAX),
                 IsCancelled BIT, IsOpeningRow BIT);
+        """
+        populate_sql = """
             INSERT INTO #ReportMovement
             EXEC dbo.usp_Report_ItemMovementWithOpeningBalance
                 @ItemId=?, @StoreId=?, @DateFrom=?, @DateTo=?;
+        """
+        totals_sql = """
             SELECT COUNT_BIG(CASE WHEN IsOpeningRow=0 THEN 1 END),
                 COALESCE(MAX(CASE WHEN IsOpeningRow=1 THEN RunningBalance END),0),
                 COALESCE((SELECT TOP(1) RunningBalance FROM #ReportMovement
                     ORDER BY IsOpeningRow ASC,TransDate DESC,TransId DESC,LineId DESC),0)
             FROM #ReportMovement;
+        """
+        sql = """
             SELECT TransNo,TransTypeName,TransDate,FromStorePath,ToStorePath,
                    InQuantity,OutQuantity,RunningBalance,OrderedBy,Notes
             FROM #ReportMovement WHERE IsOpeningRow=0
             ORDER BY TransDate,TransId,LineId
         """
-        params = [item_id, store_id, date_from, date_to]
+        params = []
         if page_size is not None:
             sql += " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
             params.extend(((page - 1) * page_size, page_size))
-        sql += "; DROP TABLE #ReportMovement;"
         with self.store._connect() as conn:
             cur = conn.cursor()
-            cur.execute(sql, tuple(params))
-            total, opening, closing = cur.fetchone()
-            if not cur.nextset():
-                raise RuntimeError("تعذر قراءة نتيجة تقرير حركة الصنف.")
+            # Separate ODBC executions on the same session: the temporary snapshot
+            # remains stable, without relying on driver-specific nextset behavior.
+            cur.execute(create_sql)
+            try:
+                cur.execute(populate_sql, (item_id, store_id, date_from, date_to))
+                cur.execute(totals_sql)
+                total, opening, closing = cur.fetchone()
+                cur.execute(sql, tuple(params))
+                raw_rows = cur.fetchall()
+            finally:
+                cur.execute("DROP TABLE #ReportMovement;")
             rows = []
-            for r in cur.fetchall():
+            for r in raw_rows:
                 from_path, to_path = str(r[3] or ""), str(r[4] or "")
                 sp = f"{from_path} → {to_path}" if from_path and to_path else (to_path or from_path)
                 rows.append({"trans_no": str(r[0] or ""), "trans_type_ar": str(r[1] or ""),
                              "trans_date": str(r[2] or "")[:10], "store_path": sp,
                              "in_qty": float(r[5] or 0), "out_qty": float(r[6] or 0),
                              "running_balance": float(r[7]), "ordered_by": str(r[8] or r[9] or "")})
-            while cur.nextset():
-                pass
         opening, closing = float(opening), float(closing)
         item_units = self.master.list_item_units(item_id)
         for ev in rows:

@@ -44,7 +44,10 @@ class TestAuditV77FinalGold(unittest.TestCase):
         self.assertIn("openGlassPromptModal", ops_js)
 
         rep_js = (ROOT / "static" / "js" / "reports.js").read_text(encoding="utf-8")
-        self.assertGreaterEqual(rep_js.count("page=1&page_size=10000"), 2)
+        # A full report is now explicit, not an arbitrary 10,000-row page.
+        self.assertGreaterEqual(rep_js.count("complete=true"), 2)
+        self.assertIn("res.total_count !== res.rows.length", rep_js)
+        self.assertIn("await printComplete", rep_js)
         self.assertIn("validateDateRangeUI", rep_js)
 
         aud_js = (ROOT / "static" / "js" / "audit.js").read_text(encoding="utf-8")
