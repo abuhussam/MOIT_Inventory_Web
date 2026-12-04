@@ -1,0 +1,25 @@
+/* Isolated source contracts; not financial/real-browser acceptance. */
+const fs=require('node:fs');const path=require('node:path');
+async function verify(read) {
+ const out=[];const equal=(a,b)=>{if(a!==b)throw Error('expected '+b+' got '+a);};
+ const test=async(id,fn)=>{try{await fn();out.push({id,status:'PASS'});}catch(e){out.push({id,status:'FAIL',error:String(e)});}};
+ const cut=(s,a,b)=>{const i=s.indexOf(a),j=s.indexOf(b,i+1);if(i<0||j<i)throw Error('missing source');return s.slice(i,j);};
+ const sales=await read('static/js/sales.js');
+ const cart=[{qty:2,price:100}];
+ const validate=new Function('window','cart',cut(sales,'      function validateCartInput(inp, apply = false)','      const numericInputs')+';return validateCartInput;')({},cart);
+ const make=(value,qty=true,valid=true)=>({value,validity:{valid},classList:{contains:()=>qty},dataset:{idx:'0'},setCustomValidity(s){this.validationMessage=s;}});
+ for(const [label,raw,qty,expected] of [['empty quantity','',true,false],['zero quantity','0',true,false],['negative quantity','-1',true,false],['valid quantity','1.125',true,true],['excess quantity precision','1.1251',true,false],['empty price','',false,false],['explicit zero price','0',false,true],['negative price','-1',false,false],['valid four decimals','12.3456',false,true],['excess price precision','12.34567',false,false],['non-finite','Infinity',false,false]]) {
+  await test('UX-0022 '+label,()=>equal(validate(make(raw,qty)),expected));
+ }
+ await test('UX-0022 rejection leaves cart intact',()=>{equal(validate(make(''),true),false);equal(cart[0].qty,2);equal(validate(make('',false),true),false);equal(cart[0].price,100);});
+ await test('UX-0022 explicit zero price applies',()=>{equal(validate(make('0',false),true),true);equal(cart[0].price,0);});
+ const erp=await read('static/js/erp-ui-pro.js');
+ const nodes=new Map(); const document={getElementById:id=>nodes.get(id),createElement:()=>({setAttribute(){},remove(){nodes.delete(this.id)}})};
+ const parent={appendChild:n=>nodes.set(n.id,n)};
+ const mk=()=>{const attrs=new Map([['aria-describedby','help']]);return {parentElement:parent,dataset:{},classList:{add(){},remove(){}},getAttribute:k=>attrs.get(k),setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k),addEventListener(){},focus(){}};};
+ const api=new Function('document',cut(erp,'  let fieldErrorSequence','  function clearAllErrors')+';return {setFieldError,clearFieldError};')(document);
+ await test('UX-0004 independent aria-describedby',()=>{let a=mk(),b=mk();api.setFieldError(a,'A');api.setFieldError(b,'B');equal(nodes.size,2);equal(a.getAttribute('aria-describedby'),'help '+a.dataset.erpErrorId);equal(b.getAttribute('aria-describedby'),'help '+b.dataset.erpErrorId);equal(a.dataset.erpErrorId===b.dataset.erpErrorId,false);});
+ await test('UX-0030 clearing one field preserves sibling error',()=>{nodes.clear();let a=mk(),b=mk();api.setFieldError(a,'A');api.setFieldError(b,'B');let id=b.dataset.erpErrorId;api.clearFieldError(a);equal(nodes.size,1);equal(nodes.has(id),true);equal(a.getAttribute('aria-describedby'),'help');equal(b.getAttribute('aria-invalid'),'true');});
+ return out;
+}
+verify(p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8')).then(r=>{console.log(JSON.stringify(r,null,2));if(r.some(x=>x.status!=='PASS'))process.exitCode=1;}).catch(e=>{console.error(e);process.exitCode=1;});
