@@ -142,6 +142,8 @@
     const root = rootEl || document;
     const h = handlers || {};
     const onKey = (e) => {
+      if (e.defaultPrevented || e.repeat || e.isComposing) return;
+      if (root !== document && (!root.getClientRects().length || root.closest('[inert], [aria-hidden="true"]'))) return;
       if (root !== document && !document.body.contains(root)) {
         document.removeEventListener('keydown', onKey);
         return;
@@ -303,7 +305,7 @@
     let observer = null;
     let unbindKbd = null;
     const form = bd.querySelector('form');
-    const guardDirty = !!(form && ['newSiForm','newPiForm','newJournalForm','newVoucherForm'].includes(form.id));
+    const guardDirty = !!form;
     const priorFocus = document.activeElement;
     const entry = {
       bd,
@@ -312,6 +314,8 @@
         closed = true;
         if (unbindKbd) unbindKbd();
         if (observer) observer.disconnect();
+        bd.classList.remove('open');
+        bd.setAttribute('aria-hidden','true');
         const idx = _modalStack.indexOf(entry);
         if (idx >= 0) _modalStack.splice(idx, 1);
         bd.classList.add('erp-glass-closing');
