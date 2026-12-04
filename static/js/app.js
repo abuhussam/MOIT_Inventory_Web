@@ -194,6 +194,74 @@
     return {items};
   };
 
+  // Build a single searchable catalog per composer. Small catalogs retain
+  // the existing native select, large catalogs render at most 40 matches
+  // plus the currently selected item and the empty option.
+  window.createInvoiceCatalog = function(items, unitOf) {
+    if (items.length <= 200) return null;
+    const normalize = value => String(value ?? '').trim().toLocaleLowerCase();
+    const entries = items.map(item => ({
+      id: String(item.item_id),
+      label: String(item.item_code ?? '') + ' — ' + String(item.item_name ?? ''),
+      search: normalize(String(item.item_code ?? '') + ' ' + String(item.item_name ?? '')),
+      unit: String(unitOf(item) || ''),
+    }));
+    const byId = new Map(entries.map(entry => [entry.id, entry]));
+    const limit = 40;
+    return {
+      attach(select) {
+        const search = document.createElement('input');
+        search.type = 'search';
+        search.className = 'input invoice-item-search';
+        search.placeholder = 'بحث بالكود أو اسم الصنف';
+        search.setAttribute('aria-label', 'البحث عن صنف في الكتالوج');
+        search.autocomplete = 'off';
+        search.style.cssText = 'width:100%;min-width:190px;margin-bottom:4px;';
+        const status = document.createElement('small');
+        status.className = 'invoice-item-status';
+        status.style.cssText = 'display:block;color:var(--muted);margin-top:3px;';
+        status.setAttribute('aria-live','polite');
+        select.before(search);
+        select.after(status);
+        select.setAttribute('aria-label','اختيار الصنف من نتائج البحث');
+        const draw = () => {
+          const current = select.value;
+          const tokens = normalize(search.value).split(/\s+/).filter(Boolean);
+          const hits = [];
+          let matched = 0;
+          for (const entry of entries) {
+            if (tokens.every(token => entry.search.includes(token))) {
+              matched++;
+              if (hits.length < limit) hits.push(entry);
+            }
+          }
+          const selected = byId.get(current);
+          if (selected && !hits.some(entry => entry.id === current)) hits.unshift(selected);
+          const fragment = document.createDocumentFragment();
+          fragment.appendChild(new Option('— اختر صنفاً —',''));
+          for (const entry of hits) {
+            const option = new Option(entry.label,entry.id);
+            option.dataset.unit = entry.unit;
+            fragment.appendChild(option);
+          }
+          select.replaceChildren(fragment);
+          select.value = selected ? current : '';
+          status.textContent = matched === 0 ? 'لا توجد نتائج مطابقة' :
+            'النتائج: ' + Math.min(limit,matched) + ' من ' + matched + (matched > limit ? ' — ضيّق البحث' : '');
+        };
+        search.addEventListener('input', draw);
+        search.addEventListener('keydown', event => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            // Never silently choose a result; keyboard enters the native list.
+            select.focus();
+          }
+        });
+        draw();
+      },
+    };
+  };
+
   async function apiFetch(url, options = {}) {
     let res;
     try {

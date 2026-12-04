@@ -67,7 +67,25 @@ with (OUT/"server.log").open("w",encoding="utf-8") as log:
                     form=page.locator("#"+form_id)
                     expect(form).to_be_visible(timeout=60000)
                     opening_ms=round((time.perf_counter()-start)*1000,3)
-                    expect(form.locator("."+prefix+"-it").first.locator("option")).to_have_count(10001,timeout=60000)
+                    expect(form.locator("."+prefix+"-it").first.locator("option")).to_have_count(41,timeout=60000)
+                    expect(form.locator(".invoice-item-search")).to_have_count(1)
+                    first_select=form.locator("."+prefix+"-it").first
+                    first_select.select_option(str(real["item_id"]))
+                    expect(first_select).to_have_value(str(real["item_id"]))
+                    first_search=form.locator(".invoice-item-search").first
+                    # Full catalog remains accessible; searching must never change
+                    # the current selection or overwrite a manually entered price.
+                    first_price=form.locator("."+prefix+"-pr").first
+                    first_price.fill("9.125")
+                    for code,index in (("V191-00001",1),("V191-05000",5000),("V191-09999",9999)):
+                        first_search.fill(code)
+                        expect(first_select.locator(f'option[value="{1000000+index}"]')).to_have_count(1)
+                        expect(first_select).to_have_value(str(real["item_id"]))
+                        expect(first_price).to_have_value("9.125")
+                    first_search.fill("V191-no-match")
+                    expect(form.locator(".invoice-item-status").first).to_contain_text("لا توجد نتائج")
+                    expect(first_select).to_have_value(str(real["item_id"]))
+                    first_search.fill("")
                     previous=0
                     cdp=ctx.new_cdp_session(page)
                     cdp.send("Performance.enable")
@@ -87,16 +105,31 @@ with (OUT/"server.log").open("w",encoding="utf-8") as log:
                             option_nodes:[...document.querySelectorAll('.'+p+'-it')].reduce((n,el)=>n+el.options.length,0),
                             last_options:[...document.querySelectorAll('.'+p+'-it')].at(-1).options.length
                         })""",prefix)
-                        assert observed["option_nodes"]==count*10001
-                        assert observed["last_options"]==10001
+                        assert observed["option_nodes"]<=count*42,(count,observed)
+                        assert observed["last_options"]<=42
+                        assert first_select.input_value()==str(real["item_id"])
+                        assert first_price.input_value()=="9.125"
                         perf={m["name"]:m["value"] for m in cdp.send("Performance.getMetrics")["metrics"]}
                         row={"screen":screen,"rows":count,"catalog":10000,"opening_ms":opening_ms,
                             "incremental_add_ms":elapsed_ms,"option_nodes":observed["option_nodes"],
                             "js_heap_used_bytes":perf.get("JSHeapUsedSize"),"browser_nodes":perf.get("Nodes"),
-                            "first_quantity_preserved":True,"status":"MEASURED"}
+                            "first_quantity_preserved":True,"selection_and_manual_price_preserved":True,
+                            "option_budget_per_row":42,"status":"PASS"}
                         measurements.append(row); save()
                         print("V191-08 catalog diagnostic",json.dumps(row),flush=True)
                         previous=count
+                    last_search=form.locator(".invoice-item-search").last
+                    last_select=form.locator("."+prefix+"-it").last
+                    last_search.fill("V191-09999")
+                    expect(last_select.locator('option[value="1009999"]')).to_have_count(1)
+                    # Select a synthetic item in purchase only; sale price requires
+                    # actual financial data and is covered by the real SQL tests.
+                    if prefix=="pi":
+                        last_select.select_option("1009999")
+                        expect(last_select).to_have_value("1009999")
+                        last_search.fill("V191-00001")
+                        expect(last_select).to_have_value("1009999")
+                        assert form.locator("."+prefix+"-un").last.input_value()==str(unit)
                     assert not errors,errors
                     ctx.close()
                 finally:browser.close()

@@ -450,7 +450,8 @@
       const boxes = boxRes.items || [];
       const banks = bnkRes.items || [];
 
-      const itemOpts = ['<option value="">— اختر صنفاً —</option>'].concat(itemsList.map((x) => `<option value="${x.item_id}" data-unit="${x.default_unit_id || x.unit_id || x.base_unit_id || ''}">${escapeHtml(x.item_code)} — ${escapeHtml(x.item_name)}</option>`)).join('');
+      const compactCatalog = window.createInvoiceCatalog(itemsList, x => x.default_unit_id || x.unit_id || x.base_unit_id);
+      const itemOpts = compactCatalog ? '<option value="">— اختر صنفاً —</option>' : ['<option value="">— اختر صنفاً —</option>'].concat(itemsList.map((x) => `<option value="${x.item_id}" data-unit="${x.default_unit_id || x.unit_id || x.base_unit_id || ''}">${escapeHtml(x.item_code)} — ${escapeHtml(x.item_name)}</option>`)).join('');
       const unitOpts = units.map((u) => `<option value="${u.unit_id}">${escapeHtml(u.unit_name)}</option>`).join('');
 
       const body = `
@@ -608,6 +609,7 @@
           <td class="mono si-lt">0.00</td>
           <td><button type="button" class="btn btn-sm btn-danger si-rm">✕</button></td>`;
         const itSel = tr.querySelector('.si-it');
+        if (compactCatalog) compactCatalog.attach(itSel);
         const unSel = tr.querySelector('.si-un');
         const prInp = tr.querySelector('.si-pr');
         let priceVersion = 0;
@@ -689,7 +691,10 @@
           onAltN: () => addRow(),
           onF2: () => {
             const sels = bd.querySelectorAll('#siLinesBody .si-it');
-            if (sels.length) sels[sels.length - 1].focus();
+            if (sels.length) {
+              const last = sels[sels.length - 1];
+              (last.parentElement.querySelector('.invoice-item-search') || last).focus();
+            }
           },
         });
       }

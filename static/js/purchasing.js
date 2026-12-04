@@ -418,7 +418,8 @@
       const banks = bnkRes.items || [];
       const postAccts = (accRes.items || []).filter((a) => a.is_posting && a.is_active);
 
-      const itemOpts = ['<option value="">— اختر صنفاً —</option>'].concat(itemsList.map((x) => `<option value="${x.item_id}" data-unit="${x.base_unit_id || ''}">${escapeHtml(x.item_code)} — ${escapeHtml(x.item_name)}</option>`)).join('');
+      const compactCatalog = window.createInvoiceCatalog(itemsList, x => x.base_unit_id);
+      const itemOpts = compactCatalog ? '<option value="">— اختر صنفاً —</option>' : ['<option value="">— اختر صنفاً —</option>'].concat(itemsList.map((x) => `<option value="${x.item_id}" data-unit="${x.base_unit_id || ''}">${escapeHtml(x.item_code)} — ${escapeHtml(x.item_name)}</option>`)).join('');
       const unitOpts = units.map((u) => `<option value="${u.unit_id}">${escapeHtml(u.unit_name)}</option>`).join('');
       const accOpts = postAccts.map((a) => `<option value="${a.account_id}">${escapeHtml(a.account_code)} — ${escapeHtml(a.account_name)}</option>`).join('');
 
@@ -591,6 +592,7 @@
           <td class="mono pi-lt">0.00</td>
           <td><button type="button" class="btn btn-sm btn-danger pi-rm">✕</button></td>`;
         const itSel = tr.querySelector('.pi-it');
+        if (compactCatalog) compactCatalog.attach(itSel);
         const unSel = tr.querySelector('.pi-un');
         itSel.addEventListener('change', () => {
           const opt = itSel.options[itSel.selectedIndex];
@@ -621,7 +623,10 @@
           onAltN: () => addItemRow(),
           onF2: () => {
             const sels = bd.querySelectorAll('#piLinesBody .pi-it');
-            if (sels.length) sels[sels.length - 1].focus();
+            if (sels.length) {
+              const last = sels[sels.length - 1];
+              (last.parentElement.querySelector('.invoice-item-search') || last).focus();
+            }
           },
         });
       }
