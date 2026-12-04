@@ -863,24 +863,49 @@
 
     let requestId = window.newPostingId();
     let paying = false;
+    let outcomeUnknown = false;
     let searchSequence = 0;
     let renderVersion = 0;
     async function lookup(text) {
       return (await apiFetch(`/api/master/items?search=${encodeURIComponent(text)}&page=1&page_size=40&include_inactive=false`)).items || [];
     }
     async function addItem(it) {
-      if (paying) return;
+      if (paying || outcomeUnknown) return;
       const uid = it.default_unit_id || it.unit_id || it.base_unit_id || defaultUnitId;
       const price = await apiFetch(`/api/sales/prices/resolve?item_id=${it.item_id}&unit_id=${uid}`);
       if (price.source === 'MANUAL' || price.sale_price_base == null || !Number.isFinite(Number(price.sale_price_base))) {
         throw new Error('السعر غير متوفر. أدخل سعر الصنف في شاشة التسعير أولاً.');
       }
+      if (paying || outcomeUnknown) return;
       const existing = cart.find(c => c.item_id === it.item_id && c.unit_id === uid);
       if (existing) existing.qty += 1;
       else cart.push({item_id:it.item_id, item_name:it.item_name, unit_id:uid, qty:1, price:Number(price.sale_price_base)});
       filterText = '';
       renderPos();
       container.querySelector('#posSearch')?.focus();
+    }
+    function applyConfirmedInvoice(inv) {
+      if (!inv || inv.status !== 'POSTED' || !inv.invoice_id || !inv.invoice_no) return false;
+      confirmedPosInvoiceId = inv.invoice_id;
+      outcomeUnknown = false;
+      requestId = window.newPostingId();
+      cart = [];
+      toast(`تم إصدار فاتورة البيع السريع ${inv.invoice_no} بنجاح.`, 'success');
+      return true;
+    }
+    async function reconcilePos() {
+      if (paying || !outcomeUnknown) return;
+      paying = true;
+      try {
+        const result = await apiFetch(`/api/sales/invoices/request-status/${encodeURIComponent(requestId)}`);
+        if (result.state === 'COMMITTED' && applyConfirmedInvoice(result.invoice)) return;
+        toast('نتيجة العملية غير مؤكدة — لا تعِد الدفع. راجع حالة الطلب لاحقاً.', 'error');
+      } catch (_) {
+        toast('تعذر التحقق من نتيجة العملية. لا تعِد الدفع.', 'error');
+      } finally {
+        paying = false;
+        if (container.querySelector('#posSearch')) renderPos();
+      }
     }
     function renderPos() {
       const prevStore = container.querySelector('#posStore')?.value;
@@ -1016,11 +1041,20 @@
       }
       document.getElementById('posClear').addEventListener('click', () => { cart = []; renderPos(); });
 
+      if (outcomeUnknown) {
+        const statusBtn = document.createElement('button');
+        statusBtn.type = 'button'; statusBtn.className = 'btn';
+        statusBtn.textContent = 'التحقق من نتيجة البيع — لا تعِد الدفع';
+        statusBtn.addEventListener('click', reconcilePos);
+        container.querySelector('#posClear').parentElement.appendChild(statusBtn);
+        container.querySelectorAll('#posPayCash, #posPayBank, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
+      }
       const checkout = async (payType) => {
         if (paying) return;
         if (!cart.length) { toast('السلة فارغة — أضف صنفاً أولاً.', 'error'); return; }
         try {
           paying = true;
+          container.querySelectorAll('#posPayCash, #posPayBank, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
           const resp = await apiFetch('/api/sales/invoices', {
             method: 'POST',
             body: JSON.stringify({
@@ -1032,14 +1066,18 @@
               lines: cart.map((c) => ({ item_id: c.item_id, unit_id: c.unit_id, quantity: c.qty, unit_price_foreign: c.price })),
             }),
           });
-          confirmedPosInvoiceId = resp.invoice?.invoice_id || null;
-          toast(`تم إصدار فاتورة البيع السريع ${resp.invoice ? resp.invoice.invoice_no : ''} بنجاح.`, 'success');
-          requestId = window.newPostingId();
-          cart = [];
-          renderPos();
+          if (!applyConfirmedInvoice(resp.invoice)) throw new Error('نتيجة الحفظ غير مؤكدة.');
         } catch (err) {
-          toast(arErr(err, 'تعذّر إتمام البيع.'), 'error');
-        } finally { paying = false; }
+          if (!err.httpStatus || err.httpStatus >= 500 || err.httpStatus === 409) {
+            outcomeUnknown = true;
+            toast('نتيجة البيع غير مؤكدة — تحقق من الطلب قبل أي إعادة للدفع.', 'error');
+          } else {
+            toast(arErr(err, 'تعذّر إتمام البيع.'), 'error');
+          }
+        } finally {
+          paying = false;
+          if (container.querySelector('#posSearch')) renderPos();
+        }
       };
       const pc = document.getElementById('posPayCash');
       const pb = document.getElementById('posPayBank');
