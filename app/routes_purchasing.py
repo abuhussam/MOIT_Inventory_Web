@@ -23,6 +23,10 @@ class SupplierPayload(BaseModel):
     is_active: bool = True
 
 
+class SupplierUpdatePayload(SupplierPayload):
+    supplier_name: Optional[str] = None
+
+
 class PurchaseLinePayload(BaseModel):
     item_id: int
     unit_id: int
@@ -105,10 +109,10 @@ def build_purchasing_router(
             raise _map_err(exc)
 
     @router.put("/suppliers/{supplier_id}")
-    def api_update_supplier(supplier_id: int, body: SupplierPayload, session=Depends(get_current_session)):
+    def api_update_supplier(supplier_id: int, body: SupplierUpdatePayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "Suppliers", "edit")
         try:
-            return {"ok": True, "item": purchasing_svc.update_supplier(supplier_id, body.dict(), session.user_id)}
+            return {"ok": True, "item": purchasing_svc.update_supplier(supplier_id, body.dict(exclude_unset=True), session.user_id)}
         except Exception as exc:
             raise _map_err(exc)
 

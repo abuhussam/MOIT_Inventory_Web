@@ -92,6 +92,10 @@ def run(server, output):
             call("PUT",f"/api/sales/customers/{cid}",json={"phone":"002"})
             assert query("SELECT Phone,Email FROM dbo.Customers WHERE CustomerId=?",cid)==[("002","chromium@example.invalid")]
             print("PASS SQL V191-03 partial customer update",flush=True)
+            call("PUT",f"/api/purchasing/suppliers/{supplier}",json={"email":"supplier@example.invalid"})
+            call("PUT",f"/api/purchasing/suppliers/{supplier}",json={"phone":"002"})
+            assert query("SELECT Phone,Email FROM dbo.Suppliers WHERE SupplierId=?",supplier)==[("002","supplier@example.invalid")]
+            print("PASS SQL V191-03 partial supplier update",flush=True)
             # A separate item prevents this replay fixture from changing the browser purchase WAC assertion.
             replay_item=master.create_item("V191 replay item",cat,unit,1)["item_id"]
             payload=dict(request_id=str(uuid4()),trans_type="IN",to_store_id=sid,trans_date=today,

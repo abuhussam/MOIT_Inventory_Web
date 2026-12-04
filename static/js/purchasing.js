@@ -247,8 +247,8 @@
               <div class="field"><label>كود المورد (تلقائي إذا تُرك فارغاً)</label><input name="supplier_code" class="input mono" value="${escapeHtml(existing ? existing.supplier_code : '')}" ${existing ? 'disabled' : ''}></div>
               <div class="field"><label>اسم المورد</label><input name="supplier_name" class="input" value="${escapeHtml(existing ? existing.supplier_name : '')}" required></div>
               <div class="field"><label>مجموعة الموردين (توريث حساب الذمم تلقائياً)</label><select name="supplier_group_id" class="input"><option value="">— بدون مجموعة (حساب 2101 الافتراضي) —</option>${grpOpts}</select></div>
-              <div class="field"><label>رقم الهاتف</label><input name="phone" class="input mono" value="${escapeHtml(existing ? existing.phone : '')}"></div>
-              <div class="field"><label>البريد الإلكتروني</label><input name="email" type="email" class="input" value="${escapeHtml(existing ? existing.email : '')}"></div>
+              <div class="field"><label>رقم الهاتف</label><input name="phone" type="tel" maxlength="60" autocomplete="tel" class="input mono" value="${escapeHtml(existing ? existing.phone : '')}"></div>
+              <div class="field"><label>البريد الإلكتروني</label><input name="email" type="email" maxlength="120" autocomplete="email" class="input" value="${escapeHtml(existing ? existing.email : '')}"></div>
               <div class="field"><label>الرقم الضريبي</label><input name="tax_no" class="input mono" value="${escapeHtml(existing ? existing.tax_no : '')}"></div>
               <div class="field" style="grid-column:1/-1;"><label>العنوان</label><input name="address" class="input" value="${escapeHtml(existing ? existing.address : '')}"></div>
             </div>
@@ -263,14 +263,28 @@
             supplier_code: String(fd.get('supplier_code') || '').trim() || null,
             supplier_name: String(fd.get('supplier_name') || '').trim(),
             supplier_group_id: fd.get('supplier_group_id') ? Number(fd.get('supplier_group_id')) : null,
-            phone: String(fd.get('phone') || '').trim(),
-            email: String(fd.get('email') || '').trim(),
+            phone: String(form.elements.namedItem('phone').value || '').trim(),
+            email: String(form.elements.namedItem('email').value || '').trim(),
             tax_no: String(fd.get('tax_no') || '').trim(),
             address: String(fd.get('address') || '').trim(),
             is_active: existing ? Boolean(fd.get('is_active')) : true,
           };
           if (existing) {
-            await apiFetch(`/api/purchasing/suppliers/${existing.supplier_id}`, { method: 'PUT', body: JSON.stringify(payload) });
+            const changes = {};
+            for (const [key, value] of Object.entries(payload)) {
+              if (key === 'supplier_code') continue;
+              const old = existing[key];
+              if (key === 'supplier_group_id') {
+                if (Number(old || 0) !== Number(value || 0)) changes[key] = value;
+              } else if (key === 'is_active' ? Boolean(old) !== value : String(old ?? '').trim() !== value) {
+                changes[key] = value;
+              }
+            }
+            const saved = await apiFetch(`/api/purchasing/suppliers/${existing.supplier_id}`, { method: 'PUT', body: JSON.stringify(changes) });
+            if (!saved.item || Number(saved.item.supplier_id) !== Number(existing.supplier_id) ||
+                ['phone','email'].some(key => Object.hasOwn(changes,key) && String(saved.item[key] ?? '') !== changes[key])) {
+              throw new Error('لم تتطابق بيانات المورد المحفوظة مع المدخلات؛ بقي النموذج مفتوحاً للمراجعة.');
+            }
             toast('تم تحديث بيانات المورد.', 'success');
             if (window.ErpFxPro) window.ErpFxPro.stampSeal('تم تحديث المورد ✓');
           } else {

@@ -268,65 +268,69 @@ class PurchasingService:
         return next(x for x in self.list_suppliers(include_inactive=True) if x["supplier_id"] == new_id)
 
     def update_supplier(self, supplier_id: int, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
-        name = str(data.get("supplier_name") or "").strip()[:200]
-        if not name:
+        # Only supplied fields participate in the update. Empty strings intentionally
+        # clear optional text; absence must never overwrite a stored value.
+        changes = {}
+        for key, limit in (("supplier_name", 200), ("phone", 60), ("email", 120),
+                           ("address", 250), ("tax_no", 80)):
+            if key in data:
+                changes[key] = str(data[key] or "").strip()[:limit]
+        if "supplier_name" in changes and not changes["supplier_name"]:
             raise ValueError("اسم المورد إلزامي.")
-        phone = str(data.get("phone") or "").strip()[:60]
-        email = str(data.get("email") or "").strip()[:120]
-        address = str(data.get("address") or "").strip()[:250]
-        tax_no = str(data.get("tax_no") or "").strip()[:80]
-        is_active = bool(data.get("is_active", True))
+        if "is_active" in data:
+            changes["is_active"] = bool(data["is_active"])
         sg_provided = "supplier_group_id" in data
         sg_id = int(data["supplier_group_id"]) if data.get("supplier_group_id") else None
-        sg_map = self._get_supplier_groups_map()
         grp_acc_id = None
-        if sg_id is not None:
-            if sg_id not in sg_map:
-                raise ValueError("مجموعة الموردين المحددة غير موجودة.")
-            grp_acc_id = sg_map[sg_id].get("parent_payable_account_id")
+        if sg_provided:
+            if sg_id is not None:
+                sg_map = self._get_supplier_groups_map()
+                if sg_id not in sg_map:
+                    raise ValueError("مجموعة الموردين المحددة غير موجودة.")
+                grp_acc_id = sg_map[sg_id].get("parent_payable_account_id")
+            changes["supplier_group_id"] = sg_id
         explicit_acc_id = int(data["account_id"]) if data.get("account_id") else None
-
+        # Preserve existing group assignment behavior; no automatic reassignment
+        # for a partial update that does not mention the group.
+        new_acc = explicit_acc_id or (int(grp_acc_id) if grp_acc_id else None)
         if self.is_demo:
-            sup = next((x for x in self.store.suppliers if int(x["supplier_id"]) == int(supplier_id)), None)  # type: ignore
-            if not sup:
+            c = next((x for x in self.store.suppliers if int(x["supplier_id"]) == int(supplier_id)), None)
+            if not c:
                 raise KeyError("المورد غير موجود.")
-            upd = {"supplier_name": name, "phone": phone, "email": email, "address": address, "tax_no": tax_no, "is_active": is_active}
-            if sg_provided:
-                upd["supplier_group_id"] = sg_id
-            if explicit_acc_id:
-                upd["account_id"] = explicit_acc_id
-            elif sg_provided and grp_acc_id:
-                upd["account_id"] = int(grp_acc_id)
-            sup.update(upd)
-            self.store.write_audit_log("Suppliers", int(supplier_id), "EDIT", f"تعديل مورد {sup['supplier_code']}", actor_id)
+            if new_acc:
+                changes["account_id"] = new_acc
+            if changes:
+                c.update(changes)
+                self.store.write_audit_log("Suppliers", int(supplier_id), "EDIT", f"تعديل مورد {c['supplier_code']}", actor_id)
             return next(x for x in self.list_suppliers(include_inactive=True) if x["supplier_id"] == int(supplier_id))
 
-        sql_store: SqlServerDataStore = self.store  # type: ignore
-        with sql_store._connect() as conn:
+        # Fixed column allowlist, parameterized values. An atomic UPDATE of only
+        # the supplied columns cannot clobber a concurrent edit to another field.
+        columns = {"supplier_name": "SupplierName", "phone": "Phone", "email": "Email",
+                   "address": "Address", "tax_no": "TaxNo",
+                   "is_active": "IsActive", "supplier_group_id": "SupplierGroupID",
+                   "account_id": "AccountId"}
+        with self.store._connect() as conn:
             cur = conn.cursor()
             cur.execute("SELECT COL_LENGTH('dbo.Suppliers', 'SupplierGroupID');")
             has_sg_col = cur.fetchone()[0] is not None
-            new_acc = explicit_acc_id or (int(grp_acc_id) if (sg_provided and grp_acc_id) else None)
-            if has_sg_col and sg_provided:
-                if new_acc:
-                    cur.execute(
-                        "UPDATE dbo.Suppliers SET SupplierName=?, Phone=?, Email=?, Address=?, TaxNo=?, AccountId=?, SupplierGroupID=?, IsActive=? WHERE SupplierId=?;",
-                        (name, phone, email, address, tax_no, new_acc, sg_id, 1 if is_active else 0, int(supplier_id)),
-                    )
-                else:
-                    cur.execute(
-                        "UPDATE dbo.Suppliers SET SupplierName=?, Phone=?, Email=?, Address=?, TaxNo=?, SupplierGroupID=?, IsActive=? WHERE SupplierId=?;",
-                        (name, phone, email, address, tax_no, sg_id, 1 if is_active else 0, int(supplier_id)),
-                    )
+            if not has_sg_col:
+                changes.pop("supplier_group_id", None)
+            elif sg_provided and new_acc:
+                changes["account_id"] = new_acc
+            if changes:
+                assignments = ", ".join(columns[key] + "=?" for key in changes)
+                cur.execute("UPDATE dbo.Suppliers SET " + assignments + " WHERE SupplierId=?;",
+                            tuple(changes.values()) + (int(supplier_id),))
+                if cur.rowcount == 0:
+                    raise KeyError("المورد غير موجود.")
+                conn.commit()
             else:
-                cur.execute(
-                    "UPDATE dbo.Suppliers SET SupplierName=?, Phone=?, Email=?, Address=?, TaxNo=?, IsActive=? WHERE SupplierId=?;",
-                    (name, phone, email, address, tax_no, 1 if is_active else 0, int(supplier_id)),
-                )
-            if cur.rowcount == 0:
-                raise KeyError("المورد غير موجود.")
-            conn.commit()
-        self.store.write_audit_log("Suppliers", int(supplier_id), "EDIT", f"تعديل مورد #{supplier_id}", actor_id)
+                cur.execute("SELECT SupplierId FROM dbo.Suppliers WHERE SupplierId=?", (int(supplier_id),))
+                if cur.fetchone() is None:
+                    raise KeyError("المورد غير موجود.")
+        if changes:
+            self.store.write_audit_log("Suppliers", int(supplier_id), "EDIT", f"تعديل مورد #{supplier_id}", actor_id)
         return next(x for x in self.list_suppliers(include_inactive=True) if x["supplier_id"] == int(supplier_id))
 
     # ---------------- WEIGHTED AVERAGE COST (WAC) ----------------
