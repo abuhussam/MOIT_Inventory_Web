@@ -92,7 +92,58 @@
   }
 
   async function renderTransactions(item, container, ctx) {
-    const { apiFetch, escapeHtml } = ctx;
+    const { apiFetch, escapeHtml, actorId } = ctx;
+    // Store only opaque request identity, operation and target in the current
+    // browser tab. No document amounts, contents, attachments or credentials.
+    const pendingKey = 'moit.tx.pending.v191.' + String(actorId);
+    function readPending() {
+      if (!Number.isInteger(Number(actorId)) || Number(actorId) <= 0) throw new Error('تعذر تحديد المستخدم لاستعادة الطلب.');
+      const raw = sessionStorage.getItem(pendingKey);
+      if (!raw) return null;
+      const v = JSON.parse(raw);
+      if (!v || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v.request_id) ||
+          !['create','update'].includes(v.operation) ||
+          (v.operation === 'update' && (!Number.isInteger(v.trans_id) || v.trans_id <= 0))) {
+        throw new Error('تعذر التحقق من سجل طلب الحفظ المحلي.');
+      }
+      return v;
+    }
+    function rememberPending(v) {
+      const old = readPending();
+      if (old && old.request_id !== v.request_id) throw new Error('يوجد طلب حفظ سابق غير مؤكد. تحقق منه أولاً.');
+      sessionStorage.setItem(pendingKey, JSON.stringify(v));
+      if (readPending()?.request_id !== v.request_id) throw new Error('تعذر حفظ معرف الطلب قبل الترحيل.');
+    }
+    function clearPending(requestId) {
+      if (readPending()?.request_id === requestId) sessionStorage.removeItem(pendingKey);
+    }
+    async function recoverPending() {
+      let pending;
+      try {
+        pending = readPending();
+        if (!pending) { await load(); return; }
+        const status = await apiFetch(`/api/ops/transaction-requests/${pending.request_id}?operation=${pending.operation}`);
+        if (status.status === 'COMMITTED' && status.trans_id) {
+          // Status is authenticated and actor-scoped. Do not replay the write.
+          clearPending(pending.request_id);
+          if (window.showToast) window.showToast('تم العثور على السند المحفوظ سابقاً. راجع تفاصيله ومرفقاته.');
+          await load();
+          await openDetail(Number(status.trans_id));
+          return;
+        }
+        if (status.status !== 'NOT_FOUND') throw new Error('حالة الطلب غير معروفة.');
+        if (!window.openGlassConfirmModal) return;
+        const resume = await window.openGlassConfirmModal(
+          'لم يُعثر على نتيجة مؤكدة. يمكنك إعادة إدخال البيانات بنفس معرف الطلب؛ لن يتم إرسال أي حركة تلقائياً. إذا سبق اعتماد الطلب ستُعرض نتيجته السابقة.',
+          'إعادة إدخال بنفس المعرف');
+        if (!resume) return;
+        const original = pending.operation === 'update'
+          ? (await apiFetch(`/api/ops/transactions/${pending.trans_id}`)).item : null;
+        openComposer(original, pending);
+      } catch (err) {
+        if (window.showToast) window.showToast(err.message || 'تعذر استعادة حالة الطلب. لم يتم إرسال حركة جديدة.', 'error');
+      }
+    }
     let filterType = '';
     let activeTab = 'ALL'; // ALL | IN | OUT | TRANSFER | OIL | CANCELLED
     let search = '';
@@ -118,8 +169,12 @@
         { k: 'CANCELLED', lbl: '🚫 السندات الملغاة' },
       ];
       const __fSnap = window.captureInputFocus ? window.captureInputFocus() : null;
+      let pending = null, pendingError = false;
+      try { pending = readPending(); } catch (_) { pendingError = true; }
       container.innerHTML = `
         <div class="panel section-card">
+          ${pending ? '<div class="alert alert-error show" role="status">توجد حركة سابقة لم تُحسم نتيجتها. <button type="button" class="btn" id="txRecoverBtn">تحقق من طلب الحفظ السابق</button></div>' : ''}
+          ${pendingError ? '<div class="alert alert-error show" role="alert">تعذر الوصول إلى سجل طلبات الحفظ. العرض متاح؛ الترحيل متوقف حتى إصلاحه.</div>' : ''}
           <div class="tx-quick-tabs">
             ${qTabs.map((t) => `<button type="button" class="tx-qtab ${activeTab === t.k ? 'is-active' : ''}" data-qtab="${t.k}">${t.lbl}</button>`).join('')}
           </div>
@@ -206,6 +261,12 @@
         }, 40);
       }
 
+      const recoveryBtn = container.querySelector('#txRecoverBtn');
+      if (recoveryBtn) recoveryBtn.addEventListener('click', async () => {
+        if (recoveryBtn.disabled) return;
+        recoveryBtn.disabled = true;
+        try { await recoverPending(); } finally { recoveryBtn.disabled = false; }
+      });
       const addBtn = document.getElementById('newTxBtn');
       if (addBtn) addBtn.addEventListener('click', () => openComposer(null));
 
@@ -293,7 +354,20 @@
       document.getElementById('ilQuery').addEventListener('input', (e) => debouncedIl(e.target.value));
     }
 
-    function openComposer(existing = null) {
+    function openComposer(existing = null, recovery = null) {
+      const isEdit = Boolean(existing && existing.trans_id);
+      const operation = isEdit ? 'update' : 'create';
+      try {
+        const pending = readPending();
+        if (pending && (!recovery || pending.request_id !== recovery.request_id ||
+            pending.operation !== operation || (isEdit && pending.trans_id !== Number(existing.trans_id)))) {
+          if (window.showToast) window.showToast('تحقق من طلب الحفظ السابق قبل إنشاء طلب جديد.', 'error');
+          return;
+        }
+      } catch (err) {
+        if (window.showToast) window.showToast(err.message || 'تعذر حفظ معرف الطلب.', 'error');
+        return;
+      }
       const storeOpts = (selId) => ['<option value="">— اختر المخزن —</option>']
         .concat((lookups.operational_stores || []).map((s) => `<option value="${s.store_id}" ${selId === s.store_id ? 'selected' : ''}>${escapeHtml(s.store_path)}</option>`)).join('');
       const lkpOpts = (arr, selId, emptyLbl) => [`<option value="">${emptyLbl}</option>`]
@@ -304,12 +378,12 @@
       const today = (existing && existing.trans_date) || new Date().toISOString().slice(0, 10);
       const curType = (existing && existing.trans_type) || 'IN';
       const pendingAttachments = [];
-      const requestId = window.newPostingId();
+      const requestId = recovery ? recovery.request_id : window.newPostingId();
       let submittedBody = null;
       let saving = false;
-      let uncertain = false;
+      let uncertain = Boolean(recovery);
 
-      const { close } = openOpsModal(existing ? `تعديل السند ${escapeHtml(existing.trans_no)}` : 'إنشاء حركة مخزنية جديدة', `
+      const { close } = openOpsModal(isEdit ? `تعديل السند ${escapeHtml(existing.trans_no)}` : 'إنشاء حركة مخزنية جديدة', `
         <form id="txForm">
           <!-- 3-Button Luminous Type Switcher (C# Parity: Ctrl+I / Ctrl+O / Ctrl+T) -->
           <div class="tx-type-switcher" role="group" aria-label="نوع الحركة المخزنية">
@@ -411,7 +485,7 @@
             <div id="txComposerSummary" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;"></div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" id="txSavePreviewBtn" class="btn">حفظ ومعاينة الفاتورة</button>
-              <button type="submit" class="btn btn-primary">${existing ? 'حفظ تعديلات السند' : 'حفظ واعتماد الحركة (Ctrl+S)'}</button>
+              <button type="submit" class="btn btn-primary">${isEdit ? 'حفظ تعديلات السند' : 'حفظ واعتماد الحركة (Ctrl+S)'}</button>
             </div>
           </div>
         </form>`, true, () => {
@@ -421,7 +495,10 @@
         return window.openGlassConfirmModal(
           'نتيجة الحفظ غير مؤكدة. لا تنشئ سنداً بديلاً قبل مراجعة السجل. هل تريد الإغلاق؟',
           'إغلاق دون إعادة الإرسال'
-        ).then(allowed => allowed && !saving);
+        ).then(allowed => {
+          if (allowed && !saving) { load().catch(() => {}); return true; }
+          return false;
+        });
       });
 
       const switchCompTab = (tabKey) => {
@@ -811,34 +888,39 @@
           }
           submittedBody = body;
           saving = true;
-          const endpoint = existing ? `/api/ops/transactions/${existing.trans_id}` : '/api/ops/transactions';
-          const statusUrl = `/api/ops/transaction-requests/${requestId}?operation=${existing ? 'update' : 'create'}`;
+          const endpoint = isEdit ? `/api/ops/transactions/${existing.trans_id}` : '/api/ops/transactions';
+          const statusUrl = `/api/ops/transaction-requests/${requestId}?operation=${operation}`;
           let savedId = null;
           let attachmentWarning = false;
+          let recoveredStatus = false;
           try {
+            rememberPending({request_id:requestId, operation, trans_id:isEdit ? Number(existing.trans_id) : null});
             try {
-              const savedRes = await apiFetch(endpoint, { method: existing ? 'PUT' : 'POST', body: submittedBody });
+              const savedRes = await apiFetch(endpoint, { method: isEdit ? 'PUT' : 'POST', body: submittedBody });
               savedId = savedRes.item && savedRes.item.trans_id;
               if (!savedId) throw new Error('لم يصل رقم السند.');
             } catch (err) {
               // The same request identity and payload remain frozen after an
               // uncertain response. Never issue a new financial request here.
               if (err.httpStatus === 400 && !uncertain) {
+                clearPending(requestId);
                 submittedBody = null;
                 throw err;
               }
               uncertain = true;
               try {
                 const result = await apiFetch(statusUrl);
-                if (result.status === 'COMMITTED') savedId = result.trans_id;
+                if (result.status === 'COMMITTED') { savedId = result.trans_id; recoveredStatus = true; }
               } catch (_) { /* keep uncertain state */ }
               if (!savedId) throw new Error('نتيجة الحفظ غير مؤكدة. أعد الحفظ بنفس المدخلات للتحقق دون تكرار السند.');
             }
             uncertain = false;
+            clearPending(requestId);
             // Attachment delivery is separate from the committed financial
             // document. On uncertain upload, inspect the saved detail instead
             // of replaying the movement or uploading the whole batch again.
-            for (const f of pendingAttachments.slice()) {
+            if (recovery && recoveredStatus && pendingAttachments.length) attachmentWarning = true;
+            for (const f of (recovery && recoveredStatus ? [] : pendingAttachments.slice())) {
               try {
                 const b64 = await fileToBase64(f);
                 await apiFetch(`/api/ops/transactions/${savedId}/attachments`, {
@@ -851,9 +933,9 @@
             close();
             if (window.showToast) window.showToast(attachmentWarning
               ? 'تم حفظ السند. تحقق من المرفقات في تفاصيله قبل إعادة رفع أي ملف.'
-              : 'تم حفظ واعتماد السند بنجاح.', attachmentWarning ? 'error' : 'success');
+              : recoveredStatus ? 'تم العثور على السند المعتمد سابقاً. راجع تفاصيله.' : 'تم حفظ واعتماد السند بنجاح.', attachmentWarning ? 'error' : 'success');
             try { await load(); } catch (_) { if (window.showToast) window.showToast('تم حفظ السند، تعذر تحديث القائمة.', 'error'); }
-            if ((openPreviewAfterSave || attachmentWarning) && savedId) {
+            if ((openPreviewAfterSave || attachmentWarning || recoveredStatus) && savedId) {
               openPreviewAfterSave = false;
               try { await openDetail(savedId); } catch (_) { if (window.showToast) window.showToast('افتح السند المحفوظ من القائمة.', 'error'); }
             }

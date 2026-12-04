@@ -443,7 +443,7 @@
       dashView.style.display = 'none';
       stageView.style.display = 'none';
       masterView.style.display = 'block';
-      window.OpsUI.render(item, masterView, { apiFetch, escapeHtml });
+      window.OpsUI.render(item, masterView, { apiFetch, escapeHtml, actorId: state.user && state.user.user_id });
       return;
     }
 
