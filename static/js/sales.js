@@ -925,7 +925,7 @@
         toast('تعذر التحقق من نتيجة العملية. لا تعِد الدفع.', 'error');
       } finally {
         paying = false;
-        if (container.querySelector('#posSearch')) renderPos();
+        if (container.isConnected && container.querySelector('#posSearch')) renderPos();
       }
     }
     let unbindPosShortcuts = null;
@@ -1103,7 +1103,7 @@
           }
         } finally {
           paying = false;
-          if (container.querySelector('#posSearch')) renderPos();
+          if (container.isConnected && container.querySelector('#posSearch')) renderPos();
         }
       };
       const pc = document.getElementById('posPayCash');
