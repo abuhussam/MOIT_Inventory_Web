@@ -907,7 +907,9 @@
         if (container.querySelector('#posSearch')) renderPos();
       }
     }
+    let unbindPosShortcuts = null;
     function renderPos() {
+      if (unbindPosShortcuts) { unbindPosShortcuts(); unbindPosShortcuts = null; }
       const prevStore = container.querySelector('#posStore')?.value;
       const prevCustomer = container.querySelector('#posCus')?.value;
       renderVersion++;
@@ -1001,8 +1003,8 @@
         } catch (err) { toast(arErr(err,'تعذر إضافة الصنف.'), 'error'); }
       });
       if (window.ErpInputPro) {
-        window.ErpInputPro.bindShortcuts(container, {
-          onF2: () => { const el = document.getElementById('posSearch'); if (el) el.focus(); },
+        unbindPosShortcuts = window.ErpInputPro.bindShortcuts(container, {
+          onF2: () => { const el = container.querySelector('#posSearch'); if (el && !el.disabled && el.getClientRects().length) el.focus(); },
         });
       }
       container.querySelectorAll('.pos-item-card').forEach((card) => {
