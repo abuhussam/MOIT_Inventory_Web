@@ -2,8 +2,7 @@
   "name": "MOIT ERP v19.1",
   "release_status": "NO-GO",
   "source_branch": "fix/v19.1-financial-integrity",
-  "latest_complete_ci_sha": "53ea837745f4daa8f2e4f3b1e6acd2367325bf88",
-  "latest_observed_partial_sha": "33b854d8546e99bb79a293f0b8b7d4d92c964814",
+  "latest_complete_ci_sha": "a132c99e75f16a8347c66191cd515c2803a970ec",
   "approved_distribution": false,
   "package": null,
   "package_sha256": null,
@@ -13,5 +12,5 @@
   "main_unchanged": "bd51ae1ae6c724cd144aab69f77ea00dd1084fd6",
   "migrations_changed": false,
   "gates_file": "RELEASE_GATES.json",
-  "notes": "Catalog remediation and supply-chain gate pending; no release package, main merge or deployment."
+  "notes": "All five jobs passed on checkpoint; optimized movement candidate pending. No final package or deployment."
 }

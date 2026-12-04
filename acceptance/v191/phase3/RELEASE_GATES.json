@@ -2,34 +2,35 @@
   "decision": "NO-GO",
   "scope": "Evidence checkpoint and fail-closed release assessment; candidate not certified",
   "latest_verified_full_ci": {
-    "sha": "53ea837745f4daa8f2e4f3b1e6acd2367325bf88",
-    "run": 47265266468
+    "sha": "a132c99e75f16a8347c66191cd515c2803a970ec",
+    "run": 47268029342
   },
   "last_completed_run": {
-    "sha": "53ea837745f4daa8f2e4f3b1e6acd2367325bf88",
-    "run": 47265266468,
+    "sha": "a132c99e75f16a8347c66191cd515c2803a970ec",
+    "run": 47268029342,
     "regression": "PASS",
     "navigation": "PASS",
     "sql": "PASS",
-    "invoice_dom": "PASS"
+    "invoice_dom": "PASS",
+    "supply_chain": "PASS"
   },
-  "candidate_status": "New compact catalog and supply-chain workflow require integrated CI; evidence not inherited",
+  "candidate_status": "Paged movement optimization and paired acceptance added; new candidate requires CI",
   "gates": {
     "phase2_critical_closure": {
       "status": "BLOCKED",
-      "reason": "Scoped critical and historical ACL/auth fixes verified; catalog remediation pending integrated acceptance; full target matrix remains open"
+      "reason": "Scoped P0/P1 and catalog acceptance passed on verified checkpoint; new report optimization pending; full target matrix not certified"
     },
     "regression": {
       "status": "BLOCKED",
-      "reason": "344/345 pass on observed prior SHA; one mandatory SQL2014 skip; new source untested"
+      "reason": "345/346 on successful checkpoint; one SQL2014 mandatory skip; new candidate must rerun"
     },
     "browser": {
       "status": "BLOCKED",
-      "reason": "800 navigation + 85 focused SQL browser checks on prior SHA; no complete control/role/WCAG certification"
+      "reason": "800 navigation and 85 SQL focused checks PASS on checkpoint; new candidate pending, full role/control matrix incomplete"
     },
     "sql2022_compat120": {
       "status": "NOT_RUN",
-      "reason": "New candidate pending; previous scoped SQL integration success"
+      "reason": "Latest verified checkpoint PASS; new candidate NOT_RUN"
     },
     "sql2014_express": {
       "status": "BLOCKED",
@@ -57,7 +58,7 @@
     },
     "performance": {
       "status": "BLOCKED",
-      "reason": "Measured 1,000,100 item options at 100 lines; bounded catalog implementation pending after test. 100k movement report P95 5700.6ms with 5 samples; mixed scale/soak not certified."
+      "reason": "Compact catalog 4100 vs 1000100 options PASS. 100k movement P95 8366.78ms on checkpoint; paired optimization test pending. Representative mixed scale/soak incomplete."
     },
     "distribution": {
       "status": "NOT_RUN",
@@ -69,17 +70,7 @@
     },
     "supply_chain": {
       "status": "BLOCKED",
-      "reason": "Strict pip advisory and CycloneDX job plus source manifest added, pending result; no complete history scan, Windows lock or package"
-    }
-  },
-  "latest_observed_partial": {
-    "sha": "33b854d8546e99bb79a293f0b8b7d4d92c964814",
-    "run": 47266948054,
-    "jobs": {
-      "sql2022": "success",
-      "invoice-dom": "success",
-      "browser": "in_progress",
-      "regression": "success"
+      "reason": "Linux resolved runtime pip check, advisory scan and SBOM PASS on checkpoint; full history secret audit, Windows lock and distribution remain open"
     }
   }
 }
