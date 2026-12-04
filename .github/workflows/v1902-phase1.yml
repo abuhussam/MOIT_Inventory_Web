@@ -86,6 +86,8 @@ jobs:
           python -m playwright install --with-deps chromium firefox
       - name: v19.2 actual browser financial UX contracts
         run: python acceptance/v192_browser_contract.py
+      - name: Reference view layout and screenshot evidence
+        run: python acceptance/v192_visual_gate.py
       - name: Navigation and layout only (not full UI certification)
         run: python acceptance/v1902/browser_navigation.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
