@@ -8,7 +8,7 @@ const start = text.indexOf('async function addItem(it)');
 const end = text.indexOf('function renderPos()', start);
 assert(start >= 0 && end > start);
 const state = { paying:false, outcomeUnknown:false, defaultUnitId:1, filterText:'', cart:[],
-  renderPos(){}, container:{querySelector(){return {focus(){}};}} };
+  renderPos(){}, container:{querySelector(selector){return selector.includes(':invalid') ? null : {focus(){}};}} };
 vm.runInNewContext(text.slice(start,end),state);
 (async () => {
   const item = {item_id:201,item_name:'صنف',unit_id:3};
