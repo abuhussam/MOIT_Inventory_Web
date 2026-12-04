@@ -357,6 +357,90 @@ def run(server, evidence=None):
                     'cases':scale_metrics}
                 evidence_path.write_text(json.dumps(saved,indent=2),encoding='utf-8')
 
+    # Compare original stored procedure with optimized page path on identical
+    # database, same runner, alternating execution order, after scale fixture.
+    report=state.reports_svc
+    reference_args=(scale_item,today,today,scale_store,1,25)
+    original=report.report_item_movement(*reference_args,_reference=True)
+    optimized=report.report_item_movement(*reference_args)
+    require(original==optimized,'100k optimized page differs from stored procedure')
+    before_times=[]; after_times=[]
+    for attempt in range(5):
+        for use_reference in ((True,False) if attempt%2==0 else (False,True)):
+            begin=perf_counter()
+            result=report.report_item_movement(*reference_args,_reference=use_reference)
+            elapsed=(perf_counter()-begin)*1000
+            require(result==original,'100k exact rows/totals changed during paired comparison')
+            (before_times if use_reference else after_times).append(elapsed)
+    before_median=median(before_times); after_median=median(after_times)
+    comparison={'rows':100000,'page_size':25,'paired_samples':5,'before_ms':before_times,'after_ms':after_times,
+                'before_p50_ms':round(before_median,3),'after_p50_ms':round(after_median,3),
+                'improvement_pct':round((1-after_median/before_median)*100,2),
+                'scope':'same-run stored procedure vs optimized service, not HTTP or production SLA'}
+    print('V191 movement paired comparison',json.dumps(comparison),flush=True)
+    if evidence:
+        evidence_path=Path(evidence)
+        saved=json.loads(evidence_path.read_text(encoding='utf-8'))
+        saved['movement_paired_comparison']=comparison
+        evidence_path.write_text(json.dumps(saved,indent=2),encoding='utf-8')
+    require(after_median<=before_median*.8,'100k page median must improve by at least 20% in paired lab')
+    print('PASS V191 movement paired performance gate',flush=True)
+
+    # Independent fractional/multi-line/same-day/multi-store fixture.
+    # Direct report-only inserts, not posted financial records.
+    from datetime import timedelta
+    previous=(date.fromisoformat(today)-timedelta(days=1)).isoformat()
+    future=(date.fromisoformat(today)+timedelta(days=1)).isoformat()
+    second_store=store.create_store("V191 movement parity destination",None,1)["store_id"]
+    parity_item=store.create_item("V191 movement parity item",category,uid,1)["item_id"]
+    empty_item=store.create_item("V191 movement empty item",category,uid,1)["item_id"]
+    fixture_prefix="V191-PAR-"+uuid4().hex[:8]
+    def fixture(cur,number,typ,from_id,to_id,when,quantities,cancelled=False,note=None):
+        cur.execute("""INSERT dbo.Transactions(TransNo,TransType,FromStoreId,ToStoreId,TransDate,CreatedBy,IsCancelled,Notes)
+            OUTPUT INSERTED.TransId VALUES (?,?,?,?,?,1,?,?);""",
+            (fixture_prefix+"-"+str(number),typ,from_id,to_id,when,int(cancelled),note))
+        identity=cur.fetchone()[0]
+        for qty in quantities:
+            cur.execute("""INSERT dbo.TransactionLines(TransId,ItemId,Quantity,UnitId,ConversionFactor,BaseQuantity)
+                VALUES (?,?,?,?,1,?);""",(identity,parity_item,qty,uid,qty))
+    with state.store._connect() as db:
+        cur=db.cursor()
+        fixture(cur,1,"IN",None,scale_store,previous,[Decimal("10.125")])
+        fixture(cur,2,"IN",None,second_store,previous,[Decimal("3.500")])
+        fixture(cur,3,"TRANSFER",scale_store,second_store,previous,[Decimal("1.125")])
+        fixture(cur,4,"IN",None,scale_store,today,[Decimal("2.125"),Decimal("0.375")],note="two lines")
+        fixture(cur,5,"OUT",scale_store,None,today,[Decimal("0.625")])
+        fixture(cur,6,"TRANSFER",scale_store,second_store,today,[Decimal("1.250")])
+        fixture(cur,7,"TRANSFER",second_store,scale_store,today,[Decimal("0.500")])
+        fixture(cur,8,"IN",None,scale_store,today,[Decimal("99.999")],cancelled=True)
+        fixture(cur,9,"IN",None,scale_store,future,[Decimal("88.888")])
+        db.commit()
+    scenarios=0
+    for scope,opening_expected,closing_expected,count_expected in (
+        (None,Decimal("13.625"),Decimal("15.500"),5),
+        (0,Decimal("13.625"),Decimal("15.500"),5),
+        (scale_store,Decimal("9.000"),Decimal("10.125"),5),
+        (second_store,Decimal("4.625"),Decimal("5.375"),2)):
+        for latest in (False,True):
+            for page_no in (1,2,3,99):
+                args=(parity_item,today,today,scope,page_no,2,latest)
+                original=report.report_item_movement(*args,_reference=True)
+                optimized=report.report_item_movement(*args)
+                require(original==optimized,'fractional transfer page differs: '+str(args))
+                require(Decimal(str(optimized['opening_balance']))==opening_expected,'independent opening')
+                require(Decimal(str(optimized['closing_balance']))==closing_expected,'independent closing')
+                require(optimized['total_count']==count_expected,'independent count')
+                scenarios+=1
+        for item,df,dt in ((empty_item,today,today),(parity_item,previous,previous),(parity_item,future,future)):
+            args=(item,df,dt,scope,1,25)
+            require(report.report_item_movement(*args)==report.report_item_movement(*args,_reference=True),'empty/date boundary parity')
+            scenarios+=1
+    print(f'PASS V191 movement exact stored-procedure parity: {scenarios} fractional/transfer/cancelled/empty/date/paging cases',flush=True)
+    if evidence:
+        saved=json.loads(evidence_path.read_text(encoding='utf-8'))
+        saved['movement_parity']={'status':'PASS','cases':scenarios}
+        evidence_path.write_text(json.dumps(saved,indent=2),encoding='utf-8')
+
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
