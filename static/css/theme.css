@@ -5246,3 +5246,22 @@ table tbody tr:hover {
     transition: none !important;
   }
 }
+
+/* v19.2 reference-view correction: keep dashboard chart content in its own track.
+   Desktop dashboard has a 280px sidebar; at tablet widths a two-panel chart
+   row can leave less room than fixed-size SVGs and labels require. */
+#dashboardView .dash-grid > .section-card,
+#dashboardView .gauges-grid > .gauge-item,
+#dashboardView .donut-legend { min-inline-size: 0; }
+#dashboardView .gauges-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+}
+#dashboardView .gauge-item svg {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+#dashboardView .donut-wrap > svg { max-inline-size: 100%; block-size: auto; }
+#dashboardView .legend-row { flex-wrap: wrap; gap: 4px 8px; overflow-wrap: anywhere; }
+@media (min-width: 861px) and (max-width: 1120px) {
+  #dashboardView .dash-grid-2 { grid-template-columns: minmax(0, 1fr); }
+}
