@@ -396,10 +396,12 @@ def run(server, evidence=None):
     empty_item=store.create_item("V191 movement empty item",category,uid,1)["item_id"]
     fixture_prefix="V191-PAR-"+uuid4().hex[:8]
     def fixture(cur,number,typ,from_id,to_id,when,quantities,cancelled=False,note=None):
+        trans_no=fixture_prefix+"-"+str(number)
+        # Existing Transactions trigger forbids OUTPUT without INTO.
         cur.execute("""INSERT dbo.Transactions(TransNo,TransType,FromStoreId,ToStoreId,TransDate,CreatedBy,IsCancelled,Notes)
-            OUTPUT INSERTED.TransId VALUES (?,?,?,?,?,1,?,?);""",
-            (fixture_prefix+"-"+str(number),typ,from_id,to_id,when,int(cancelled),note))
-        identity=cur.fetchone()[0]
+            VALUES (?,?,?,?,?,1,?,?);""",
+            (trans_no,typ,from_id,to_id,when,int(cancelled),note))
+        identity=cur.execute("SELECT TransId FROM dbo.Transactions WHERE TransNo=?",trans_no).fetchone()[0]
         for qty in quantities:
             cur.execute("""INSERT dbo.TransactionLines(TransId,ItemId,Quantity,UnitId,ConversionFactor,BaseQuantity)
                 VALUES (?,?,?,?,1,?);""",(identity,parity_item,qty,uid,qty))
