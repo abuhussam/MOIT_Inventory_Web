@@ -1,13 +1,15 @@
-# v19.2 Phase 4 lab — OPEN / RC_WITH_BLOCKERS
+# v19.2 Phase 5 certification lab — OPEN / RC_WITH_BLOCKERS
 
-Cumulative base: c6fc6eaa6d45c7bebfdd97579c9ae7839d70db75
-Code candidate: 17a67d870b43491cb256f1af2232cca9ff4b83ec
-CI: https://github.com/abuhussam/MOIT_Inventory_Web/actions/runs/47291824915
+Exact code candidate: 5e2303adbbbaf48b3f0f4e49febf74d9c70b6446
+Cumulative CI: https://github.com/abuhussam/MOIT_Inventory_Web/actions/runs/47292929685
+Phase4 code candidate: 90b78479eac15930f1edd6aaf00dc6f4181eaa69 (run 47292773157).
 
-Phase 1: run 47289498216 passed all five jobs; regression 347 pass / 1 skipped actual SQL2014 lab. 800 navigation/layout checks and targeted actual browser tests passed. Not full phase closure.
+Phase1 run 47289498216: all five jobs succeeded (347 regression passes, one actual Windows SQL2014 skip). 800 navigation/layout checks and targeted real-browser confirmation/shortcut tests passed; not all acceptance findings closed.
+Phase2/3 corrected draft guard remains subject to CI; previous failure in run 47290553352 at immediate Escape reopen fixed by checking open class. Phase2 correction run 47291524149 and phase3 correction run 47291532428 queued on latest check.
+Phase4 earlier run 47291824915: regression, supply-chain and invoice-dom passed; SQL2022 and browser in progress at last observation.
 
-Phase 2/3: run 47290553352 failed SQL browser test at sql_browser_operations.py:656: draft guard not visible after immediate Escape reopen. Source indicates closing guard still connected during transition. Patched both branches to check open state, without weakening existing test. Corrected candidates: phase2 bc21c2b7a494f50b481baa66bdc08e992c693dc7 (run 47291524149); phase3 c6fc6eaa6d45c7bebfdd97579c9ae7839d70db75 (run 47291532428). Both queued at last observation. Phase3 26/26 isolated tests passed earlier; no claim of 100-row actual posting. Paste preview, all form inventory and before/after journeys remain open.
+Current cumulative additions: Excel TSV 3-column exact-code preview, 1–100 rows, explicit default unit, append only to sales/purchase drafts, no auto posting. 37/37 phase3 isolated contracts executed, including 100 parsed rows (not actual posting). New browser preview fixture, actual SQL 100-line purchase/sale and replay/GL/stock checks, and 80 demo screenshot/layout cases across five viewport sizes and two themes are wired into CI; no result claimed until execution. 8/8 earlier phase4 isolated scheduler/source contracts passed; no matched before/after performance percentage claimed.
 
-Phase 4: added canvas pause/resume on hidden/pagehide/reduced motion, paint throttle, missing-context guard; scoped sidebar observer and removed moving action targets; added RTL design tokens, table containment, focus-visible, numeric isolation and print rules. 8/8 isolated scheduler/source contracts passed; two source assertions, six mock scheduler tests. No real performance percentage claimed. Real browser computed styles, visual evidence, full screen/viewport/zoom grid, 30-sample cold/warm benchmark and observer lifecycle validation still required. Latest cumulative CI queued.
+Phase5 additions: guarded Windows SQL2014 Express runner, explicit isolated lab switch, source SHA, seven categories of lab steps and evidence logs; CI release evidence gate records actual job results, SHA and tracked-file checksums, refuses green CI gate if any mandatory job is not successful, does not grant GoldMaster. Latest cumulative CI queued. Docs-only checkpoint; use exact code candidate SHA for lab execution.
 
-No SQL schema or production writes. No main merge. No GoldMaster until all gates, including actual Windows SQL2014, pass. Stage4 started as isolated cumulative lab by user request, not waiver of phase1-3 acceptance.
+Outstanding mandatory gates: actual SQL2014 Windows lab, all 32 finding closure evidence, full 48-definition screen/control coverage, 40 reference case replays, full draft/actor isolation, 100 navigation cycles, true zoom/accessibility checks, matched 30-sample performance and journey metrics, full financial acceptance and certified installable ZIP. No main merge or production write. No GoldMaster.
