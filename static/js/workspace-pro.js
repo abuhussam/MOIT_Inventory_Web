@@ -192,8 +192,9 @@
 
       // Ctrl+S: Save currently open modal form
       if ((e.ctrlKey || e.metaKey) && key === 's') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
-        if (e.repeat || e.defaultPrevented && e.isComposing) return;
+        if (e.repeat || e.isComposing) return;
         const visible = el => el.getClientRects().length > 0 &&
           getComputedStyle(el).visibility === 'visible' && !el.closest('[inert], [aria-hidden="true"]');
         const layers = Array.from(document.querySelectorAll('.modal-backdrop.open, [role="dialog"][aria-modal="true"], dialog[open]')).filter(visible);
