@@ -891,6 +891,7 @@
     }
     async function addItem(it) {
       if (paying || outcomeUnknown) return;
+      if (container.querySelector('.pos-c-qty:invalid, .pos-c-pr:invalid')) throw Error('صحح المدخلات الحالية أولاً.');
       const uid = it.default_unit_id || it.unit_id || it.base_unit_id || defaultUnitId;
       const price = await apiFetch(`/api/sales/prices/resolve?item_id=${it.item_id}&unit_id=${uid}`);
       if (price.source === 'MANUAL' || price.sale_price_base == null || !Number.isFinite(Number(price.sale_price_base))) {
@@ -1036,8 +1037,38 @@
           try { await addItem(it); } catch (err) { toast(arErr(err, 'تعذر جلب سعر الصنف.'), 'error'); }
         });
       });
-      container.querySelectorAll('.pos-c-qty').forEach((inp) => inp.addEventListener('change', (e) => { cart[Number(inp.dataset.idx)].qty = Math.max(0.001, Number(e.target.value || 1)); renderPos(); }));
-      container.querySelectorAll('.pos-c-pr').forEach((inp) => inp.addEventListener('change', (e) => { cart[Number(inp.dataset.idx)].price = Math.max(0, Number(e.target.value || 0)); renderPos(); }));
+      function validateCartInput(inp, apply = false) {
+        const isQty = inp.classList.contains('pos-c-qty');
+        const raw = inp.value.trim();
+        const value = Number(raw);
+        const precision = isQty ? 3 : 4;
+        const valid = raw !== '' && inp.validity.valid && Number.isFinite(value) &&
+          value >= (isQty ? 0.001 : 0) && /^\d+(?:\.\d+)?$/.test(raw) &&
+          (raw.split('.')[1] || '').length <= precision;
+        if (!valid) {
+          inp.setCustomValidity(isQty ? 'أدخل كمية صحيحة موجبة حتى 3 منازل عشرية.' : 'أدخل سعراً صريحاً غير سالب حتى 4 منازل عشرية.');
+          if (window.ErpInputPro) window.ErpInputPro.setFieldError(inp, inp.validationMessage);
+          return false;
+        }
+        if (apply) cart[Number(inp.dataset.idx)][isQty ? 'qty' : 'price'] = value;
+        return true;
+      }
+      const numericInputs = () => Array.from(container.querySelectorAll('.pos-c-qty, .pos-c-pr'));
+      function validateCart() {
+        const fields = numericInputs();
+        fields.forEach(inp => inp.setCustomValidity(''));
+        const invalid = fields.find(inp => !validateCartInput(inp));
+        if (invalid) { invalid.reportValidity(); return false; }
+        fields.forEach(inp => validateCartInput(inp, true));
+        return true;
+      }
+      numericInputs().forEach(inp => {
+        inp.addEventListener('input', () => inp.setCustomValidity(''));
+        inp.addEventListener('change', () => {
+          if (paying || outcomeUnknown) return;
+          if (validateCart()) renderPos();
+        });
+      });
       container.querySelectorAll('.pos-c-rm').forEach((b) => b.addEventListener('click', () => { cart.splice(Number(b.dataset.idx), 1); renderPos(); }));
       const posPrBtn = container.querySelector('#posPrint80Btn');
       if (posPrBtn) {
@@ -1063,7 +1094,13 @@
           finally { posPrBtn.disabled = false; }
         });
       }
-      document.getElementById('posClear').addEventListener('click', () => { cart = []; renderPos(); });
+      container.querySelector('#posClear').addEventListener('click', async () => {
+        if (paying || outcomeUnknown || !cart.length || typeof window.openGlassConfirmModal !== 'function') return;
+        const version = renderVersion;
+        if (await window.openGlassConfirmModal('هل تريد تفريغ سلة البيع غير المحفوظة؟', 'تفريغ السلة') !== true) return;
+        if (paying || outcomeUnknown || !container.isConnected || version !== renderVersion) return;
+        cart = []; renderPos();
+      });
 
       if (outcomeUnknown) {
         const statusBtn = document.createElement('button');
@@ -1077,6 +1114,7 @@
         if (paying || outcomeUnknown) return;
         if (!pendingStorageReady) { toast('تعذر تأمين سجل طلب البيع؛ لا يمكن بدء الدفع.', 'error'); return; }
         if (!cart.length) { toast('السلة فارغة — أضف صنفاً أولاً.', 'error'); return; }
+        if (!validateCart()) return;
         try {
           paying = true;
           container.querySelectorAll('#posPayCash, #posPayBank, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
