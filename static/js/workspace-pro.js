@@ -112,13 +112,14 @@
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const target = btn.dataset.close;
-        openTabs = openTabs.filter((x) => x.screen_name !== target);
-        saveTabs();
-        if (activeScreen === target && typeof window.moitNavigateToScreen === 'function') {
-          window.moitNavigateToScreen('Dashboard');
-        } else {
+        const removeTab = () => {
+          openTabs = openTabs.filter(x => x.screen_name !== target);
+          saveTabs();
           renderTabsBar();
-        }
+        };
+        if (activeScreen === target && typeof window.moitNavigateToScreen === 'function') {
+          Promise.resolve(window.moitNavigateToScreen('Dashboard')).then(ok => { if (ok !== false && activeScreen !== target) removeTab(); });
+        } else removeTab();
       });
     });
 
