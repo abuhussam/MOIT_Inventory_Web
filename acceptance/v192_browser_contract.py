@@ -51,5 +51,64 @@ with sync_playwright() as p:
         page.keyboard.press('Control+s')
         assert page.evaluate('window.saved') == ['b']
         results.append({'browser':name,'case':'UX-0008 actual top dialog/invalid/confirmation','status':'PASS'})
+        # Real DOM, actual shared error component and POS handlers, synthetic data only.
+        page.reload()
+        page.set_content('<main id="masterView"></main><div id="fields"><span id="help">help</span><input id="f1" aria-describedby="help"><input id="f2"></div>')
+        page.add_script_tag(content=source('erp-ui-pro.js'))
+        page.evaluate("""() => {
+          ErpInputPro.setFieldError(document.querySelector('#f1'),'first');
+          ErpInputPro.setFieldError(document.querySelector('#f2'),'second');
+        }""")
+        assert page.locator('#fields .erp-field-err').count() == 2
+        assert page.locator('#f1').get_attribute('aria-describedby').startswith('help erp-field-error-')
+        other = page.locator('#f2').get_attribute('aria-describedby')
+        page.locator('#f1').fill('corrected')
+        assert page.locator('#fields .erp-field-err').count() == 1
+        assert page.locator('#'+other).inner_text() == 'second'
+        assert page.locator('#f1').get_attribute('aria-describedby') == 'help'
+        results.append({'browser':name,'case':'UX-0004/0030 actual field error isolation','status':'PASS'})
+        page.add_script_tag(content=excerpt(source('app.js'), '  window.openGlassConfirmModal = function', '  window.validateDateRangeUI'))
+        page.add_script_tag(content=source('sales.js'))
+        page.evaluate("""async () => {
+          sessionStorage.clear();
+          window.newPostingId=()=>crypto.randomUUID();
+          window.showToast=()=>{};
+          window.postCalls=0;
+          const fixture = async (url,opts={})=>{
+            if(opts.method==='POST') { window.postCalls++; throw Error('posting prohibited in fixture'); }
+            if(url.includes('/customers')) return {items:[{customer_id:1,customer_name:'Fixture customer'}]};
+            if(url.includes('/stores')) return {items:[{store_id:1,store_name:'Fixture store',is_leaf:true,is_active:true}]};
+            if(url.includes('/units')) return {items:[{unit_id:1,unit_name:'Unit'}]};
+            if(url.includes('/prices/resolve')) return {source:'LIST',sale_price_base:12.3456};
+            if(url.includes('/items')) return {items:[{item_id:1,item_code:'001',item_name:'Fixture item',unit_id:1}]};
+            throw Error('unexpected fixture URL: '+url);
+          };
+          await SalesUI.render({screen_name:'QuickPOS',can_add:true,can_print:true},document.querySelector('#masterView'),{apiFetch:fixture,escapeHtml:String,actorId:1});
+        }""")
+        page.locator('.pos-item-card').first.click()
+        qty=page.locator('.pos-c-qty')
+        price=page.locator('.pos-c-pr')
+        qty.wait_for()
+        qty.fill('')
+        page.locator('#posPayCash').click()
+        assert page.evaluate('window.postCalls') == 0
+        assert qty.input_value() == ''
+        qty.fill('2.125')
+        price.fill('')
+        page.locator('#posPayCash').click()
+        assert page.evaluate('window.postCalls') == 0
+        assert price.input_value() == ''
+        price.fill('0')
+        price.press('Tab')
+        assert price.input_value() == '0'
+        assert qty.input_value() == '2.125'
+        page.locator('#posClear').click()
+        page.locator('#gcNo').click()
+        assert qty.input_value() == '2.125'
+        page.locator('#posClear').click()
+        page.locator('#gcYes').click()
+        assert page.locator('.pos-c-qty').count() == 0
+        assert page.evaluate('window.postCalls') == 0
+        results.append({'browser':name,'case':'UX-0019/0022 actual POS invalid values and confirmed clear','status':'PASS'})
         browser.close()
 print(json.dumps(results, ensure_ascii=False, indent=2))
