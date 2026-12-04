@@ -31,6 +31,14 @@ async function verify(read) {
    ['negative','-1',4,0,null],['exponent','1e3',4,0,null],
    ['invalid identifier','ABC-001',4,0,null]
  ]) await test('invoice decimal '+label,()=>equal(parse(value,precision,min),expected));
+ const paste = new Function('parseFinancialDecimal',cut(erp,'  function parseInvoicePaste','  function attachInvoicePaste')+';return parseInvoicePaste;')(parse);
+ const items=[{item_id:1,item_code:'001',base_unit_id:7},{item_id:2,item_code:'002',base_unit_id:7}];
+ const units=[{unit_id:7,unit_name:'Unit'}], run=(raw,cat=items,us=units)=>paste(raw,cat,us,x=>x.base_unit_id);
+ await test('paste 100 rows exact codes and decimal quantities',()=>{const r=run(Array.from({length:100},(_,i)=>(i%2?'002':'001')+'\t1.125\t12.3456').join('\n'));equal(r.errors.length,0);equal(r.rows.length,100);equal(r.rows[0].item.item_id,1);equal(r.rows[49].item.item_id,2);equal(r.rows[99].price,12.3456);});
+ for(const [label,raw] of [['unknown code','1\t1\t2'],['empty price','001\t1\t'],['zero quantity','001\t0\t2'],['formula','001\t=1+1\t2'],['too many fields','001\t1\t2\t3'],['excess rows',Array(101).fill('001\t1\t2').join('\n')],['malformed grouping','001\t١٢٬٣٤\t2']]) await test('paste rejects '+label,()=>equal(run(raw).errors.length>0,true));
+ await test('paste rejects ambiguous code',()=>equal(run('001\t1\t2',[...items,{...items[0],item_id:3}]).errors.length>0,true));
+ await test('paste rejects unavailable unit',()=>equal(run('001\t1\t2',items,[]).errors.length>0,true));
+ await test('paste preserves explicit zero price and Arabic digits',()=>{let r=run('001\t١٫٢٥\t0');equal(r.errors.length,0);equal(r.rows[0].qty,1.25);equal(r.rows[0].price,0);});
  return out;
 }
 verify(p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8')).then(r=>{console.log(JSON.stringify(r,null,2));if(r.some(x=>x.status!=='PASS'))process.exitCode=1;}).catch(e=>{console.error(e);process.exitCode=1;});
