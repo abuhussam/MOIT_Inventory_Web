@@ -2,21 +2,22 @@
   "decision": "NO-GO",
   "scope": "Evidence checkpoint and fail-closed release assessment; candidate not certified",
   "latest_verified_full_ci": {
-    "sha": "1a60393d6a05997cfe76622db6daee6334686892",
-    "run": 47264051703
+    "sha": "53ea837745f4daa8f2e4f3b1e6acd2367325bf88",
+    "run": 47265266468
   },
   "last_completed_run": {
-    "sha": "1a60393d6a05997cfe76622db6daee6334686892",
-    "run": 47264051703,
+    "sha": "53ea837745f4daa8f2e4f3b1e6acd2367325bf88",
+    "run": 47265266468,
     "regression": "PASS",
     "navigation": "PASS",
-    "sql": "PASS"
+    "sql": "PASS",
+    "invoice_dom": "PASS"
   },
-  "candidate_status": "New source and test changes require fresh integrated CI; no certification inherited",
+  "candidate_status": "New compact catalog and supply-chain workflow require integrated CI; evidence not inherited",
   "gates": {
     "phase2_critical_closure": {
       "status": "BLOCKED",
-      "reason": "Scoped source P0 fixes verified on prior SHA; historical P0/P1 and full target test matrix remain incomplete; new fixes unverified"
+      "reason": "Scoped critical and historical ACL/auth fixes verified; catalog remediation pending integrated acceptance; full target matrix remains open"
     },
     "regression": {
       "status": "BLOCKED",
@@ -36,7 +37,7 @@
     },
     "mixed_workloads": {
       "status": "BLOCKED",
-      "reason": "127 requests across 1/5/10/20 small synthetic sessions verified on previous SHA; new 1k/10k/100k read-only cases pending, mixed scale/soak not certified"
+      "reason": "Small mixed 127 requests and read-only 1k/10k/100k SQL report cases PASS on prior SHA; representative mixed scale and soak not certified"
     },
     "populated_restore": {
       "status": "BLOCKED",
@@ -52,11 +53,11 @@
     },
     "security": {
       "status": "BLOCKED",
-      "reason": "Scoped prior archive ACL tests pass; expanded session and search acceptance pending; full route/control matrix and scanner not certified"
+      "reason": "Prior scoped ACL, search and session revocation tests PASS; full route/control matrix and history scan not certified"
     },
     "performance": {
       "status": "BLOCKED",
-      "reason": "Invoice catalog diagnostic unresolved; no matched before/after measurements or complete resource/soak evidence"
+      "reason": "Measured 1,000,100 item options at 100 lines; bounded catalog implementation pending after test. 100k movement report P95 5700.6ms with 5 samples; mixed scale/soak not certified."
     },
     "distribution": {
       "status": "NOT_RUN",
@@ -68,16 +69,17 @@
     },
     "supply_chain": {
       "status": "BLOCKED",
-      "reason": "Complete dependency lock, SBOM, vulnerability and history secret review not certified"
+      "reason": "Strict pip advisory and CycloneDX job plus source manifest added, pending result; no complete history scan, Windows lock or package"
     }
   },
   "latest_observed_partial": {
-    "sha": "53ea837745f4daa8f2e4f3b1e6acd2367325bf88",
-    "run": 47265266468,
-    "regression": "PASS",
-    "navigation": "PASS",
-    "sql": "PASS",
-    "invoice_dom": "NOT_RUN",
-    "invoice_dom_reason": "Job in dependency installation; no measurement observed"
+    "sha": "33b854d8546e99bb79a293f0b8b7d4d92c964814",
+    "run": 47266948054,
+    "jobs": {
+      "sql2022": "success",
+      "invoice-dom": "success",
+      "browser": "in_progress",
+      "regression": "success"
+    }
   }
 }

@@ -1,0 +1,84 @@
+{
+  "source_sha": "33b854d8546e99bb79a293f0b8b7d4d92c964814",
+  "run_id": 47266948054,
+  "overall_status": "in_progress",
+  "jobs": {
+    "sql2022": "success",
+    "invoice-dom": "success",
+    "browser": "in_progress",
+    "regression": "success"
+  },
+  "regression": {
+    "total": 346,
+    "pass": 345,
+    "fail": 0,
+    "skip": 1,
+    "seconds": 80.833
+  },
+  "sql2022": {
+    "engine": "16.0.4325.4 Developer Edition",
+    "compatibility": 120,
+    "focused_browser_checks": 85,
+    "auth_scope": "legacy upgrade, independent app session revocation, password rotation, disabled account",
+    "report_scale": [
+      {
+        "rows": 1000,
+        "summary_p95_ms": 56.337,
+        "movement_p95_ms": 93.534
+      },
+      {
+        "rows": 10000,
+        "summary_p95_ms": 330.522,
+        "movement_p95_ms": 634.915
+      },
+      {
+        "rows": 100000,
+        "summary_p95_ms": 1132.15,
+        "movement_p95_ms": 5700.6
+      }
+    ],
+    "samples_per_report_case": 5,
+    "mixed_small_lab": {
+      "sessions": [
+        1,
+        5,
+        10,
+        20
+      ],
+      "requests": 127,
+      "at_20": {
+        "requests": 70,
+        "posting_p95_ms": 675.245,
+        "throughput_rps": 79.102
+      }
+    },
+    "populated_restore": {
+      "backup_bytes": 15847424,
+      "backup_seconds": 0.088,
+      "restore_seconds": 3.27,
+      "matched_tables": 10,
+      "checkdb_errors": 0
+    }
+  },
+  "invoice_catalog_before": {
+    "scope": "Chromium synthetic 10k catalog, no posting; actual composer",
+    "purchase": {
+      "rows": 100,
+      "option_nodes": 1000100,
+      "browser_nodes": 4008460,
+      "last_50_add_ms": 12694.87
+    },
+    "sales": {
+      "rows": 100,
+      "option_nodes": 1000100,
+      "browser_nodes": 4008392,
+      "last_50_add_ms": 12364.67
+    }
+  },
+  "after_candidate": {
+    "status": "NOT_RUN",
+    "max_option_nodes_per_row": 42,
+    "scope": "real composer bounded DOM with full-catalog search; after results not yet measured"
+  },
+  "release_decision": "NO-GO"
+}
