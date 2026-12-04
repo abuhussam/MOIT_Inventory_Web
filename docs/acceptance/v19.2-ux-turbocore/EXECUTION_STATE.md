@@ -1,9 +1,9 @@
-# MOIT ERP v19.2 — execution checkpoint / RC_WITH_BLOCKERS
+# v19.2 Phase 3 lab — OPEN / RC_WITH_BLOCKERS
 
-Base: 8b172f20243c1d3912e4acd12529a00350553f82
-Code candidate: 7e67616029a6fa3596b4506d4d63c192c54bc578
-Latest CI: https://github.com/abuhussam/MOIT_Inventory_Web/actions/runs/47289806326
+Cumulative base: 9f4b791738a10e59e04212b947ecc4adda188af7
+Code candidate: 6d901a472ad63ac2ea5704540373fb9807729e0a
+CI: https://github.com/abuhussam/MOIT_Inventory_Web/actions/runs/47290553352
 
-Previous run 47288686005: SQL browser failed waiting for #newTxBtn after navigating from Units to Transactions. Likely cause: six-tab cap refused navigation even with recyclable tabs. Fix permits inactive unpinned clean-tab recycling while retaining cap and all-pinned refusal. Also added per-view root/abort guard, direct item and transaction result routing, archive exact-ID preview within filtered ACL-protected listing, shared modal dirty guard and POS discard confirmation. 7/7 earlier isolated contracts passed using mock abort controller; updated contracts and real browser tests await current CI.
+Implemented phase-three first batch: UX-0004/0030 independent error IDs and aria-describedby; UX-0019 confirmed POS clear; UX-0022 explicit empty/zero distinction and quantity/price precision checks, in-place totals. 15/15 isolated contracts executed with simulated field/DOM objects. Not real-browser or SQL evidence. The cart clear confirmation still needs a dedicated real browser test. No percentage improvement claimed. Remaining: full forms inventory, 100-line financial documents, keyboard/paste workflows, journey before/after measurements, all Arabic/Persian inputs, actual cross-browser and SQL reconciliation.
 
-At verification time latest five jobs were queued; no final result claimed. All affected findings remain OPEN pending runtime evidence. SQL Server 2014 actual Windows engine, financial reconciliation, comprehensive 40-case baseline, all dynamic screen controls, real two-user isolation, full draft inventory and 100 navigation cycles remain unverified. SQL2022/120 is not SQL2014 certification. No main merge, deployment, SQL schema change or production data action. No phase closure or GoldMaster until mandatory gates are verified. Docs-only checkpoint does not change candidate code.
+Phase 1 latest run 47289498216: regression, supply-chain, invoice-dom passed; browser and SQL2022 pending. Phase 2 latest run 47289806326 queued at check. SQL2014 actual Windows lab unverified. Phase 3 starts in separate lab by user request; previous phase gates not waived. No main merge or production write. No phase closure or GoldMaster.
