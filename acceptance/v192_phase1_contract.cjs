@@ -34,7 +34,7 @@ async function verify(read) {
   const pos=excerpt(sales,'    function applyConfirmedInvoice(inv)','    function renderPos()');
   async function posState(response) {
     let reqs=[],renders=0;
-    const f=new Function('apiFetch','window','toast','container','renderPos','let requestId="old";let cart=[1];let paying=false;let outcomeUnknown=true;let confirmedPosInvoiceId=null;'+pos+';return {reconcilePos,applyConfirmedInvoice,state:()=>({requestId,cart,paying,outcomeUnknown,confirmedPosInvoiceId})};');
+    const f=new Function('apiFetch','window','toast','container','renderPos','function clearPending(){};let requestId="old";let cart=[1];let paying=false;let outcomeUnknown=true;let confirmedPosInvoiceId=null;'+pos+';return {reconcilePos,applyConfirmedInvoice,state:()=>({requestId,cart,paying,outcomeUnknown,confirmedPosInvoiceId})};');
     const x=f(async url=>{reqs.push(url);if(response instanceof Error)throw response;return response;},{newPostingId:()=> 'new'},()=>{},{querySelector:()=>true},()=>{renders++;});
     await x.reconcilePos();return {...x.state(),reqs,renders};
   }
