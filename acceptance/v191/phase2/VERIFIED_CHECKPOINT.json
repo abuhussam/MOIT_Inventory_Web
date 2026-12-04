@@ -1,0 +1,70 @@
+{
+  "source_sha": "1a60393d6a05997cfe76622db6daee6334686892",
+  "run_id": 47264051703,
+  "conclusion": "success",
+  "regression": {
+    "total": 345,
+    "pass": 344,
+    "fail": 0,
+    "skip": 1,
+    "seconds": 98.869
+  },
+  "sql2022": {
+    "compatibility": 120,
+    "focused_browser_checks": 69,
+    "report_boundary": 10001,
+    "audit_boundary": 501,
+    "concurrent_party_creations": {
+      "customers": 20,
+      "suppliers": 20
+    },
+    "mixed_workload": {
+      "sessions": [
+        1,
+        5,
+        10,
+        20
+      ],
+      "requests": 127,
+      "at_20_p95_ms": {
+        "posting": 1245.947,
+        "items": 316.241,
+        "invoice_list": 434.743,
+        "trial_balance": 283.755
+      }
+    },
+    "populated_restore": {
+      "bytes": 15847424,
+      "backup_seconds": 0.111,
+      "restore_seconds": 3.436,
+      "matched_tables": 10,
+      "checkdb_errors": 0
+    }
+  },
+  "navigation": {
+    "pass": 800
+  },
+  "finding_status": {
+    "V191-01": "SCOPED_PASS",
+    "V191-02": "SCOPED_PASS_SAME_TAB",
+    "V191-03": "SCOPED_PASS",
+    "V191-04": "SCOPED_PASS",
+    "V191-05": "SCOPED_PASS_ONE_ROW_100_PENDING",
+    "V191-06": "SCOPED_PASS",
+    "V191-07": "SCOPED_PASS",
+    "V191-08": "MEASUREMENT_PENDING",
+    "V191-09": "SCOPE_FIX_AND_SQL_TEST_PENDING",
+    "V191-10": "SCOPED_PASS",
+    "V191-11": "SCOPED_PASS"
+  },
+  "release_decision": "NO-GO",
+  "not_certified": [
+    "SQL2014 Express actual",
+    "all-role/control matrix",
+    "full historical populated upgrade",
+    "representative large mixed workload",
+    "all document fault permutations",
+    "cross-tab/device recovery",
+    "distribution"
+  ]
+}
