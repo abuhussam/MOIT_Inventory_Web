@@ -83,14 +83,19 @@
     }, true);
   }
 
+  let fieldErrorSequence = 0;
   function clearFieldError(el) {
     if (!el) return;
     el.classList.remove('erp-field-invalid');
     el.removeAttribute('aria-invalid');
-    const parent = el.parentElement;
-    if (parent) {
-      parent.querySelectorAll(':scope > .erp-field-err').forEach((n) => n.remove());
-    }
+    const id = el.dataset.erpErrorId;
+    if (!id) return;
+    const err = document.getElementById(id);
+    if (err) err.remove();
+    const refs = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(x=>x && x!==id);
+    if (refs.length) el.setAttribute('aria-describedby',refs.join(' '));
+    else el.removeAttribute('aria-describedby');
+    delete el.dataset.erpErrorId;
   }
 
   function setFieldError(el, msg) {
@@ -101,8 +106,15 @@
     const parent = el.parentElement;
     if (parent && msg) {
       const div = document.createElement('div');
+      let id;
+      do { id = 'erp-field-error-' + (++fieldErrorSequence); } while(document.getElementById(id));
+      div.id = id;
       div.className = 'erp-field-err';
       div.textContent = msg;
+      div.setAttribute('role','alert');
+      el.dataset.erpErrorId = id;
+      const refs = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+      el.setAttribute('aria-describedby',[...refs,id].join(' '));
       parent.appendChild(div);
     }
     if (!el.dataset.erpErrBound) {
