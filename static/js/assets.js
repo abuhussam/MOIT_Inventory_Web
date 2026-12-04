@@ -144,7 +144,11 @@
       }
     });
 
-    document.getElementById('faRunDeprBtn').addEventListener('click', async () => {
+    const deprButton = document.getElementById('faRunDeprBtn');
+    deprButton.addEventListener('click', async () => {
+      if (deprButton.disabled) return;
+      deprButton.disabled = true;
+      try {
       const ym = document.getElementById('faPeriodYm').value || defYm;
       const ok = window.GlassModalPro && window.GlassModalPro.askConfirm
         ? await window.GlassModalPro.askConfirm({
@@ -153,9 +157,8 @@
             confirmText: 'تشغيل الإهلاك',
             cancelText: 'إلغاء',
           })
-        : true;
-      if (!ok) return;
-      try {
+        : false;
+      if (ok !== true || !deprButton.isConnected) return;
         const res = await apiFetch('/api/assets/depreciate', {
           method: 'POST',
           body: JSON.stringify({ period_ym: ym }),
@@ -166,6 +169,8 @@
         await loadData();
       } catch (err) {
         if (window.showToast) window.showToast(err.message || 'تعذّر تشغيل الإهلاك.', 'error');
+      } finally {
+        deprButton.disabled = false;
       }
     });
 
