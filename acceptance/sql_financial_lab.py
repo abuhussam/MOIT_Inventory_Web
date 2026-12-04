@@ -1,5 +1,9 @@
 """Create an isolated financial posting lab on SQL Server. Retains the lab for review."""
 import argparse
+import base64
+import hashlib
+import json
+import math
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from contextlib import closing
@@ -25,7 +29,7 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def run(server):
+def run(server, evidence=None):
     name = "ERP_P23_LAB_" + uuid4().hex[:12]
     cfg = lab_config(server,name)
     import pyodbc
@@ -139,12 +143,165 @@ def run(server):
             require(not conn.cursor().execute('SELECT JournalId FROM dbo.JournalLines GROUP BY JournalId HAVING SUM(DebitBase)<>SUM(CreditBase)').fetchall(),'all SQL journals balanced after concurrent postings')
         times=sorted(x[1] for x in posted)
         print(f'PASS 20 distinct authenticated sessions, 20 invoices, 20 journals; P50={median(times):.3f}s P95={times[18]:.3f}s throughput={20/wall:.3f}/s (single scenario, no baseline)',flush=True)
+        # Phase 3 preliminary mixed-role workloads: same isolated financial DB.
+        # This intentionally does not claim representative 1k/10k/100k datasets
+        # or a production soak. Each writer posts once and all sessions read.
+        from decimal import Decimal
+        readers=[]
+        metrics=[]
+        try:
+            reader_password=secrets.token_urlsafe(24)
+            with TestClient(app) as owner:
+                require(owner.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'owner login')
+                user=owner.post('/api/master/users',json={'username':'mixed_reader','full_name':'Mixed read-only','is_active':True,'password':reader_password})
+                require(user.status_code==200,'reader fixture')
+                rid=user.json()['item']['user_id']
+                perm=owner.put(f'/api/master/users/{rid}/permissions',json={'permissions':[
+                    {'screen_name':screen,'can_view':True} for screen in ('Items','PurchaseInvoices','FinancialStatements','Transactions')]})
+                require(perm.status_code==200,'reader permissions')
+            for _ in range(10):
+                rc=TestClient(app)
+                readers.append(rc)
+                require(rc.post('/api/auth/login',json={'username':'mixed_reader','password':reader_password}).status_code==200,'read-only login')
+            require(len({c.cookies.get(cfg.cookie_name) for c in readers})==10,'10 distinct reader sessions')
+            rejected=readers[0].post('/api/purchasing/invoices',json=dict(purchase,request_id=str(uuid4())))
+            require(rejected.status_code==403,'mixed reader write denied')
+            total_writes=0
+            for workers in (1,5,10,20):
+                before_wave=counts()
+                sync=Barrier(workers,timeout=30)
+                expected_writes=(workers+1)//2
+                def workload(i):
+                    writer=i%2==0
+                    c=clients[i] if writer else readers[i//2]
+                    samples=[]
+                    sync.wait()
+                    def call(label,method,path,**kwargs):
+                        started=perf_counter()
+                        response=c.request(method,path,**kwargs)
+                        elapsed=perf_counter()-started
+                        require(response.status_code==200,f'{label}: HTTP {response.status_code} {response.text[:250]}')
+                        samples.append((label,elapsed))
+                        return response.json()
+                    # Read/write operations deliberately interleave across sessions.
+                    call('items','GET','/api/master/items',params={'page':1,'page_size':25})
+                    invoice_id=None
+                    if writer:
+                        payload=dict(purchase,request_id=str(uuid4()),lines=[dict(purchase['lines'][0],quantity=1)])
+                        invoice_id=call('posting','POST','/api/purchasing/invoices',json=payload)['invoice']['invoice_id']
+                    call('invoice_list','GET','/api/purchasing/invoices',params={'page':1,'page_size':25})
+                    call('trial_balance','GET','/api/fin-reports/trial-balance',params={'date_from':today,'date_to':today})
+                    return invoice_id,samples
+                started=perf_counter()
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    results=list(pool.map(workload,range(workers)))
+                elapsed=perf_counter()-started
+                ids=[inv for inv,_ in results if inv is not None]
+                require(len(ids)==len(set(ids))==expected_writes,'mixed unique invoices')
+                after_wave=counts()
+                require([after_wave[i]-before_wave[i] for i in (0,1,2,3,6)]==[expected_writes]*5,'mixed independent document, movement, journal and replay ledger')
+                total_writes+=expected_writes
+                item=svc.get_item_cost(iid)
+                expected_qty=30+total_writes
+                require((item['total_qty_on_hand'],item['carrying_value_base'],item['avg_cost_base'])==(expected_qty,expected_qty*120,120),'mixed WAC exact')
+                with state.store._connect() as conn:
+                    cur=conn.cursor()
+                    require(not cur.execute('SELECT JournalId FROM dbo.JournalLines GROUP BY JournalId HAVING SUM(DebitBase)<>SUM(CreditBase)').fetchall(),'mixed journals balanced')
+                aging=state.fin_svc.get_aging_report('SUPPLIERS',today)
+                require(next(r['total'] for r in aging['rows'] if r['party_id']==supplier)==expected_qty*120,'mixed AP exact')
+                grouped={}
+                for _,samples in results:
+                    for label,latency in samples:
+                        grouped.setdefault(label,[]).append(latency)
+                op_metrics={}
+                for label,values in grouped.items():
+                    v=sorted(values)
+                    op_metrics[label]={'samples':len(v),'p50_ms':round(1000*median(v),3),
+                        'p95_ms':round(1000*v[math.ceil(len(v)*.95)-1],3),'max_ms':round(1000*v[-1],3)}
+                count=sum(len(v) for v in grouped.values())
+                row={'sessions':workers,'writers':expected_writes,'readers':workers-expected_writes,
+                     'requests':count,'wall_seconds':round(elapsed,3),'throughput_rps':round(count/elapsed,3),
+                     'operations':op_metrics,'invoice_count':after_wave[0],'status':'PASS'}
+                metrics.append(row)
+                print('PASS mixed workload',json.dumps(row,ensure_ascii=False),flush=True)
+            if evidence:
+                Path(evidence).write_text(json.dumps({'scope':'small synthetic populated SQL lab; not production scale or soak',
+                    'engine_kind':__import__('os').environ.get('MOIT_SQL_LAB_KIND'),'mixed_workloads':metrics},indent=2),encoding='utf-8')
+        finally:
+            for rc in readers: rc.close()
     finally:
         for client in clients:
             client.close()
+
+    # Phase 3 preliminary populated backup/restore (actual engine, generated lab DB only).
+    from app.backup_store import BackupRestoreService
+    from decimal import Decimal
+    attachment_bytes=b"V191 synthetic attachment: exact bytes after populated restore"
+    with TestClient(app) as c:
+        require(c.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'restore fixture login')
+        with state.store._connect() as conn:
+            trans_id=int(conn.cursor().execute('SELECT TOP(1) TransId FROM dbo.Transactions ORDER BY TransId').fetchone()[0])
+        upload=c.post(f'/api/ops/transactions/{trans_id}/attachments',json={
+            'file_name':'v191-restore.txt','content_base64':base64.b64encode(attachment_bytes).decode('ascii')})
+        require(upload.status_code==200,'restore attachment fixture')
+        attachment_id=upload.json()['attachment']['attachment_id']
+        require(c.get(f'/api/ops/attachments/{attachment_id}').content==attachment_bytes,'fixture bytes before backup')
+    def snapshot():
+        # Compare ordered complete rows of the critical tables for this small fixture.
+        # Do not include audit rows: backup/restore intentionally append audit events.
+        tables=('PurchaseInvoices','PurchaseInvoiceLines','Transactions','TransactionLines',
+                'JournalHeaders','JournalLines','ItemCosts','StockBalances','PostingRequests','TransactionAttachments')
+        result={}
+        with state.store._connect() as db:
+            cur=db.cursor()
+            for table in tables:
+                cur.execute('SELECT * FROM dbo.'+table)
+                rows=[repr(tuple(bytes(v) if isinstance(v,bytearray) else v for v in row)) for row in cur.fetchall()]
+                result[table]={'rows':len(rows),'sha256':hashlib.sha256('\n'.join(sorted(rows)).encode('utf-8')).hexdigest()}
+        return result
+    before_restore=snapshot()
+    backup_service=BackupRestoreService(cfg,state.store)
+    backup_start=perf_counter()
+    backup=backup_service.create_backup(1)
+    backup_seconds=perf_counter()-backup_start
+    target=backup_service.backup_dir/backup['file_name']
+    require(backup['verified'] and target.is_file() and target.stat().st_size>0,'populated physical backup')
+    mutation=dict(purchase,request_id=str(uuid4()),lines=[dict(purchase['lines'][0],quantity=1)])
+    svc.create_purchase_invoice(mutation,1)
+    require(snapshot()!=before_restore,'post-backup mutation exists')
+    restore_start=perf_counter()
+    backup_service.restore_backup(str(target),'RESTORE',1)
+    restore_seconds=perf_counter()-restore_start
+    require(snapshot()==before_restore,'restored financial rows and attachments differ')
+    with state.store._connect() as db:
+        cur=db.cursor()
+        verify_engine(db,database=True)
+        cur.execute('DBCC CHECKDB WITH NO_INFOMSGS, ALL_ERRORMSGS, TABLERESULTS;')
+        errors=[]
+        while True:
+            if cur.description: errors.extend(cur.fetchall())
+            if not cur.nextset(): break
+        require(not errors,'DBCC CHECKDB errors: '+str(errors[:3]))
+        require(cur.execute("SELECT user_access_desc FROM sys.databases WHERE name=DB_NAME()").fetchone()[0]=='MULTI_USER','restored MULTI_USER')
+    ensure_database_initialized(cfg)
+    with TestClient(app) as c:
+        require(c.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'login after restore')
+        require(c.get(f'/api/ops/attachments/{attachment_id}').content==attachment_bytes,'exact attachment after restore')
+        require(c.get('/api/fin-reports/trial-balance',params={'date_from':today,'date_to':today}).status_code==200,'financial report after restore')
+    result={'status':'PASS','backup_seconds':round(backup_seconds,3),'restore_seconds':round(restore_seconds,3),
+            'backup_bytes':target.stat().st_size,'table_digests':before_restore,'checkdb_errors':0,
+            'scope':'isolated populated synthetic lab, full backup; no PITR or production RPO/RTO certification'}
+    print('PASS populated financial restore',json.dumps(result),flush=True)
+    if evidence:
+        evidence_path=Path(evidence)
+        saved=json.loads(evidence_path.read_text(encoding='utf-8'))
+        saved['populated_restore']=result
+        evidence_path.write_text(json.dumps(saved,indent=2),encoding='utf-8')
 
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--server",required=True,help="Isolated SQL Server instance using Windows authentication")
-    run(parser.parse_args().server)
+    parser.add_argument("--evidence",help="Optional JSON evidence path")
+    args=parser.parse_args()
+    run(args.server,args.evidence)

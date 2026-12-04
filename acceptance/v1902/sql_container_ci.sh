@@ -39,7 +39,7 @@ else:
     raise RuntimeError('SQL readiness timeout')
 PY
 python acceptance/sql_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/install-upgrade-restore.log
-python acceptance/sql_financial_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/financial.log
+python acceptance/sql_financial_lab.py --server tcp:127.0.0.1,14333 --evidence sql-evidence/v191-mixed-restore.json 2>&1 | tee sql-evidence/financial.log
 
 python acceptance/sql_archive_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/archive.log
 # Two independent, fresh databases; no reuse of financial state between cycles.
