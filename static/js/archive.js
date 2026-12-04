@@ -33,7 +33,7 @@
   async function renderArchiveDMS(item, container, ctx) {
     const { apiFetch, escapeHtml } = ctx;
     let activeFolderId = null;
-    let search = '';
+    let search = ctx.record?.type === 'archive' ? String(ctx.record.code || '') : '';
     let confFilter = '';
     let viewMode = 'table';
     let page = 1;
@@ -91,7 +91,7 @@
                     <div style="font-weight:800;font-size:14px;margin-bottom:4px;">${escapeHtml(d.title)}</div>
                     <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">📁 ${escapeHtml(d.folder_path)} · ${escapeHtml(d.document_date)}</div>
                     <div class="action-btns">
-                      ${d.primary_file_id ? `<button class="btn btn-sm btn-primary open-file" data-fid="${d.primary_file_id}" data-prot="${d.is_protected ? '1' : '0'}" data-title="${escapeHtml(d.title)}" data-ext="${escapeHtml(d.primary_file_ext || '')}" data-fname="${escapeHtml(d.primary_file_name || '')}">معاينة</button>` : ''}
+                      ${d.primary_file_id ? `<button class="btn btn-sm btn-primary open-file" data-document-id="${d.document_id}" data-fid="${d.primary_file_id}" data-prot="${d.is_protected ? '1' : '0'}" data-title="${escapeHtml(d.title)}" data-ext="${escapeHtml(d.primary_file_ext || '')}" data-fname="${escapeHtml(d.primary_file_name || '')}">معاينة</button>` : ''}
                       ${item.can_edit ? `<button class="btn btn-sm btn-teal mv-doc" data-id="${d.document_id}" data-fid="${d.folder_id || ''}">نقل</button>` : ''}
                       ${item.can_edit ? `<button class="btn btn-sm btn-gold pwd-doc" data-id="${d.document_id}" data-prot="${d.is_protected ? '1' : '0'}">${d.is_protected ? 'تغيير القفل' : 'قفل'}</button>` : ''}
                     </div>
@@ -113,7 +113,7 @@
                         <td style="font-size:13px;">${escapeHtml(d.folder_path)}</td>
                         <td class="mono">${escapeHtml(d.document_date)}</td>
                         <td class="action-btns">
-                          ${d.primary_file_id ? `<button class="btn btn-sm btn-primary open-file" data-fid="${d.primary_file_id}" data-prot="${d.is_protected ? '1' : '0'}" data-title="${escapeHtml(d.title)}" data-ext="${escapeHtml(d.primary_file_ext || '')}" data-fname="${escapeHtml(d.primary_file_name || '')}">معاينة</button>` : ''}
+                          ${d.primary_file_id ? `<button class="btn btn-sm btn-primary open-file" data-document-id="${d.document_id}" data-fid="${d.primary_file_id}" data-prot="${d.is_protected ? '1' : '0'}" data-title="${escapeHtml(d.title)}" data-ext="${escapeHtml(d.primary_file_ext || '')}" data-fname="${escapeHtml(d.primary_file_name || '')}">معاينة</button>` : ''}
                           ${item.can_edit ? `<button class="btn btn-sm btn-teal mv-doc" data-id="${d.document_id}" data-fid="${d.folder_id || ''}">نقل</button>` : ''}
                           ${item.can_edit ? `<button class="btn btn-sm btn-gold pwd-doc" data-id="${d.document_id}" data-prot="${d.is_protected ? '1' : '0'}">${d.is_protected ? 'تغيير القفل' : 'قفل'}</button>` : ''}
                           ${item.can_delete ? `<button class="btn btn-sm btn-danger del-doc" data-id="${d.document_id}">حذف</button>` : ''}
@@ -423,6 +423,12 @@
       }));
     }
     await load();
+    if (ctx.record?.type === 'archive' && container.isConnected) {
+      const target = Array.from(container.querySelectorAll('.open-file')).find(b =>
+        Number(b.dataset.documentId) === ctx.record.id && b.getClientRects().length);
+      if (target) target.click();
+      else if (window.showToast) window.showToast('الوثيقة المطلوبة غير متاحة للمعاينة ضمن النتائج الحالية.', 'error');
+    }
   }
 
   async function renderArchiveReports(item, container, ctx) {
