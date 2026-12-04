@@ -34,6 +34,7 @@ def build_kpi_router(
         branch_id: Optional[int] = Query(default=None),
         session=Depends(get_current_session),
     ):
+        enforce_permission(session.permissions, "ExecutiveKPIs", "view")
         enforce_permission(session.permissions, "ExecutiveKPIs", "print")
         dash = kpi_svc.get_executive_dashboard(year=year, branch_id=branch_id)
         xlsx = kpi_svc.export_boardroom_excel(dash)

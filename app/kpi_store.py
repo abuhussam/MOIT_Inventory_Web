@@ -180,6 +180,14 @@ class ExecutiveKPIService:
 
         return {
             "year": yr,
+            "scope": {
+                "date_from": date_from, "date_to": date_to,
+                "branch_id": branch_id,
+                "position_as_of": as_of, "position_branch_scope": "ALL",
+                "activity_basis": "POSTED_INVOICES",
+                "income_basis": "POSTED_REVERSED_JOURNALS",
+                "branch_comparison_scope": "ALL",
+            },
             "kpis": {
                 "total_revenue": total_rev,
                 "total_cogs": total_cogs,
@@ -226,6 +234,13 @@ class ExecutiveKPIService:
             ws["A1"].font = Font(name="Calibri", size=13, bold=True, color="0F3D33")
             ws["A1"].alignment = Alignment(horizontal="center")
 
+            scope = dash.get("scope")
+            if scope:
+                branch = scope["branch_id"] if scope["branch_id"] is not None else "كل الفروع"
+                ws.merge_cells("A2:D2")
+                ws["A2"] = _safe_excel_val(f"الفترة {scope['date_from']} إلى {scope['date_to']} | الفرع: {branch} | السيولة والمخزون والذمم: كل الفروع، وضع حالي {scope['position_as_of']}")
+                ws["A2"].alignment = Alignment(horizontal="right", wrap_text=True)
+                ws.row_dimensions[2].height = 42
             k = dash["kpis"]
             kpi_rows = [
                 ("إجمالي الإيرادات", k["total_revenue"]),
@@ -234,10 +249,10 @@ class ExecutiveKPIService:
                 ("هامش مجمل الربح (%)", k["gross_margin_pct"]),
                 ("صافي الربح / (الخسارة)", k["net_income"]),
                 ("هامش صافي الربح (%)", k["net_margin_pct"]),
-                ("السيولة النقدية والبنكية", k["total_liquidity_base"]),
-                ("تقييم المخزون (WAC)", k["inventory_valuation_base"]),
-                ("إجمالي ذمم العملاء (AR)", k["total_ar_base"]),
-                ("إجمالي ذمم الموردين (AP)", k["total_ap_base"]),
+                ("السيولة النقدية والبنكية (حالي، كل الفروع)", k["total_liquidity_base"]),
+                ("تقييم المخزون (WAC) (حالي، كل الفروع)", k["inventory_valuation_base"]),
+                ("إجمالي ذمم العملاء (AR) (حالي، كل الفروع)", k["total_ar_base"]),
+                ("إجمالي ذمم الموردين (AP) (حالي، كل الفروع)", k["total_ap_base"]),
             ]
             for i, h in enumerate(["المؤشر التنفيذي", "القيمة (العملة الأساسية)"], start=1):
                 c = ws.cell(row=3, column=i, value=h)

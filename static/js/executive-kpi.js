@@ -16,7 +16,8 @@
   }
 
   function fmtNum(v, decimals = 2) {
-    return Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    if (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) return '—';
+    return Number(v).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
   }
 
   async function downloadExcel(url, fallbackName) {
@@ -59,16 +60,21 @@
   }
 
   async function renderExecutiveKPIs(item, container, ctx) {
-    const { apiFetch, escapeHtml } = ctx;
+    const { apiFetch, escapeHtml, isActive = () => true } = ctx;
     const brRes = await apiFetch('/api/accounting/branches');
+    if (!isActive()) return;
     const branches = brRes.items || [];
     let selYear = new Date().getFullYear();
     let selBranch = '';
+    let loadVersion = 0;
 
     async function load() {
+      const version = ++loadVersion;
       const qs = new URLSearchParams({ year: String(selYear) });
       if (selBranch) qs.set('branch_id', selBranch);
       const dash = await apiFetch(`/api/kpi/executive?${qs.toString()}`);
+      if (!isActive() || version !== loadVersion) return;
+      const scope = dash.scope;
       const k = dash.kpis;
       const r = dash.risk_radar;
 
@@ -89,6 +95,10 @@
             </div>
           </div>
 
+          ${scope ? `<div id="kpiScope" class="section-sub" style="margin-top:10px;line-height:1.7;">
+            نتائج الدخل والنشاط: الفترة ${escapeHtml(scope.date_from)} إلى ${escapeHtml(scope.date_to)}، ${scope.branch_id == null ? 'كل الفروع' : 'الفرع المحدد'}.
+            السيولة والمخزون والذمم والشيكات: جميع الفروع، الوضع الحالي بتاريخ ${escapeHtml(scope.position_as_of)}، وليست أرصدة تاريخية للفرع.
+          </div>` : ''}
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
             <span class="pill ${r.trial_balance_balanced ? 'pill-ok' : 'pill-out'}">${r.trial_balance_balanced ? '⚖️ ميزان المراجعة متوازن' : '⚠️ مراجعة التوازن مطلوبة'}</span>
             <span class="pill ${r.overdue_ar_over_30d > 0 ? 'pill-out' : 'pill-ok'}">ذمم عملاء متأخرة (+30 يوم): ${fmtNum(r.overdue_ar_over_30d)}</span>
@@ -112,7 +122,7 @@
           <div class="section-head">
             <div>
               <h3>الأداء الشهري الموحد (${dash.year})</h3>
-              <div class="section-sub">مقارنة المبيعات ومجمل الربح والمشتريات على مدار 12 شهراً</div>
+              <div class="section-sub">نشاط الفواتير المرحلة على مدار 12 شهراً؛ لا يمثل صافي الإيراد المحاسبي بعد جميع القيود والمرتجعات.</div>
             </div>
             <div style="display:flex;gap:12px;font-size:12.5px;">
               <span style="color:#2DD4BF;font-weight:700;">● المبيعات</span>
@@ -162,7 +172,7 @@
         </div>
 
         <div class="panel section-card">
-          <h3 style="margin-top:0;">🏢 ربحية الفروع (Branch Profitability)</h3>
+          <h3 style="margin-top:0;">🏢 ربحية الفروع (جميع الفروع)</h3>
           <div class="table-wrap">
             <table>
               <thead><tr><th>الكود</th><th>الفرع</th><th>الإيرادات</th><th>التكاليف والمصروفات</th><th>صافي الربح / (الخسارة)</th></tr></thead>

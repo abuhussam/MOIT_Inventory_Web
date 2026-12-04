@@ -570,7 +570,10 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.ExecutiveKPIUI.render(item, masterView, { apiFetch, escapeHtml });
+    const kpiViewToken = {};
+    masterView._kpiViewToken = kpiViewToken;
+    window.ExecutiveKPIUI.render(item, masterView, { apiFetch, escapeHtml,
+      isActive: () => state.activeScreen === 'ExecutiveKPIs' && masterView._kpiViewToken === kpiViewToken });
     return;
   }
     if (item.phase === 2 && window.MasterUI) {

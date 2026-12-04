@@ -586,6 +586,35 @@ def run(server, output):
                             record("Transactions","duplicate creates distinct document","admin",before_tx+2,query("SELECT COUNT(*) FROM dbo.Transactions")[0][0])
                             record("Transactions","duplicate adds one unit","admin",before_balance+Decimal("2"),query("SELECT Quantity FROM dbo.StockBalances WHERE StoreId=? AND ItemId=?",sid,replay_item)[0][0])
                             record("Transactions","recovery page errors","admin",[],errors)
+                            # V191-09: check ledger-backed revenue and COGS with independent
+                            # SQL rather than comparing two API views of the same service.
+                            kpi_query={"year":int(today[:4]),"branch_id":branch_id}
+                            kpi=page.request.get(base+"/api/kpi/executive",params=kpi_query)
+                            assert kpi.status==200,kpi.text()[:500]
+                            dash=kpi.json()
+                            scope=dash["scope"]
+                            assert scope["branch_id"]==branch_id and scope["position_branch_scope"]=="ALL"
+                            assert scope["position_as_of"]==today
+                            revenue,cogs=query("""SELECT
+                                COALESCE(SUM(CASE WHEN A.AccountCode='4101' THEN L.CreditBase-L.DebitBase ELSE 0 END),0),
+                                COALESCE(SUM(CASE WHEN A.AccountCode='5101' THEN L.DebitBase-L.CreditBase ELSE 0 END),0)
+                                FROM dbo.JournalLines L JOIN dbo.JournalHeaders H ON H.JournalId=L.JournalId
+                                JOIN dbo.ChartOfAccounts A ON A.AccountId=L.AccountId
+                                WHERE H.BranchId=? AND H.JournalDate>=? AND H.JournalDate<=?
+                                AND H.Status IN ('POSTED','REVERSED')""",branch_id,today[:4]+"-01-01",today[:4]+"-12-31")[0]
+                            record("ExecutiveKPIs","V191-09 independent SQL revenue","admin",revenue,Decimal(str(dash["kpis"]["total_revenue"])))
+                            record("ExecutiveKPIs","V191-09 independent SQL COGS","admin",cogs,Decimal(str(dash["kpis"]["total_cogs"])))
+                            record("ExecutiveKPIs","V191-09 independent SQL gross profit","admin",revenue-cogs,Decimal(str(dash["kpis"]["gross_profit"])))
+                            current_all=page.request.get(base+"/api/kpi/executive",params={"year":int(today[:4])}).json()
+                            for field in ("total_liquidity_base","inventory_valuation_base","total_ar_base","total_ap_base"):
+                                assert current_all["kpis"][field]==dash["kpis"][field],field
+                            nav(page,"ExecutiveKPIs")
+                            expect(page.locator("#kpiScope")).to_contain_text("جميع الفروع")
+                            page.locator("#kpiBrSel").select_option(str(branch_id))
+                            page.locator("#kpiRunBtn").click()
+                            expect(page.locator("#kpiScope")).to_contain_text("الفرع المحدد")
+                            record("ExecutiveKPIs","scope clearly distinguishes current and selected period","admin",True,True)
+                            record("ExecutiveKPIs","page errors","admin",[],errors)
                         finally:ctx.close()
                     finally:browser.close()
         finally:
