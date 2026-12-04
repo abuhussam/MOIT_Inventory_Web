@@ -48,7 +48,7 @@ def run(server, output):
         with TestClient(app) as c:
             def call(method,path,**kwargs):
                 r=c.request(method,path,**kwargs)
-                assert r.status_code==200,(method,path,r.status_code)
+                assert r.status_code==200,(method,path,r.status_code,r.text[:1200])
                 return r.json()
             call("POST","/api/auth/login",json={"username":"admin","password":admin_password})
             for role in ("clerk","reader","buyer"):
@@ -72,7 +72,10 @@ def run(server, output):
             cat=master.create_category("Browser lab category",None,1)["category_id"]
             unit=master.create_unit("Browser lab base unit",1)["unit_id"]
             items={e:master.create_item("Browser lab "+e,cat,unit,1)["item_id"] for e in ("chromium","firefox")}
-            call("POST","/api/accounting/branches",json=dict(branch_name="Browser lab branch",branch_code="UILAB",store_ids=[sid]))
+            branch_id=call("POST","/api/accounting/branches",json=dict(branch_name="Browser lab branch",branch_code="UILAB",store_ids=[sid]))["item"]["branch_id"]
+            # Fresh installation does not seed cost centres. Revenue/COGS require one.
+            assert query("SELECT COUNT(*) FROM dbo.CostCenters")==[(0,)]
+            assert query("SELECT COUNT(*) FROM dbo.ChartOfAccounts WHERE AccountCode IN ('4101','5101') AND RequireCostCenter=1")==[(2,)]
             supplier=call("POST","/api/purchasing/suppliers",json=dict(supplier_name="Browser lab supplier"))["item"]["supplier_id"]
             credentials["admin"]=("admin",admin_password)
             # V191 P0: independent SQL reads after real HTTP writes; synthetic isolated database.
@@ -149,10 +152,12 @@ def run(server, output):
                         def nav(page,screen):
                             page.locator("#navQuickFilter").fill(screen)
                             page.locator('.sidebar .nav-item[data-screen="'+screen+'"]').click()
-                        def click_request(page,locator,method,path):
+                        def click_request(page,locator,method,path,expected_status=200):
                             with page.expect_response(lambda r:r.url.split("?")[0]==base+path and r.request.method==method) as event:
                                 locator.click()
-                            assert event.value.status==200,(method,path,event.value.status)
+                            response=event.value
+                            assert response.status==expected_status,(method,path,response.status,response.text()[:1200])
+                            return response
                         ctx,page,errors=login("clerk")
                         name="UI "+engine+" "+uuid4().hex[:8]
                         try:
@@ -232,6 +237,24 @@ def run(server, output):
                             form.locator(".si-it").select_option(str(items[engine]))
                             form.locator(".si-un").select_option(str(unit))
                             expect(form.locator(".si-pr")).to_have_value("2")
+                            if engine=="chromium":
+                                # Reproduce the exact missing configuration through the real UI.
+                                before=query("SELECT COUNT(*) FROM dbo.Transactions")
+                                before_journals=query("SELECT COUNT(*) FROM dbo.JournalHeaders")
+                                rejected=click_request(page,form.locator('button[type="submit"]'),"POST","/api/sales/invoices",400)
+                                detail=rejected.json().get("detail","")
+                                assert "مركز تكلفة" in detail,detail
+                                record("SalesInvoices","missing required cost centre rollback","admin",before,query("SELECT COUNT(*) FROM dbo.Transactions"))
+                                record("SalesInvoices","missing centre journal rollback","admin",before_journals,query("SELECT COUNT(*) FROM dbo.JournalHeaders"))
+                                record("SalesInvoices","missing centre preserves quoted price","admin","2",form.locator(".si-pr").input_value())
+                                # Configure only the isolated lab via the existing authenticated API.
+                                with TestClient(app) as fixture:
+                                    login_response=fixture.post("/api/auth/login",json={"username":"admin","password":admin_password})
+                                    assert login_response.status_code==200,login_response.status_code
+                                    headers={"X-CSRF-Token":fixture.cookies.get("csrf_token","")}
+                                    cc_response=fixture.post("/api/accounting/cost-centers",json=dict(center_name="Browser lab sales",center_code="UILABCC",branch_id=branch_id),headers=headers)
+                                    assert cc_response.status_code==200,cc_response.text
+                                print("PASS SQL V191-01 missing-centre cause and rollback; configured isolated lab",flush=True)
                             click_request(page,form.locator('button[type="submit"]'),"POST","/api/sales/invoices")
                             invoice=query("SELECT InvoiceId,ExchangeRate,NetTotalForeign,NetTotalBase,JournalId,TotalCogsBase FROM dbo.SalesInvoices WHERE CustomerId=?",customers[engine])
                             record("SalesInvoices","V191-01 document count","admin",1,len(invoice))
