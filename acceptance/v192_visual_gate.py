@@ -1,5 +1,5 @@
 """Focused actual application screenshots and layout checks; Demo only, not CRUD/zoom certification."""
-import json, os, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 from pathlib import Path
 from urllib.request import urlopen
 from playwright.sync_api import sync_playwright, expect
@@ -50,8 +50,9 @@ with (OUT/'server.log').open('w',encoding='utf8') as log:
                                 row={'engine':engine,'width':width,'height':height,'theme':theme_id,'screen':screen}
                                 before=len(errors)
                                 try:
-                                    if width<600 and not page.locator('#sidebar.open').count():
+                                    if page.locator('#mobileMenuBtn').is_visible() and not page.locator('#sidebar.open').count():
                                         page.locator('#mobileMenuBtn').click()
+                                        expect(page.locator('#sidebar')).to_have_class(re.compile(r'\bopen\b'))
                                     page.locator('#navQuickFilter').fill(screen)
                                     button=page.locator('.sidebar .nav-item[data-screen="'+screen+'"]')
                                     title=button.locator('.nav-item-txt').inner_text()
@@ -62,7 +63,8 @@ with (OUT/'server.log').open('w',encoding='utf8') as log:
                                       overflow:Math.max(0,document.documentElement.scrollWidth-innerWidth),
                                       actualTheme:document.documentElement.dataset.theme,
                                       visibleTables:[...document.querySelectorAll('.table-wrap')].filter(x=>x.getClientRects().length).map(x=>({client:x.clientWidth,scroll:x.scrollWidth,overflowX:getComputedStyle(x).overflowX})),
-                                      reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches
+                                      reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches,
+                                      overflowCandidates:document.documentElement.scrollWidth>innerWidth ? [...document.querySelectorAll('#dashboardView *')].filter(x=>x.getClientRects().length).map(x=>({tag:x.tagName,id:x.id,cls:typeof x.className==='string'?x.className:'',left:Math.round(x.getBoundingClientRect().left*10)/10,right:Math.round(x.getBoundingClientRect().right*10)/10})).filter(x=>x.left<0||x.right>innerWidth).slice(0,30) : []
                                     })"""))
                                     row['errors']=errors[before:]
                                     row['status']='PASS' if row['overflow']==0 and not row['errors'] and row['actualTheme']==theme_id else 'FAIL'
@@ -72,6 +74,7 @@ with (OUT/'server.log').open('w',encoding='utf8') as log:
                                 except Exception as exc:
                                     row.update(status='FAIL',error=str(exc))
                                 rows.append(row)
+                                print(json.dumps(row,ensure_ascii=False),flush=True)
                         ctx.close()
                 finally: browser.close()
     finally:
