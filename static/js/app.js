@@ -483,6 +483,7 @@
     const dashView = document.getElementById('dashboardView');
     const previousView = document.getElementById('masterView');
     const masterView = previousView.cloneNode(false);
+    delete masterView.dataset.posDirty;
     previousView.replaceWith(masterView);
     const isCurrentView = () => activeViewController === viewController && masterView.isConnected;
     const viewFetch = async (url, options = {}) => {
