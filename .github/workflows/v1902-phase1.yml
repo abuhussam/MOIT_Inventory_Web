@@ -1,7 +1,7 @@
 name: v19.0.2 verification (candidate)
 on:
   push:
-    branches: [fix/v19.0.2-hardening, fix/v19.1-financial-integrity]
+    branches: [fix/v19.0.2-hardening, fix/v19.1-financial-integrity, feature/v19.2-enterprise-ux-turbocore]
     paths: ['app/**', 'sql/**', 'static/**', 'tests/**', 'requirements.txt', 'acceptance/**.py', 'acceptance/**.sh', '.github/workflows/v1902-phase1.yml']
   workflow_dispatch:
 permissions:
@@ -31,6 +31,7 @@ jobs:
           python -m compileall -q app tests acceptance
           find static/js -name '*.js' -print0 | xargs -0 -n1 node --check
           node acceptance/pos_contract.cjs
+          node acceptance/v192_phase1_contract.cjs
           node acceptance/v1902/phase3_sw_contract.cjs
       - name: Regression
         run: |
@@ -90,7 +91,7 @@ jobs:
           retention-days: 7
   invoice-dom:
     # Dedicated diagnostic: very large UI fixture; no SQL writes or production data.
-    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' }}
+    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -112,7 +113,7 @@ jobs:
           path: invoice-catalog-evidence/
           retention-days: 7
   supply-chain:
-    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' }}
+    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
