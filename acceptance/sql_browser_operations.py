@@ -270,8 +270,16 @@ def run(server, output):
                             row.click()
                             dialog=page.locator('form').filter(has=page.locator('input[name="email"]'))
                             expect(dialog.locator('input[name="email"]')).to_have_value(engine+"@example.invalid")
-                            dialog.locator('input[name="phone"]').fill("003")
-                            click_request(page,dialog.locator('button[type="submit"]'),"PUT",f"/api/sales/customers/{customers[engine]}")
+                            phone=dialog.locator('input[name="phone"]')
+                            phone.fill("003")
+                            expect(phone).to_have_value("003")
+                            response=click_request(page,dialog.locator('button[type="submit"]'),"PUT",f"/api/sales/customers/{customers[engine]}")
+                            sent=response.request.post_data_json
+                            assert sent.get("phone")=="003",("browser sent wrong phone",engine,sent)
+                            assert "email" not in sent,("unchanged field was sent",engine,sent)
+                            saved=response.json()["item"]
+                            assert saved["phone"]=="003" and saved["email"]==engine+"@example.invalid",("HTTP returned wrong persisted data",engine,saved["phone"],saved["email"])
+                            expect(dialog).to_have_count(0)
                             record("Customers","V191-03 phone edit preserves email","admin",[("003",engine+"@example.invalid")],
                                    query("SELECT Phone,Email FROM dbo.Customers WHERE CustomerId=?",customers[engine]))
                         finally:ctx.close()
