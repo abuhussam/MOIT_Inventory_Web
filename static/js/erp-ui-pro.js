@@ -360,7 +360,7 @@
       requestClose: () => {
         if (closed || saving) return;
         if (!guardDirty || !dirty) { entry.close(); return; }
-        if (guardDialog && guardDialog.bd.isConnected) return;
+        if (guardDialog && guardDialog.bd.isConnected && guardDialog.bd.classList.contains('open')) return;
         guardDialog = openGlassConfirm({
           title: 'مدخلات لم تُحفظ',
           messageHtml: 'ستفقد المدخلات والأسطر غير المحفوظة عند الإغلاق. هل تريد تجاهلها؟',
@@ -402,7 +402,7 @@
       });
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        if (saving || closed || (guardDialog && guardDialog.bd.isConnected)) return;
+        if (saving || closed || (guardDialog && guardDialog.bd.isConnected && guardDialog.bd.classList.contains('open'))) return;
         saving = true;
         clearAllErrors(form);
         const submitBtn = form.querySelector('button[type="submit"]');
