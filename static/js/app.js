@@ -413,7 +413,7 @@
       dashView.style.display = 'none';
       stageView.style.display = 'none';
       masterView.style.display = 'block';
-      window.AuditUI.render(masterView, { apiFetch, escapeHtml });
+      window.AuditUI.render(masterView, { apiFetch, escapeHtml, item });
       return;
     }
 

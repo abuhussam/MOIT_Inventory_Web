@@ -139,7 +139,7 @@
     `;
 
     const screenRoot = container.querySelector('#auditKpiGrid');
-    const alive = () => screenRoot.isConnected && container.contains(screenRoot);
+    const alive = () => screenRoot.isConnected && container.contains(screenRoot) && container.style.display !== 'none';
     let loadVersion = 0;
 
     function buildQueryParams() {

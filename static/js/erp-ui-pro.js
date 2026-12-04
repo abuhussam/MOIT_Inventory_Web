@@ -60,11 +60,18 @@
       const el = e.target;
       if (!el || !el.tagName) return;
       const tag = el.tagName.toUpperCase();
-      if (tag !== 'INPUT' && tag !== 'TEXTAREA') return;
+      // Names, descriptions, barcodes, account codes and identifiers are text,
+      // even when their content happens to contain digits. Never rewrite them.
+      if (tag !== 'INPUT' || e.isComposing) return;
       const t = (el.type || 'text').toLowerCase();
-      if (t === 'password' || t === 'file' || t === 'checkbox' || t === 'radio' || t === 'date') return;
+      const mode = (el.getAttribute('inputmode') || '').toLowerCase();
+      const numeric = t === 'number' || (t === 'text' && (mode === 'decimal' || mode === 'numeric'));
+      if (!numeric) return;
       const raw = el.value;
       if (!raw || !/[٠-٩۰-۹٫٬]/.test(raw)) return;
+      // Do not silently remove malformed grouping separators. Keep the value
+      // for explicit correction; native number fields retain their own rules.
+      if (raw.includes('٬') && !/^[+-]?[0-9٠-٩۰-۹]{1,3}(?:٬[0-9٠-٩۰-۹]{3})+(?:[.٫][0-9٠-٩۰-۹]+)?$/.test(raw)) return;
       const norm = normalizeDigits(raw);
       if (norm !== raw) {
         const pos = typeof el.selectionStart === 'number' ? el.selectionStart : null;
