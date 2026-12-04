@@ -464,8 +464,8 @@
   }
 
   function selectScreen(item) {
+    if (window.WorkspacePro && !window.WorkspacePro.registerOpenTab(item.screen_name, item.title_ar)) return;
     state.activeScreen = item.screen_name;
-    if (window.WorkspacePro) window.WorkspacePro.registerOpenTab(item.screen_name, item.title_ar);
     document.querySelectorAll('.nav-item').forEach((el) => {
       el.classList.toggle('active', el.dataset.screen === item.screen_name);
     });
@@ -1109,6 +1109,8 @@
     });
     document.getElementById('logoutBtn').addEventListener('click', async () => {
       await fetch('/api/auth/logout', { method: 'POST' });
+      window.WorkspacePro?.resetSession();
+      window.TurboSearch?.clearCache();
       window.location.href = '/login';
     });
 
@@ -1147,6 +1149,8 @@
       pill.innerHTML = `<span class="dot"></span> ${me.mode === 'demo' ? 'وضع المعاينة' : 'SQL Server متصل'}`;
 
       renderSidebar();
+      window.WorkspacePro?.configureSession(JSON.stringify([me.user.user_id,me.org_name,me.mode]), state.flatNav);
+      window.TurboSearch?.clearCache();
       window.moitNavigateToScreen = function (screenName, opts = {}) {
         if (opts && opts.tab) window.__moitPendingReportTab = opts.tab;
         const found = state.flatNav.find((x) => x.screen_name === screenName);
