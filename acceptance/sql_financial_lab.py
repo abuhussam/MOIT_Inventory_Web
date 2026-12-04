@@ -298,6 +298,65 @@ def run(server, evidence=None):
         saved['populated_restore']=result
         evidence_path.write_text(json.dumps(saved,indent=2),encoding='utf-8')
 
+    # Independent synthetic READ-scale population. These direct fixture inserts
+    # are explicitly NOT financially posted documents. Run after populated restore
+    # so no fixture is counted as proof of financial reconciliation.
+    scale_store=store.create_store("V191 isolated scale report store",None,1)["store_id"]
+    scale_item=store.create_item("V191 isolated scale report item",category,uid,1)["item_id"]
+    scale_prefix="V191-SCALE-"+uuid4().hex[:8]
+    scale_metrics=[]
+    existing=0
+    with TestClient(app) as scale_client:
+        require(scale_client.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'scale login')
+        # Use real endpoint calls and one connection for each request via app.
+        for size in (1000,10000,100000):
+            delta=size-existing
+            with state.store._connect() as conn:
+                cur=conn.cursor()
+                cur.execute(""";WITH n AS (SELECT TOP (?) ROW_NUMBER() OVER(ORDER BY (SELECT NULL)) AS v
+                    FROM sys.all_objects a CROSS JOIN sys.all_objects b CROSS JOIN sys.all_objects c)
+                    INSERT dbo.Transactions(TransNo,TransType,ToStoreId,TransDate,CreatedBy)
+                    SELECT ?+N'-'+CONVERT(nvarchar(12),v+?),N'IN',?,?,1 FROM n;""",(delta,scale_prefix,existing,scale_store,today))
+                cur.execute("""INSERT dbo.TransactionLines(TransId,ItemId,Quantity,UnitId,ConversionFactor,BaseQuantity)
+                    SELECT T.TransId,?,1,?,1,1 FROM dbo.Transactions T WHERE T.ToStoreId=?
+                    AND NOT EXISTS (SELECT 1 FROM dbo.TransactionLines L WHERE L.TransId=T.TransId AND L.ItemId=?);""",
+                    (scale_item,uid,scale_store,scale_item))
+                conn.commit()
+            existing=size
+            with state.store._connect() as conn:
+                cur=conn.cursor()
+                require(cur.execute('SELECT COUNT(*) FROM dbo.Transactions WHERE ToStoreId=?',scale_store).fetchone()[0]==size,'scale header count')
+                require(cur.execute('SELECT COUNT(*) FROM dbo.TransactionLines WHERE ItemId=?',scale_item).fetchone()[0]==size,'scale line count')
+            params={'date_from':today,'date_to':today,'store_id':scale_store,'page':1,'page_size':25}
+            cases=(('summary','/api/reports/transactions-summary',params),
+                   ('movement','/api/reports/item-movement',{**params,'item_id':scale_item}))
+            for label,path,arguments in cases:
+                # 5 samples and nearest-rank P95 are exploratory only.
+                samples=[]
+                for attempt in range(5):
+                    start=perf_counter()
+                    response=scale_client.get(path,params=arguments)
+                    samples.append((perf_counter()-start)*1000)
+                    require(response.status_code==200,f'scale {label} {size} HTTP {response.status_code}')
+                    data=response.json()
+                    require(data['total_count']==size and len(data['rows'])==25,'scale exact count and page')
+                    if label=='movement':
+                        require(data['opening_balance']==0 and data['closing_balance']==size,'scale exact opening and closing')
+                    else:
+                        require(data['total_lines']==size,'scale exact total lines')
+                ordered=sorted(samples)
+                row={'rows':size,'operation':label,'samples':len(samples),'first_ms':round(samples[0],3),
+                     'p50_ms':round(median(samples),3),'p95_ms':round(ordered[math.ceil(len(samples)*.95)-1],3),
+                     'max_ms':round(max(samples),3),'p95_confidence':'LOW_SAMPLE','status':'PASS'}
+                scale_metrics.append(row)
+                print('PASS V191 scoped report scale',json.dumps(row),flush=True)
+            if evidence:
+                evidence_path=Path(evidence)
+                saved=json.loads(evidence_path.read_text(encoding='utf-8'))
+                saved['read_scale']={'scope':'direct synthetic report-only fixtures; not financially posted or mixed load',
+                    'cases':scale_metrics}
+                evidence_path.write_text(json.dumps(saved,indent=2),encoding='utf-8')
+
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
