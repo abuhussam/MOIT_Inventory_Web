@@ -686,15 +686,19 @@
     }
   }
 
-  async function searchPaletteItems(qRaw, escapeHtml) {
+  async function searchPaletteItems(qRaw, escapeHtml, allowedScreens) {
     if (!qRaw || qRaw.length < 2 || !window.TurboSearch) return '';
     const esc = escapeHtml || escH;
     try {
-      const [accRes, cusRes, supRes] = await Promise.all([
-        window.TurboSearch.fetchCached(`/api/accounting/accounts?search=${encodeURIComponent(qRaw)}`, 'pal-acc').catch(() => null),
-        window.TurboSearch.fetchCached(`/api/sales/customers?search=${encodeURIComponent(qRaw)}`, 'pal-cus').catch(() => null),
-        window.TurboSearch.fetchCached(`/api/purchasing/suppliers?search=${encodeURIComponent(qRaw)}`, 'pal-sup').catch(() => null),
+      const allowed = new Set(allowedScreens || []);
+      const query = (screen, url, channel) => allowed.has(screen) ? window.TurboSearch.fetchCached(url, channel) : Promise.resolve(null);
+      const settled = await Promise.allSettled([
+        query('ChartOfAccounts', `/api/accounting/accounts?search=${encodeURIComponent(qRaw)}`, 'pal-acc'),
+        query('Customers', `/api/sales/customers?search=${encodeURIComponent(qRaw)}`, 'pal-cus'),
+        query('Suppliers', `/api/purchasing/suppliers?search=${encodeURIComponent(qRaw)}`, 'pal-sup'),
       ]);
+      const [accRes,cusRes,supRes] = settled.map(r=>r.status === 'fulfilled' ? r.value : null);
+      const warning = settled.some(r=>r.status === 'rejected') ? '<div role="status" class="erp-callout erp-callout--danger">بعض نتائج المحاسبة غير متاحة.</div>' : '';
       const hits = [];
       ((accRes && accRes.items) || []).slice(0, 4).forEach((a) => {
         hits.push({
@@ -726,8 +730,8 @@
           d360Json: JSON.stringify(s),
         });
       });
-      if (!hits.length) return '';
-      return `<div style="font-size:11.5px;color:var(--muted);padding:8px 10px 4px;border-top:1px dashed var(--border);margin-top:6px;">💼 نتائج النظام المحاسبي (ERP 360°)</div>` +
+      if (!hits.length) return warning;
+      return warning + `<div style="font-size:11.5px;color:var(--muted);padding:8px 10px 4px;border-top:1px dashed var(--border);margin-top:6px;">💼 نتائج النظام المحاسبي (ERP 360°)</div>` +
         hits.map((h) => `
           <div class="palette-item" data-screen="${esc(h.screen)}" data-d360-type="${esc(h.d360Type || '')}" data-d360-id="${esc(h.d360Id || '')}" data-d360-json="${esc(h.d360Json || '')}">
             <div style="min-width:0;">
@@ -736,8 +740,8 @@
             </div>
             <span class="pill pill-transfer">${esc(h.badge)}</span>
           </div>`).join('');
-    } catch (_) {
-      return '';
+    } catch (err) {
+      throw err;
     }
   }
 
