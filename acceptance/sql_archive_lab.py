@@ -68,8 +68,12 @@ def exercise(app, password):
         for scope in ("archive","all"):
             require(not call(reader,"GET","/api/search/instant",params=dict(q=marker,scope=scope)).json()["items"],"denied search "+scope)
         denied_report=call(reader,"GET","/api/archive/reports").json()
-        require(denied_report["stats"]["total_documents"]==0,"denied report count")
-        require(not denied_report["protected_list"] and not denied_report["audit_log"],"denied report metadata")
+        # The lab can contain other legitimately visible documents (e.g. Demo
+        # seeds). Compare the independent change in scope, not an assumed global 0.
+        denied_ids={first["document_id"],second["document_id"],secret["document_id"]}
+        denied_count=denied_report["stats"]["total_documents"]
+        require(denied_count==call(reader,"GET","/api/archive/documents").json()["total_count"],"denied report/list count")
+        require(not any(row.get("document_id") in denied_ids for key in ("protected_list","audit_log") for row in denied_report[key]),"denied report metadata")
         require(not any(marker in row["label"] for row in denied_report["by_folder"]),"denied folder report metadata")
         call(reader,"GET",f"/api/archive/files/{first['file_id']}",403)
         call(reader,"POST",f"/api/archive/files/{first['file_id']}/unlock",403,json={"password":""})
@@ -91,7 +95,7 @@ def exercise(app, password):
             hits=call(reader,"GET","/api/search/instant",params=dict(q=marker,scope=scope,limit=50)).json()["items"]
             require({h["id"] for h in hits if h["type"]=="archive"}=={first["document_id"],second["document_id"]},"authorized search exact identities "+scope)
         allowed_report=call(reader,"GET","/api/archive/reports").json()
-        require(allowed_report["stats"]["total_documents"]==2,"authorized report count")
+        require(allowed_report["stats"]["total_documents"]==denied_count+2,"authorized report count increases only by the two newly visible documents")
         require(all(row.get("document_id")!=secret["document_id"] for row in allowed_report["audit_log"]),"secret audit metadata excluded")
         page2=call(reader,"GET","/api/archive/documents",params=dict(search=marker,page=2,page_size=1)).json()
         require(page2["items"][0]["document_id"]!=visible(reader)["items"][0]["document_id"],"distinct authorized pages")
