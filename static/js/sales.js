@@ -480,7 +480,7 @@
           ${window.ErpInputPro ? window.ErpInputPro.kbdBarHtml([{ key: 'Alt+N', label: 'إضافة صنف' }, { key: 'F2', label: 'اختيار الصنف' }, { key: 'Ctrl+Enter', label: 'ترحيل الفاتورة' }]) : ''}
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
             <strong>أصناف الفاتورة (جلب السعر آلياً + خصم مخزني + ترحيل الإيراد و COGS)</strong>
-            <button type="button" id="siAddLnBtn" class="btn btn-sm">+ صنف</button>
+            <div class="toolbar-group"><button type="button" id="siPasteLnBtn" class="btn btn-sm">لصق من Excel</button><button type="button" id="siAddLnBtn" class="btn btn-sm">+ صنف</button></div>
           </div>
           <div class="table-wrap" style="margin-bottom:12px;">
             <table>
@@ -682,10 +682,33 @@
           tr.remove(); recalc();
         });
         bd.querySelector('#siLinesBody').appendChild(tr);
+        return tr;
       };
       addRow();
       refreshRate();
       bd.querySelector('#siAddLnBtn').addEventListener('click', addRow);
+      window.ErpInputPro.attachInvoicePaste({
+        button:bd.querySelector('#siPasteLnBtn'),root:bd,items:itemsList,units,unitOf:x=>x.default_unit_id || x.unit_id || x.base_unit_id,
+        canApply:()=>!!rateSnapshot && rateSnapshot.currency_id===Number(curSel.value) && rateSnapshot.on_date===dateInp.value,
+        addRows: rows=>{
+          for(const row of rows) {
+            const tr=addRow();
+            const select=tr.querySelector('.si-it'), id=String(row.item.item_id);
+            if(!Array.from(select.options).some(opt=>opt.value===id)){
+              const option=new Option(String(row.item.item_code)+' — '+String(row.item.item_name),id);
+              option.dataset.unit=String(row.unit.unit_id);
+              select.appendChild(option);
+            }
+            select.value=id;
+            tr.querySelector('.si-un').value=String(row.unit.unit_id);
+            tr.querySelector('.si-qty').value=String(row.qty);
+            const price=tr.querySelector('.si-pr');
+            price.value=String(row.price);
+            price.dispatchEvent(new Event('input',{bubbles:true}));
+          }
+          recalc();
+        }
+      });
       if (window.ErpInputPro) {
         window.ErpInputPro.bindShortcuts(bd, {
           onAltN: () => addRow(),
