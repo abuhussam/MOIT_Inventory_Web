@@ -51,3 +51,23 @@ class CompleteReportsTests(unittest.TestCase):
                         self.assertEqual(sum(1 for _ in book.active.values),10002)
                     finally:
                         book.close()
+
+    def test_summary360_exact_item_and_latest_movements(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store=DemoDataStore()
+            app=create_app(AppSettings(mode="demo"),store,SecurityStateStore(Path(tmp)/"state.json"))
+            today=dt.date.today().isoformat()
+            first=next(i for i in store.items if i["item_id"]==1)
+            store.items.append(dict(first,item_id=999999,item_code="V191-SAME-NAME"))
+            store.stock_balances={(2,1):25,(2,999999):999}
+            store.transactions=[dict(trans_id=i,trans_no=f"RECENT-{i}",trans_type="IN",
+                trans_date=today,from_store_id=None,to_store_id=2,ordered_by="",notes="",created_by=1,
+                is_cancelled=False,is_oil_change=False,lines=[dict(item_id=1,unit_id=1,quantity=1,
+                base_quantity=1,conversion_factor=1)]) for i in range(1,26)]
+            with TestClient(app) as c:
+                self.assertEqual(c.post("/api/auth/login",json={"username":"admin","password":"Admin@2026"}).status_code,200)
+                res=c.get("/api/master/items/1/summary360")
+                self.assertEqual(res.status_code,200,res.text[:200])
+                data=res.json()
+                self.assertEqual(data["total_balance"],25)
+                self.assertEqual([r["trans_no"] for r in data["recent_movements"]],[f"RECENT-{i}" for i in range(25,20,-1)])

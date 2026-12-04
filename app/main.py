@@ -565,27 +565,29 @@ def create_app(
         if not it:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الصنف غير موجود.")
         units = master_svc.list_item_units(item_id)
-        bal_rep = reports_svc.report_stock_balances(search=it["item_name"], balance_filter="ALL")
-        store_balances = [r for r in bal_rep.get("rows", []) if r.get("item_name") == it["item_name"]]
+        # Identity, not display name: different catalog items can share a label.
+        bal_rep = reports_svc.report_stock_balances(item_id=item_id, balance_filter="ALL")
+        store_balances = bal_rep["rows"]
         total_balance = round(sum(float(r.get("quantity", 0) or 0) for r in store_balances), 3)
         mov = reports_svc.report_item_movement(
             item_id=item_id,
             date_from="2020-01-01",
             date_to=dt.date.today().isoformat(),
             page=1,
-            page_size=20,
+            page_size=5,
+            latest_first=True,
         )
         recent_movs = [
             {
                 "trans_no": r.get("trans_no", ""),
-                "trans_type": "IN" if float(r.get("in_qty", 0) or 0) > 0 else ("OUT" if float(r.get("out_qty", 0) or 0) > 0 else "TRANSFER"),
+                "trans_type": r["trans_type"],
                 "trans_type_ar": r.get("trans_type_ar", ""),
                 "trans_date": r.get("trans_date", ""),
                 "store_path": r.get("store_path", ""),
                 "quantity": r.get("in_qty") or r.get("out_qty") or 0,
                 "unit_name": it.get("unit_name", ""),
             }
-            for r in reversed(mov.get("rows", []))
+            for r in mov.get("rows", [])
             if not r.get("is_opening") and r.get("trans_no")
         ][:5]
         from .unit_utils import format_unit_breakdown

@@ -206,6 +206,12 @@ def run(server, output):
             finally:
                 book.close()
             print("PASS SQL V191 audit 501 records complete Excel and exact independent IDs",flush=True)
+            recent=call("GET",f"/api/master/items/{report_item}/summary360")
+            expected_recent=query("""SELECT TOP (5) T.TransNo FROM dbo.Transactions T
+                JOIN dbo.TransactionLines L ON L.TransId=T.TransId WHERE L.ItemId=? AND T.IsCancelled=0
+                ORDER BY T.TransDate DESC,T.TransId DESC,L.LineId DESC""",report_item)
+            assert [row["trans_no"] for row in recent["recent_movements"]]==[row[0] for row in expected_recent]
+            print("PASS SQL V191 summary360 latest movements exact independent SQL order",flush=True)
             # Verify denied advanced-filter export against a distinct authenticated role.
             reader_name,reader_pass=credentials["reader"]
             reader_uid=query("SELECT UserId FROM dbo.Users WHERE Username=?",reader_name)[0][0]

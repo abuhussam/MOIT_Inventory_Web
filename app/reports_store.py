@@ -142,6 +142,7 @@ class ReportsService:
         category_id: Optional[int] = None,
         search: str = "",
         balance_filter: str = "ALL",  # ALL | POSITIVE | ZERO | NEGATIVE
+        item_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         if self.is_demo:
             stores_map = {s["store_id"]: s["store_path"] for s in self.master.list_stores()}
@@ -151,6 +152,8 @@ class ReportsService:
             q = search.strip().lower()
             rows = []
             for (sid, iid), qty in self.store.stock_balances.items():  # type: ignore
+                if item_id is not None and iid != item_id:
+                    continue
                 if store_id and sid != store_id:
                     continue
                 it = items_map.get(iid)
@@ -186,6 +189,7 @@ class ReportsService:
         FROM dbo.vw_StockBalancesDetailed
         WHERE (? IS NULL OR StoreId = ?)
           AND (? IS NULL OR CategoryId = ?)
+          AND (? IS NULL OR ItemId = ?)
           AND (? = N'' OR ItemName LIKE N'%' + ? + N'%' OR StorePath LIKE N'%' + ? + N'%')
           AND (
                ? = N'ALL'
@@ -198,7 +202,7 @@ class ReportsService:
         bf = balance_filter.upper()
         with sql_store._connect() as conn:
             cur = conn.cursor()
-            cur.execute(sql, (store_id, store_id, category_id, category_id, q, q, q, bf, bf, bf, bf))
+            cur.execute(sql, (store_id, store_id, category_id, category_id, item_id, item_id, q, q, q, bf, bf, bf, bf))
             iu_map = self._get_all_item_units_map()
             rows = [
                 {
@@ -313,6 +317,7 @@ class ReportsService:
         store_id: Optional[int] = None,
         page: int = 1,
         page_size: Optional[int] = 100,
+        latest_first: bool = False,
     ) -> Dict[str, Any]:
         d_from, d_to = validate_date_range(date_from, date_to)
         date_from, date_to = d_from or date_from, d_to or date_to
@@ -356,6 +361,7 @@ class ReportsService:
                         period_events.append({
                             "trans_no": t["trans_no"],
                             "trans_type_ar": TYPE_AR.get(t["trans_type"], t["trans_type"]),
+                            "trans_type": t["trans_type"],
                             "trans_date": t["trans_date"],
                             "store_path": sp,
                             "in_qty": round(in_q, 3),
@@ -370,7 +376,8 @@ class ReportsService:
                 running = round(running + ev["in_qty"] - ev["out_qty"], 3)
                 ev["running_balance"] = running
                 ev["running_balance_breakdown"] = format_unit_breakdown(running, item_units, base_u)
-            page_rows = period_events if page_size is None else period_events[(page - 1) * page_size:page * page_size]
+            ordered = list(reversed(period_events)) if latest_first else period_events
+            page_rows = ordered if page_size is None else ordered[(page - 1) * page_size:page * page_size]
             return {
                 "opening_balance": round(opening, 3),
                 "opening_breakdown": format_unit_breakdown(opening, item_units, base_u),
@@ -411,10 +418,10 @@ class ReportsService:
         """
         sql = """
             SELECT TransNo,TransTypeName,TransDate,FromStorePath,ToStorePath,
-                   InQuantity,OutQuantity,RunningBalance,OrderedBy,Notes
+                   InQuantity,OutQuantity,RunningBalance,OrderedBy,Notes,TransType
             FROM #ReportMovement WHERE IsOpeningRow=0
-            ORDER BY TransDate,TransId,LineId
         """
+        sql += " ORDER BY TransDate DESC,TransId DESC,LineId DESC" if latest_first else " ORDER BY TransDate,TransId,LineId"
         params = []
         if page_size is not None:
             sql += " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
@@ -437,7 +444,7 @@ class ReportsService:
                 from_path, to_path = str(r[3] or ""), str(r[4] or "")
                 sp = f"{from_path} → {to_path}" if from_path and to_path else (to_path or from_path)
                 rows.append({"trans_no": str(r[0] or ""), "trans_type_ar": str(r[1] or ""),
-                             "trans_date": str(r[2] or "")[:10], "store_path": sp,
+                             "trans_date": str(r[2] or "")[:10], "store_path": sp, "trans_type": str(r[10]),
                              "in_qty": float(r[5] or 0), "out_qty": float(r[6] or 0),
                              "running_balance": float(r[7]), "ordered_by": str(r[8] or r[9] or "")})
         opening, closing = float(opening), float(closing)
