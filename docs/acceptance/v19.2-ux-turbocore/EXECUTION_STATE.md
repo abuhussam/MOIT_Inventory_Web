@@ -1,9 +1,12 @@
 # v19.2 Phase 3 lab — OPEN / RC_WITH_BLOCKERS
 
-Cumulative base: 9f4b791738a10e59e04212b947ecc4adda188af7
-Code candidate: 6d901a472ad63ac2ea5704540373fb9807729e0a
-CI: https://github.com/abuhussam/MOIT_Inventory_Web/actions/runs/47290553352
+Candidate: f43187b39e14d83a16006d29896d63d93a327d02
+Latest CI: https://github.com/abuhussam/MOIT_Inventory_Web/actions/runs/47291199521
 
-Implemented phase-three first batch: UX-0004/0030 independent error IDs and aria-describedby; UX-0019 confirmed POS clear; UX-0022 explicit empty/zero distinction and quantity/price precision checks, in-place totals. 15/15 isolated contracts executed with simulated field/DOM objects. Not real-browser or SQL evidence. The cart clear confirmation still needs a dedicated real browser test. No percentage improvement claimed. Remaining: full forms inventory, 100-line financial documents, keyboard/paste workflows, journey before/after measurements, all Arabic/Persian inputs, actual cross-browser and SQL reconciliation.
+Phase 1 candidate ed58f8ae4f9d7d5be64087d05fb5fbb1c460d669: run 47289498216 completed, all five jobs PASS. Regression 347 passes, 1 skipped SQL2014 lab. Browser log confirms four targeted UX-0020/0008 cases and 800 navigation/layout checks. SQL2022/120 browser log confirms 100-row draft retention (not 100-row posting), lost-response recovery without second transaction write, currency/line/journal checks. This is not blanket phase closure.
 
-Phase 1 latest run 47289498216: regression, supply-chain, invoice-dom passed; browser and SQL2022 pending. Phase 2 latest run 47289806326 queued at check. SQL2014 actual Windows lab unverified. Phase 3 starts in separate lab by user request; previous phase gates not waived. No main merge or production write. No phase closure or GoldMaster.
+Phase 2 run 47289806326 still queued at last check. Phase 3 first candidate run 47290553352 pending at last check, supply-chain and invoice-dom passed.
+
+Phase 3 current changes: independent accessible field errors, explicit POS quantity/price validation and cart confirmation, in-place totals, shared Arabic/Persian decimal validator with strict grouping, sales/purchase line validation and blank purchase-price initial value. 26/26 isolated contracts executed successfully. Added actual Chromium/Firefox synthetic POS and field error fixtures; latest run queued, not claimed passed.
+
+Outstanding: full form inventory, safe paste/preview, actual 100-line posting and reconciliation, journey measurements, all draft/navigation and actor isolation gates, SQL2014 actual Windows lab. No main merge, deployment or production writes. No GoldMaster. No unsupported performance improvement claim.
