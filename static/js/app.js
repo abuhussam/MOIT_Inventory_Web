@@ -880,43 +880,57 @@
       .replace(/"/g, '&quot;');
   }
 
+  let dashboardGeneration = 0;
   async function loadDashboard() {
+    const generation = ++dashboardGeneration;
+    const status = document.getElementById('dashboardLoadStatus') || document.createElement('div');
+    status.id = 'dashboardLoadStatus';
+    status.setAttribute('role', 'status');
+    const label = document.getElementById('chartPeriodLabel');
+    if (!status.isConnected) label.insertAdjacentElement('afterend', status);
+    status.textContent = 'جارٍ تحميل الفترة المحددة — القيم السابقة غير محدثة';
+    const current = () => generation === dashboardGeneration &&
+      document.getElementById('monthSelect')?.value === month &&
+      document.getElementById('yearSelect')?.value === year;
+    const countText = value => value == null || value === '' || !Number.isFinite(Number(value))
+      ? 'غير متوفر' : Number(value).toLocaleString('en-US');
     const month = document.getElementById('monthSelect').value;
     const year = document.getElementById('yearSelect').value;
     try {
       const data = await apiFetch(`/api/dashboard/stats?year=${year}&month=${month}`);
+      if (!current()) return;
       const k = data.stats.kpis;
-      document.getElementById('kpiActiveItems').textContent = Number(k.active_items_count).toLocaleString('en-US');
-      document.getElementById('kpiLeafStores').textContent = Number(k.leaf_stores_count).toLocaleString('en-US');
-      document.getElementById('kpiMonthTrans').textContent = Number(k.month_transactions_count).toLocaleString('en-US');
-      document.getElementById('kpiMonthTransfers').textContent = Number(k.month_transfers_count).toLocaleString('en-US');
+      document.getElementById('kpiActiveItems').textContent = countText(k.active_items_count);
+      document.getElementById('kpiLeafStores').textContent = countText(k.leaf_stores_count);
+      document.getElementById('kpiMonthTrans').textContent = countText(k.month_transactions_count);
+      document.getElementById('kpiMonthTransfers').textContent = countText(k.month_transfers_count);
 
       document.getElementById('chartPeriodLabel').textContent =
         `توزيع السندات خلال ${MONTHS_AR[Number(month) - 1]} ${year}`;
       if (window.ChartsPro) {
         window.ChartsPro.renderDailySplineChart(document.getElementById('dailyChartBox'), data.stats.daily_movements);
         const totals = { IN: 0, OUT: 0, TRANSFER: 0 };
-        (data.stats.daily_movements || []).forEach((m) => { if (m.trans_type in totals) totals[m.trans_type] += m.count; });
+        (data.stats.daily_movements || []).forEach((m) => { if (m.trans_type in totals) totals[m.trans_type] += Number(m.count); });
         window.ChartsPro.renderDonutChart(document.getElementById('transDonutBox'), [
           { label: 'سندات القبض (IN)', value: totals.IN, color: '#10B981' },
           { label: 'سندات الصرف (OUT)', value: totals.OUT, color: '#F43F5E' },
           { label: 'سندات التحويل (TRANSFER)', value: totals.TRANSFER, color: '#0EA5E9' },
         ], 'حركة');
-        const trfPct = k.month_transactions_count ? Math.min(100, Math.round((k.month_transfers_count / k.month_transactions_count) * 100)) : 0;
-        const inShare = (totals.IN + totals.OUT) ? Math.round((totals.IN / (totals.IN + totals.OUT)) * 100) : 50;
+        const ratio = (n, d) => n != null && d != null && n !== '' && d !== '' &&
+          Number.isFinite(Number(n)) && Number.isFinite(Number(d)) && Number(d) > 0 &&
+          Number(n) >= 0 && Number(n) <= Number(d) ? Math.round(Number(n) / Number(d) * 100) : null;
         window.ChartsPro.renderArcGauges(document.getElementById('readinessGaugesBox'), [
-          { title: 'توازن التوريد للصرف', sub: 'نسبة القبض من الإجمالي', pct: inShare, color: '#10B981' },
-          { title: 'نشاط التحويلات الداخلية', sub: 'من إجمالي حركات الشهر', pct: Math.max(12, trfPct), color: '#0EA5E9' },
-          { title: 'جاهزية المخازن والأمان', sub: 'التدقيق والصلاحيات فعالة', pct: 98, color: '#8B5CF6' },
+          { title: 'توازن التوريد للصرف', sub: 'نسبة القبض من الإجمالي', pct: ratio(totals.IN, totals.IN + totals.OUT), color: '#10B981' },
+          { title: 'نشاط التحويلات الداخلية', sub: 'من إجمالي حركات الشهر', pct: ratio(k.month_transfers_count, k.month_transactions_count), color: '#0EA5E9' },
+          { title: 'جاهزية المخازن والأمان', sub: 'غير مفحوصة', pct: null, color: '#8B5CF6' },
         ]);
-        const cards = document.querySelectorAll('#dashboardView .kpi-card');
-        const sparkData = [
-          [[380, 410, 435, 452, 470, k.active_items_count || 486], '#38BDF8'],
-          [[10, 11, 12, 12, 13, k.leaf_stores_count || 14], '#10B981'],
-          [[42, 55, 61, 74, 80, k.month_transactions_count || 87], '#F59E0B'],
-          [[4, 6, 9, 8, 10, k.month_transfers_count || 12], '#8B5CF6'],
-        ];
-        cards.forEach((c, i) => { if (sparkData[i]) window.ChartsPro.renderKpiSparkline(c, sparkData[i][0], sparkData[i][1]); });
+        document.querySelectorAll('#dashboardView .kpi-card').forEach(card => {
+          card.querySelector('.kpi-spark')?.remove();
+          const history = document.createElement('div');
+          history.className = 'kpi-spark';
+          history.textContent = 'السجل التاريخي غير متوفر';
+          card.appendChild(history);
+        });
       } else {
         renderDailyChart(data.stats.daily_movements);
       }
@@ -954,8 +968,14 @@
               <div class="audit-meta">بواسطة: ${escapeHtml(a.performed_by)}</div>
             </div>`).join('')
         : '<div style="color:var(--muted);font-size:13.5px;">لا توجد سجلات تدقيق حديثة.</div>';
+      status.textContent = 'تم تحديث الفترة المحددة';
       if (window.AlertsUI && window.AlertsUI.getState()) { window.AlertsUI.refresh(); }
     } catch (err) {
+      if (!current()) return;
+      status.textContent = 'تعذّر تحديث الفترة — البيانات المعروضة غير محدثة. ';
+      const retry = document.createElement('button');
+      retry.type = 'button'; retry.className = 'btn btn-sm'; retry.textContent = 'إعادة المحاولة';
+      retry.addEventListener('click', loadDashboard, { once: true }); status.appendChild(retry);
       console.error(err);
     }
   }
