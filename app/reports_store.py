@@ -318,6 +318,7 @@ class ReportsService:
         page: int = 1,
         page_size: Optional[int] = 100,
         latest_first: bool = False,
+        _reference: bool = False,
     ) -> Dict[str, Any]:
         d_from, d_to = validate_date_range(date_from, date_to)
         date_from, date_to = d_from or date_from, d_to or date_to
@@ -387,6 +388,9 @@ class ReportsService:
                 "rows": page_rows,
                 "page": page, "page_size": page_size,
             }
+
+        if page_size is not None and not _reference:
+            return self._report_movement_page(item_id, date_from, date_to, store_id, page, page_size, latest_first)
 
         # Reuse the existing unpaged accounting procedure; its paged wrapper
         # already materializes the complete movement but drops global totals.
@@ -460,6 +464,110 @@ class ReportsService:
             "rows": rows,
             "page": page, "page_size": page_size,
         }
+
+    def _report_movement_page(self, item_id, date_from, date_to, store_id, page, page_size, latest_first):
+        """Narrow SQL snapshot; defer expensive store-path decoration to the page.
+
+        Keep the original procedure for complete exports and as a lab oracle.
+        Same IN/OUT/TRANSFER cases, same stable date/header/line ordering.
+        No persistent schema changes and no uncommitted-read hints.
+        """
+        if item_id <= 0:
+            raise ValueError("يجب تحديد الصنف.")
+        # Match the historical procedure's NULL/0 global scope.
+        sid = store_id or None
+        populate = """
+            SET NOCOUNT ON;
+            DECLARE @ItemId INT=?, @StoreId INT=?, @DateFrom DATE=?, @DateTo DATE=?;
+            SELECT T.TransId, TL.LineId, T.TransDate, T.TransNo, T.TransType,
+                   T.FromStoreId, T.ToStoreId, T.OrderedBy,
+                   CASE WHEN T.TransDate>=@DateFrom THEN T.Notes END AS Notes,
+                   CAST(CASE
+                       WHEN T.TransType=N'IN' AND (@StoreId IS NULL OR T.ToStoreId=@StoreId) THEN TL.BaseQuantity
+                       WHEN T.TransType=N'TRANSFER' AND (@StoreId IS NULL OR (@StoreId>0 AND T.ToStoreId=@StoreId)) THEN TL.BaseQuantity
+                       ELSE 0 END AS decimal(18,3)) AS InQuantity,
+                   CAST(CASE
+                       WHEN T.TransType=N'OUT' AND (@StoreId IS NULL OR T.FromStoreId=@StoreId) THEN TL.BaseQuantity
+                       WHEN T.TransType=N'TRANSFER' AND (@StoreId IS NULL OR (@StoreId>0 AND T.FromStoreId=@StoreId)) THEN TL.BaseQuantity
+                       ELSE 0 END AS decimal(18,3)) AS OutQuantity,
+                   CAST(CASE
+                       WHEN T.TransType=N'IN' AND (@StoreId IS NULL OR T.ToStoreId=@StoreId) THEN TL.BaseQuantity
+                       WHEN T.TransType=N'OUT' AND (@StoreId IS NULL OR T.FromStoreId=@StoreId) THEN -TL.BaseQuantity
+                       WHEN T.TransType=N'TRANSFER' AND @StoreId>0 AND T.ToStoreId=@StoreId THEN TL.BaseQuantity
+                       WHEN T.TransType=N'TRANSFER' AND @StoreId>0 AND T.FromStoreId=@StoreId THEN -TL.BaseQuantity
+                       ELSE 0 END AS decimal(18,3)) AS DeltaQuantity,
+                   CAST(CASE WHEN T.TransDate<@DateFrom THEN 1 ELSE 0 END AS bit) AS BeforePeriod
+            INTO #MovementBase
+            FROM dbo.TransactionLines TL
+            JOIN dbo.Transactions T ON T.TransId=TL.TransId
+            JOIN dbo.Items I ON I.ItemId=TL.ItemId
+            JOIN dbo.Units U ON U.UnitId=TL.UnitId
+            WHERE TL.ItemId=@ItemId AND T.TransDate<=@DateTo AND T.IsCancelled=0
+              AND (@StoreId IS NULL OR T.FromStoreId=@StoreId OR T.ToStoreId=@StoreId)
+            OPTION(RECOMPILE);
+        """
+        totals = """
+            SELECT COUNT_BIG(CASE WHEN BeforePeriod=0 THEN 1 END),
+                   CAST(COALESCE(SUM(CASE WHEN BeforePeriod=1 THEN DeltaQuantity ELSE 0 END),0) AS decimal(18,3)),
+                   CAST(COALESCE(SUM(DeltaQuantity),0) AS decimal(18,3))
+            FROM #MovementBase;
+        """
+        order = "TransDate DESC,TransId DESC,LineId DESC" if latest_first else "TransDate,TransId,LineId"
+        page_sql = """
+            ;WITH Running AS (
+                SELECT TransId,LineId,TransDate,
+                    CAST(CAST(? AS decimal(18,3)) +
+                        CAST(SUM(DeltaQuantity) OVER(ORDER BY TransDate,TransId,LineId
+                             ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS decimal(19,3))
+                        AS decimal(18,3)) AS RunningBalance
+                FROM #MovementBase WHERE BeforePeriod=0
+            )
+            SELECT TransId,LineId,TransDate,RunningBalance INTO #MovementPage FROM Running
+            ORDER BY """ + order + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY;"
+        decorate = """
+            DECLARE @StoreId INT=?;
+            SELECT B.TransNo,
+                   CASE B.TransType WHEN N'IN' THEN N'قبض' WHEN N'OUT' THEN N'صرف'
+                        WHEN N'TRANSFER' THEN N'تحويل' ELSE B.TransType END,
+                   B.TransDate,ISNULL(FSP.StorePath,N''),ISNULL(TSP.StorePath,N''),
+                   B.InQuantity,B.OutQuantity,P.RunningBalance,B.OrderedBy,
+                   CASE WHEN B.TransType=N'TRANSFER' AND @StoreId IS NULL
+                        THEN N'تحويل داخلي من: '+ISNULL(FSP.StorePath,N'')+N' إلى: '+ISNULL(TSP.StorePath,N'')
+                        WHEN B.TransType=N'TRANSFER' AND @StoreId>0 AND B.FromStoreId=@StoreId
+                        THEN N'تحويل صادر إلى: '+ISNULL(TSP.StorePath,N'')
+                        WHEN B.TransType=N'TRANSFER' AND @StoreId>0 AND B.ToStoreId=@StoreId
+                        THEN N'تحويل وارد من: '+ISNULL(FSP.StorePath,N'')
+                        ELSE B.Notes END,B.TransType
+            FROM #MovementPage P JOIN #MovementBase B ON B.TransId=P.TransId AND B.LineId=P.LineId
+            LEFT JOIN dbo.vw_StorePaths FSP ON FSP.StoreId=B.FromStoreId
+            LEFT JOIN dbo.vw_StorePaths TSP ON TSP.StoreId=B.ToStoreId
+            ORDER BY """ + ("P.TransDate DESC,P.TransId DESC,P.LineId DESC" if latest_first else "P.TransDate,P.TransId,P.LineId")
+        with self.store._connect() as conn:
+            cur=conn.cursor()
+            try:
+                cur.execute(populate,(item_id,sid,date_from,date_to))
+                cur.execute(totals)
+                total,opening,closing=cur.fetchone()
+                cur.execute(page_sql,(opening,(page-1)*page_size,page_size))
+                cur.execute(decorate,(sid,))
+                raw_rows=cur.fetchall()
+            finally:
+                cur.execute("IF OBJECT_ID('tempdb..#MovementPage') IS NOT NULL DROP TABLE #MovementPage; IF OBJECT_ID('tempdb..#MovementBase') IS NOT NULL DROP TABLE #MovementBase;")
+        item_units=self.master.list_item_units(item_id)
+        rows=[]
+        for r in raw_rows:
+            from_path,to_path=str(r[3] or ""),str(r[4] or "")
+            balance=float(r[7])
+            rows.append({"trans_no":str(r[0] or ""),"trans_type_ar":str(r[1] or ""),
+                         "trans_date":str(r[2] or "")[:10],
+                         "store_path":f"{from_path} → {to_path}" if from_path and to_path else (to_path or from_path),
+                         "trans_type":str(r[10]),"in_qty":float(r[5] or 0),"out_qty":float(r[6] or 0),
+                         "running_balance":balance,"ordered_by":str(r[8] or r[9] or ""),
+                         "running_balance_breakdown":format_unit_breakdown(balance,item_units)})
+        opening,closing=float(opening),float(closing)
+        return {"opening_balance":opening,"opening_breakdown":format_unit_breakdown(opening,item_units),
+                "closing_balance":closing,"closing_breakdown":format_unit_breakdown(closing,item_units),
+                "total_count":int(total),"rows":rows,"page":page,"page_size":page_size}
 
     # ---------------- 4. VEHICLE OIL DUE REPORT ----------------
     def report_vehicle_oil_due(
