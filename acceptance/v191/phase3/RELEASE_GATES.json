@@ -1,44 +1,46 @@
 {
   "decision": "NO-GO",
-  "scope": "preliminary phase 3 preparation; not final release authorization",
+  "scope": "Evidence checkpoint and fail-closed release assessment; candidate not certified",
   "latest_verified_full_ci": {
-    "sha": "2dec81de069ac534c7c7230cd3ed5de25c27a015",
-    "run": 47235628016
+    "sha": "1a60393d6a05997cfe76622db6daee6334686892",
+    "run": 47264051703
   },
   "last_completed_run": {
-    "sha": "8b177a9a6c9de1bacda6836e376375a2512ebdf6",
-    "run": 47261658161,
+    "sha": "1a60393d6a05997cfe76622db6daee6334686892",
+    "run": 47264051703,
     "regression": "PASS",
     "navigation": "PASS",
-    "sql": "FAIL"
+    "sql": "PASS"
   },
-  "candidate_status": "NOT_RUN at time of authoring; bind results to actual HEAD SHA after CI",
+  "candidate_status": "New source and test changes require fresh integrated CI; no certification inherited",
   "gates": {
     "phase2_critical_closure": {
       "status": "BLOCKED",
-      "reason": "new recovery and browser corrective tests pending; full draft/permissions scope not closed"
+      "reason": "Scoped source P0 fixes verified on prior SHA; historical P0/P1 and full target test matrix remain incomplete; new fixes unverified"
     },
     "regression": {
-      "status": "NOT_RUN"
+      "status": "BLOCKED",
+      "reason": "344/345 pass on observed prior SHA; one mandatory SQL2014 skip; new source untested"
     },
     "browser": {
-      "status": "NOT_RUN",
-      "reason": "full control matrix and all roles not yet certified"
+      "status": "BLOCKED",
+      "reason": "800 navigation + 85 focused SQL browser checks on prior SHA; no complete control/role/WCAG certification"
     },
     "sql2022_compat120": {
-      "status": "NOT_RUN"
+      "status": "NOT_RUN",
+      "reason": "New candidate pending; previous scoped SQL integration success"
     },
     "sql2014_express": {
       "status": "BLOCKED",
       "reason": "target Windows SQL Server 2014 Express not connected"
     },
     "mixed_workloads": {
-      "status": "NOT_RUN",
-      "reason": "new 1/5/10/20-session small synthetic workloads; 1k/10k/100k scale and soak remain open"
+      "status": "BLOCKED",
+      "reason": "127 requests across 1/5/10/20 small synthetic sessions verified on previous SHA; new 1k/10k/100k read-only cases pending, mixed scale/soak not certified"
     },
     "populated_restore": {
-      "status": "NOT_RUN",
-      "reason": "new snapshot/attachment/DBCC test; actual SQL2014 and RTO/RPO still required"
+      "status": "BLOCKED",
+      "reason": "Previous SQL2022 ten-table restore + attachment and zero CHECKDB errors verified; SQL2014, interrupted restore and RTO/RPO not certified"
     },
     "historical_upgrade": {
       "status": "BLOCKED",
@@ -50,19 +52,32 @@
     },
     "security": {
       "status": "BLOCKED",
-      "reason": "full role/control/security scan not complete"
+      "reason": "Scoped prior archive ACL tests pass; expanded session and search acceptance pending; full route/control matrix and scanner not certified"
     },
     "performance": {
       "status": "BLOCKED",
-      "reason": "matched before/after baseline, scale, memory and connections missing"
+      "reason": "Invoice catalog diagnostic unresolved; no matched before/after measurements or complete resource/soak evidence"
     },
     "distribution": {
       "status": "NOT_RUN",
-      "reason": "no approved package, install/unzip test or complete supply-chain evidence"
+      "reason": "No GoldMaster ZIP or deployment before mandatory gates"
     },
     "release": {
       "status": "BLOCKED",
       "reason": "mandatory gates open; no merge or production deployment"
+    },
+    "supply_chain": {
+      "status": "BLOCKED",
+      "reason": "Complete dependency lock, SBOM, vulnerability and history secret review not certified"
     }
+  },
+  "latest_observed_partial": {
+    "sha": "53ea837745f4daa8f2e4f3b1e6acd2367325bf88",
+    "run": 47265266468,
+    "regression": "PASS",
+    "navigation": "PASS",
+    "sql": "PASS",
+    "invoice_dom": "NOT_RUN",
+    "invoice_dom_reason": "Job in dependency installation; no measurement observed"
   }
 }

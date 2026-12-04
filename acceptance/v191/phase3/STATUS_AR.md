@@ -18,3 +18,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\acceptance\v191\phase3\Run
 
 ## شروط القبول المتبقية
 راجع RELEASE_GATES.json. لا اعتماد إنتاجي قبل إغلاق P0/P1، واختبار الاسترداد الكامل بعد انتهاء الجلسة وتعدد التبويبات، والتحقق من بيانات تاريخية مأهولة، والأذونات لكل العناصر، وقياس الأحمال التمثيلية ومقارنة الأداء، واختبارات التعافي الكامل على المحرك المستهدف، وتدقيق حزمة التوزيع. 
+
+
+## Latest evidence checkpoint
+See phase2/STATUS_AR.md and FINAL_ACCEPTANCE_REPORT.md. All metrics retain their original SHA. Previous integrated success 47264051703; new partial run 47265266468 verified SQL/regression/navigation while DOM job is still unresolved. New source changes and tests have no acceptance result at publication. Phase 3 cannot be formally closed; target SQL2014 Express is unavailable, and full mandatory matrix has not been executed.
