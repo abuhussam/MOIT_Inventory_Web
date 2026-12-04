@@ -863,7 +863,7 @@
   <table>
     <thead><tr><th>الصنف</th><th>ك</th><th>سعر</th><th>إجمالي</th></tr></thead>
     <tbody>
-      ${items.map((x) => `<tr><td>${escH(x.item_name)}</td><td class="num">${x.qty}</td><td class="num">${fmtN(x.price)}</td><td class="num">${fmtN(x.qty * x.price)}</td></tr>`).join('')}
+      ${items.map((x) => `<tr><td>${escH(x.item_name)}</td><td class="num">${x.qty}</td><td class="num">${fmtN(x.price)}</td><td class="num">${fmtN(x.lineTotal ?? (x.qty * x.price))}</td></tr>`).join('')}
     </tbody>
   </table>
   <div class="hr"></div>
