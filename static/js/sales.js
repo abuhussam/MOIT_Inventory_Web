@@ -510,8 +510,8 @@
           if (!iid) continue;
           const qtyInp = tr.querySelector('.si-qty');
           const prInp = tr.querySelector('.si-pr');
-          const qty = Number(qtyInp.value || 0);
-          const pr = Number(prInp.value);
+          const qty = window.ErpInputPro.requireFinancialDecimal(qtyInp, 3, 0.001, 'الكمية');
+          const pr = window.ErpInputPro.requireFinancialDecimal(prInp, 4, 0, 'سعر البيع');
           if (!['quoted', 'manual'].includes(prInp.dataset.priceState) ||
               !prInp.value.trim() || !Number.isFinite(pr) || pr < 0) {
             throw new Error('أكمل السعر بعملة المستند أو أعد تأكيده بعد تغيير العملة أو التاريخ.');
