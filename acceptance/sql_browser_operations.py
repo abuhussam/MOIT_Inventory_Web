@@ -88,6 +88,21 @@ def run(server, output):
                 customers[engine]=call("POST","/api/sales/customers",json=dict(customer_name="V191 "+engine,
                     email=engine+"@example.invalid",phone="001"))["item"]["customer_id"]
                 call("POST","/api/sales/prices",json=dict(item_id=items[engine],unit_id=unit,sale_price_base=3200))
+            # Independent concurrent creations exercise the existing locked allocator,
+            # without altering account or document-numbering algorithms.
+            def create_party(i):
+                kind="customers" if i%2==0 else "suppliers"
+                prefix="sales" if i%2==0 else "purchasing"
+                field="customer_name" if i%2==0 else "supplier_name"
+                response=c.post(f"/api/{prefix}/{kind}",json={field:f"V191 concurrency {i}"})
+                assert response.status_code==200,(i,response.status_code,response.text[:300])
+                return response.json()["item"]
+            with ThreadPoolExecutor(max_workers=20) as pool:
+                parties=list(pool.map(create_party,range(40)))
+            for table,idfield,codefield,namefield in (("Customers","CustomerId","CustomerCode","CustomerName"),("Suppliers","SupplierId","SupplierCode","SupplierName")):
+                actual=query(f"SELECT {idfield},{codefield} FROM dbo.{table} WHERE {namefield} LIKE N'V191 concurrency %'")
+                assert len(actual)==20 and len({r[0] for r in actual})==20 and len({r[1] for r in actual})==20,(table,actual)
+            print("PASS SQL V191-10 concurrent party allocation 20 customers and 20 suppliers",flush=True)
             cid=customers["chromium"]
             call("PUT",f"/api/sales/customers/{cid}",json={"phone":"002"})
             assert query("SELECT Phone,Email FROM dbo.Customers WHERE CustomerId=?",cid)==[("002","chromium@example.invalid")]
@@ -330,6 +345,35 @@ def run(server, output):
                             expect(form.locator("#siRate")).to_have_value("1600")
                             form.locator(".si-it").select_option(str(items[engine]))
                             form.locator(".si-un").select_option(str(unit))
+                            expect(form.locator(".si-pr")).to_have_value("2")
+                            # V191-04: delay authentic quote A while selecting B; no
+                            # synthetic financial values, only controlled network ordering.
+                            held_quotes=[]
+                            def hold_quote(route):
+                                from urllib.parse import urlparse,parse_qs
+                                args=parse_qs(urlparse(route.request.url).query)
+                                if args.get("item_id")==[str(items[engine])]:
+                                    held_quotes.append((route,route.fetch()))
+                                else:
+                                    route.continue_()
+                            page.route("**/api/sales/prices/resolve?**",hold_quote)
+                            other=items["firefox" if engine=="chromium" else "chromium"]
+                            form.locator(".si-it").select_option(str(other))
+                            expect(form.locator(".si-pr")).to_have_value("2")
+                            form.locator(".si-it").select_option(str(items[engine]))
+                            for _ in range(40):
+                                if held_quotes: break
+                                page.wait_for_timeout(50)
+                            assert len(held_quotes)==1
+                            form.locator(".si-pr").fill("2.125")
+                            old_quote,old_response=held_quotes.pop()
+                            old_quote.fulfill(response=old_response)
+                            page.wait_for_timeout(250)
+                            record("SalesInvoices","V191-04 delayed quote preserves manual input","admin","2.125",form.locator(".si-pr").input_value())
+                            page.unroute("**/api/sales/prices/resolve?**",hold_quote)
+                            form.locator(".si-it").select_option(str(other))
+                            expect(form.locator(".si-pr")).to_have_value("2")
+                            form.locator(".si-it").select_option(str(items[engine]))
                             expect(form.locator(".si-pr")).to_have_value("2")
                             # Actual Escape on a dirty form must open only the
                             # discard confirmation; cancellation retains the line.
