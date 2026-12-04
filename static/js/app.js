@@ -463,15 +463,36 @@
     }
   }
 
-  function selectScreen(item) {
+  let activeViewController = null;
+  function selectScreen(item, record = null) {
     if (window.WorkspacePro && !window.WorkspacePro.registerOpenTab(item.screen_name, item.title_ar)) return;
+    if (activeViewController) activeViewController.abort();
+    const viewController = new AbortController();
+    activeViewController = viewController;
     state.activeScreen = item.screen_name;
     document.querySelectorAll('.nav-item').forEach((el) => {
       el.classList.toggle('active', el.dataset.screen === item.screen_name);
     });
 
     const dashView = document.getElementById('dashboardView');
-    const masterView = document.getElementById('masterView');
+    const previousView = document.getElementById('masterView');
+    const masterView = previousView.cloneNode(false);
+    previousView.replaceWith(masterView);
+    const isCurrentView = () => activeViewController === viewController && masterView.isConnected;
+    const viewFetch = async (url, options = {}) => {
+      const read = !options.method || /^(GET|HEAD)$/i.test(options.method);
+      if (read && !isCurrentView()) throw new DOMException('View closed', 'AbortError');
+      const result = await apiFetch(url, read && !options.signal ? {...options, signal:viewController.signal} : options);
+      if (read && !isCurrentView()) throw new DOMException('View closed', 'AbortError');
+      return result;
+    };
+    const runRender = fn => {
+      Promise.resolve().then(() => { if (isCurrentView()) return fn(); }).catch(err => {
+        if (!isCurrentView() || err.name === 'AbortError') return;
+        masterView.textContent = 'تعذر تحميل الشاشة. أعد فتحها للمحاولة.';
+        if (window.showToast) window.showToast(err.message || 'تعذر تحميل الشاشة.', 'error');
+      });
+    };
     const stageView = document.getElementById('moduleStageView');
     masterView.style.display = 'none';
 
@@ -481,7 +502,7 @@
       dashView.style.display = 'none';
       stageView.style.display = 'none';
       masterView.style.display = 'block';
-      window.AuditUI.render(masterView, { apiFetch, escapeHtml, item });
+      runRender(() => window.AuditUI.render(masterView, { apiFetch: viewFetch, escapeHtml, item }));
       return;
     }
 
@@ -491,8 +512,8 @@
       dashView.style.display = 'none';
       stageView.style.display = 'none';
       masterView.style.display = 'block';
-      if (item.screen_name === 'BackupRestore' && window.BackupUI) { window.BackupUI.render(item, masterView, { apiFetch, escapeHtml }); return; }
-      if (window.ArchiveUI) { window.ArchiveUI.render(item, masterView, { apiFetch, escapeHtml }); return; }
+      if (item.screen_name === 'BackupRestore' && window.BackupUI) { runRender(() => window.BackupUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml })); return; }
+      if (window.ArchiveUI) { runRender(() => window.ArchiveUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, record })); return; }
     }
 
     if (item.phase === 4 && window.ReportsUI) {
@@ -501,7 +522,7 @@
       dashView.style.display = 'none';
       stageView.style.display = 'none';
       masterView.style.display = 'block';
-      window.ReportsUI.render(item, masterView, { apiFetch, escapeHtml });
+      runRender(() => window.ReportsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
       return;
     }
 
@@ -511,7 +532,7 @@
       dashView.style.display = 'none';
       stageView.style.display = 'none';
       masterView.style.display = 'block';
-      window.OpsUI.render(item, masterView, { apiFetch, escapeHtml, actorId: state.user && state.user.user_id });
+      runRender(() => window.OpsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, actorId: state.user && state.user.user_id }));
       return;
     }
 
@@ -521,7 +542,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.AccountingUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.AccountingUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.GeneralLedgerUI && window.GeneralLedgerUI.canHandle(item.screen_name)) {
@@ -530,7 +551,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.GeneralLedgerUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.GeneralLedgerUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.TreasuryUI && window.TreasuryUI.canHandle(item.screen_name)) {
@@ -539,7 +560,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.TreasuryUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.TreasuryUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.PurchasingUI && window.PurchasingUI.canHandle(item.screen_name)) {
@@ -548,7 +569,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.PurchasingUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.PurchasingUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.SalesUI && window.SalesUI.canHandle(item.screen_name)) {
@@ -557,7 +578,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.SalesUI.render(item, masterView, { apiFetch, escapeHtml, actorId: state.user && state.user.user_id });
+    runRender(() => window.SalesUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, actorId: state.user && state.user.user_id }));
     return;
   }
   if (window.FinReportsUI && window.FinReportsUI.canHandle(item.screen_name)) {
@@ -566,7 +587,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.FinReportsUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.FinReportsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.ApprovalsCenterUI && window.ApprovalsCenterUI.canHandle(item.screen_name)) {
@@ -575,7 +596,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.ApprovalsCenterUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.ApprovalsCenterUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.AccountantGuideUI && window.AccountantGuideUI.canHandle(item.screen_name)) {
@@ -584,7 +605,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.AccountantGuideUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.AccountantGuideUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.FixedAssetsUI && window.FixedAssetsUI.canHandle(item.screen_name)) {
@@ -593,7 +614,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.FixedAssetsUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.FixedAssetsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.PartialReturnsUI && window.PartialReturnsUI.canHandle(item.screen_name)) {
@@ -602,7 +623,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.PartialReturnsUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.PartialReturnsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.VatReturnUI && window.VatReturnUI.canHandle(item.screen_name)) {
@@ -611,7 +632,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.VatReturnUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.VatReturnUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.OrganizationSettingsUI && window.OrganizationSettingsUI.canHandle(item.screen_name)) {
@@ -620,7 +641,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.OrganizationSettingsUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.OrganizationSettingsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.FiscalClosingUI && window.FiscalClosingUI.canHandle(item.screen_name)) {
@@ -629,7 +650,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    window.FiscalClosingUI.render(item, masterView, { apiFetch, escapeHtml });
+    runRender(() => window.FiscalClosingUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
     return;
   }
   if (window.ExecutiveKPIUI && window.ExecutiveKPIUI.canHandle(item.screen_name)) {
@@ -640,8 +661,8 @@
     masterView.style.display = 'block';
     const kpiViewToken = {};
     masterView._kpiViewToken = kpiViewToken;
-    window.ExecutiveKPIUI.render(item, masterView, { apiFetch, escapeHtml,
-      isActive: () => state.activeScreen === 'ExecutiveKPIs' && masterView._kpiViewToken === kpiViewToken });
+    runRender(() => window.ExecutiveKPIUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml,
+      isActive: () => state.activeScreen === 'ExecutiveKPIs' && masterView._kpiViewToken === kpiViewToken }));
     return;
   }
     if (item.phase === 2 && window.MasterUI) {
@@ -650,7 +671,7 @@
       dashView.style.display = 'none';
       stageView.style.display = 'none';
       masterView.style.display = 'block';
-      window.MasterUI.render(item, masterView, { apiFetch, escapeHtml });
+      runRender(() => window.MasterUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, record }));
       return;
     }
 
@@ -1045,7 +1066,7 @@
           if (res && res.items && res.items.length) {
             liveHtml = `<div style="font-size:11.5px;color:var(--muted);padding:8px 10px 4px;border-top:1px dashed var(--border);margin-top:6px;">⚡ نتائج الفهرس الفوري (${res.elapsed_ms} مللي ثانية)</div>` +
               res.items.map((it) => `
-                <div class="palette-item" data-screen="${escapeHtml(it.screen)}">
+                <div class="palette-item" data-screen="${escapeHtml(it.screen)}" data-result-id="${escapeHtml(it.id)}" data-result-type="${escapeHtml(it.type)}" data-result-code="${escapeHtml(it.code || '')}">
                   <div style="min-width:0;">
                     <div style="font-weight:700;font-size:13px;">${escapeHtml(it.title)}</div>
                     <div style="font-size:11.5px;color:var(--muted);">${escapeHtml(it.subtitle || '')}</div>
@@ -1079,7 +1100,12 @@
             if (dType === 'supplier') { try { window.ErpDrawer360.openSupplier(JSON.parse(el.getAttribute('data-d360-json')), { apiFetch, escapeHtml }); return; } catch (_) {} }
           }
           const found = state.flatNav.find((x) => x.screen_name === el.dataset.screen);
-          if (found) selectScreen(found);
+          if (found) {
+            const recordId = Number(el.dataset.resultId);
+            const record = Number.isSafeInteger(recordId) && recordId > 0 ? {id:recordId,type:el.dataset.resultType,code:el.dataset.resultCode} : null;
+            if (record?.type === 'item' && window.ItemDrawer360) { window.ItemDrawer360.open(record.id, apiFetch); return; }
+            selectScreen(found, record);
+          }
         });
       });
     }
