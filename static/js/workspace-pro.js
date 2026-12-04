@@ -132,8 +132,12 @@
     if (!screenName || !allowedScreens.has(screenName)) return false;
     const existing = openTabs.find(t=>t.screen_name===screenName);
     if (!existing && openTabs.length >= MAX_TABS) {
-      if (window.showToast) window.showToast('مساحة العمل ممتلئة (6 تبويبات). أغلق تبويباً غير مثبت قبل فتح شاشة جديدة.', 'error');
-      return false;
+      const clean = openTabs.findIndex(t => t.screen_name !== 'Dashboard' && t.screen_name !== activeScreen && !t.pinned && !t.dirty);
+      if (clean < 0) {
+        if (window.showToast) window.showToast('مساحة العمل ممتلئة (6 تبويبات). أغلق تبويباً غير مثبت بعد حفظ مدخلاته.', 'error');
+        return false;
+      }
+      openTabs.splice(clean,1);
     }
     activeScreen = screenName;
     if (!existing) openTabs.push({screen_name:screenName,title_ar:allowedScreens.get(screenName),pinned:false});
