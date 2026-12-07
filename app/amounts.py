@@ -41,7 +41,7 @@ def stock_quantity(value):
     result = quant(value, 3)
     if result <= 0 or result != decimal_value(value):
         raise ValueError("كمية المخزون يجب أن تكون موجبة وبدقة ثلاث خانات كحد أقصى.")
-    return float(result)
+    return legacy_exact_number(result, 3)
 
 
 def allocate_amount(total, weights):
@@ -56,5 +56,5 @@ def allocate_amount(total, weights):
     for weight in weights:
         cumulative += weight
         target = quant(total * cumulative / denominator)
-        yield float(target - previous)
+        yield legacy_exact_number(target - previous)
         previous = target

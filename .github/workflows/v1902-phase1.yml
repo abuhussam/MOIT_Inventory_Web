@@ -1,7 +1,7 @@
 name: v19.0.2 verification (candidate)
 on:
   push:
-    branches: [fix/v19.0.2-hardening, fix/v19.1-financial-integrity, feature/v19.2-enterprise-ux-turbocore, feature/v19.2-phase2-workspace-lab, feature/v19.2-phase3-financial-entry-lab, feature/v19.2-phase4-design-performance-lab, feature/v19.2-phase5-certification-lab]
+    branches: [fix/v19.0.2-hardening, fix/v19.1-financial-integrity, feature/v19.2-enterprise-ux-turbocore, feature/v19.2-phase2-workspace-lab, feature/v19.2-phase3-financial-entry-lab, feature/v19.2-phase4-design-performance-lab, feature/v19.2-phase5-certification-lab, feature/v19.3-financial-turbocore]
     paths: ['app/**', 'sql/**', 'static/**', 'tests/**', 'requirements.txt', 'acceptance/**.py', 'acceptance/**.sh', 'acceptance/**.cjs', '.github/workflows/v1902-phase1.yml']
   workflow_dispatch:
 permissions:
