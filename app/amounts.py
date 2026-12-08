@@ -97,6 +97,25 @@ def remaining_return_amounts(original_tax, original_vat, posted_tax, posted_vat)
     return tax, vat, quant(tax + vat)
 
 
+def cumulative_return_cost(original, original_qty, prior_qty, current_qty, posted_cost):
+    """Allocate original posted cost, not rounded unit cost, to partial returns."""
+    original = quant(original)
+    original_qty = decimal_value(original_qty)
+    prior_qty = decimal_value(prior_qty)
+    current_qty = decimal_value(current_qty)
+    posted_cost = quant(posted_cost)
+    if original < 0 or posted_cost < 0 or posted_cost > original:
+        raise ValueError("تكلفة المرتجعات السابقة تتجاوز التكلفة الأصلية؛ يلزم التدقيق.")
+    if original_qty <= 0 or prior_qty < 0 or current_qty <= 0 or prior_qty + current_qty > original_qty:
+        raise ValueError("كميات المرتجعات غير متطابقة مع المستند الأصلي.")
+    with localcontext() as ctx:
+        ctx.prec = 48
+        target = original if prior_qty + current_qty == original_qty else quant(original * (prior_qty + current_qty) / original_qty)
+    # Historical rounded partials may be slightly ahead of their proportional target.
+    # Never post a negative cost; the final return must exhaust the exact original.
+    return quant(max(Decimal(0), target - posted_cost))
+
+
 def product(a, b, scale=4):
     return legacy_exact_number(decimal_value(a) * decimal_value(b), scale)
 

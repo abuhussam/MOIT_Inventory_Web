@@ -665,7 +665,7 @@ class PurchasingService:
             self._update_item_wac(
                 item_id=pl["item_id"],
                 added_base_qty=pl["base_quantity"],
-                added_total_cost_base=round(pl["line_total_base"] + pl["allocated_landed_cost_base"], 4),
+                added_total_cost_base=add_amount(pl["line_total_base"], pl["allocated_landed_cost_base"]),
                 effective_unit_cost=pl["effective_unit_cost_base"],
             )
 
@@ -920,7 +920,7 @@ class PurchasingService:
                     "unit_id": int(lr[3]), "unit_name": units_map.get(int(lr[3]), ""),
                     "quantity": float(lr[4]), "conversion_factor": float(lr[5]), "base_quantity": float(lr[6]),
                     "unit_price_foreign": float(lr[7]), "line_total_foreign": float(lr[8]),
-                    "line_total_base": float(lr[9]), "allocated_landed_cost_base": float(lr[10]),
+                    "line_total_base": legacy_exact_number(lr[9]), "allocated_landed_cost_base": legacy_exact_number(lr[10]),
                     "effective_unit_cost_base": float(lr[11]),
                     **({"vat_treatment": str(lr[13]), "vat_rate": float(lr[14]), "vat_mode": str(lr[15]), "line_discount_foreign": float(lr[16]), "line_taxable_foreign": float(lr[17]), "line_vat_foreign": float(lr[18]), "line_taxable_base": float(lr[19]), "line_vat_base": float(lr[20]), "is_vat_recoverable": bool(lr[21])} if lr[12] else {}),
                 }

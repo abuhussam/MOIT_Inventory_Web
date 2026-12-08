@@ -126,6 +126,43 @@ def exercise(app, password):
             rows=call('GET','/api/treasury/open-invoices',params={'voucher_type':kind,'currency_id':base})['items']
             assert not any(x['invoice_id']==invoice['invoice_id'] for x in rows)
         print('PASS exact three-part tax and net remainder, idempotent return replay and unchanged VAT/GL totals',flush=True)
+        # Isolated fractional-cost fixture: 3 x 1.1111 + .0001 landed = 3.3334.
+        # Full sale depletes the item; return 1+1+1, reverse one then re-return.
+        cost_item=master.create_item('Exact return cost item',cat,unit,1)['item_id']
+        cost_line=dict(item_id=cost_item,unit_id=unit,quantity=3,unit_price_foreign='1.1111',vat_treatment='ZERO_RATED')
+        cost_p=post('/api/purchasing/invoices',request_id=str(uuid4()),supplier_id=sup,lines=[cost_line],
+                    landed_costs=[dict(cost_type='FREIGHT',amount_base='0.0001',credit_account_id=box['account_id'])],**shared)['invoice']
+        cost_s=post('/api/sales/invoices',request_id=str(uuid4()),customer_id=cus,cost_center_id=cc,
+                    lines=[dict(cost_line,unit_price_foreign='2.00')],**shared)['invoice']
+        amount(cost_s['lines'][0]['line_cogs_base'],'3.3334')
+        def cost_now(q,v):
+            cost=app.state.purchasing_svc.get_item_cost(cost_item)
+            amount(cost['total_qty_on_hand'],q);amount(cost['carrying_value_base'],v)
+        def cost_ret(kind,invoice):
+            return post('/api/returns/'+kind,request_id=str(uuid4()),original_invoice_id=invoice['invoice_id'],return_date=today,
+                        refund_type='CREDIT_NOTE' if kind=='sales' else 'DEBIT_NOTE',reason='exact cost',
+                        lines=[dict(original_line_id=invoice['lines'][0]['line_id'],quantity=1)])['item']
+        cost_now(0,0)
+        sales_returns=[cost_ret('sales',cost_s) for _ in range(3)]
+        amount(sum(Decimal(str(r['total_cogs_reversed_base'])) for r in sales_returns),'3.3334')
+        cost_now(3,'3.3334')
+        first=cost_ret('purchases',cost_p)
+        cost_now(2,Decimal('3.3334')-Decimal(str(first['inventory_cost_reversed_base'])))
+        post('/api/returns/purchases/'+str(first['return_id'])+'/reverse',reversal_date=today,reason='exact cost reversal')
+        cost_now(3,'3.3334')
+        purchases=[cost_ret('purchases',cost_p) for _ in range(3)]
+        amount(sum(Decimal(str(r['inventory_cost_reversed_base'])) for r in purchases),'3.3334')
+        amount(sum(Decimal(str(r['landed_cost_reversed_base'])) for r in purchases),'0.0001')
+        cost_now(0,0)
+        if not demo:
+            with app.state.store._connect() as conn:
+                cur=conn.cursor()
+                amount(cur.execute("""SELECT SUM(L.LineInventoryCostBase) FROM dbo.PurchaseReturnLines L
+                    JOIN dbo.PurchaseReturns H ON H.ReturnId=L.ReturnId
+                    WHERE H.OriginalInvoiceId=? AND H.Status=N'POSTED'""",cost_p['invoice_id']).fetchone()[0],'3.3334')
+                amount(cur.execute("SELECT SUM(Quantity) FROM dbo.StockBalances WHERE ItemId=?",cost_item).fetchone()[0],0)
+                assert not cur.execute("SELECT JournalId FROM dbo.JournalLines GROUP BY JournalId HAVING SUM(DebitBase)<>SUM(CreditBase)").fetchall()
+        print('PASS exact sale COGS and purchase landed cost across split returns and reversal',flush=True)
         # Simulate a historical missing marker without altering original amounts.
         if demo:
             for l in app.state.store.purchase_invoice_lines:

@@ -64,6 +64,7 @@ MIGRATIONS = (
     "026_InitialAdminCatalog.sql",
     "027_VatSnapshotRecorded.sql",
     "028_MigrationLedgerChecksum.sql",
+    "029_PurchaseReturnExactCost.sql",
 )
 
 
@@ -153,6 +154,9 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
                 raise RuntimeError("سجل ترقيات النظام غير مكتمل. شغّل الترقية ثم أعد تشغيل الخادم.")
             _execute_file(cur, folder / "016_StartupSchemaCheck.sql", database, source_bytes=sources["016_StartupSchemaCheck.sql"])
             _execute_file(cur, folder / "018_PostingSchemaCheck.sql", database, source_bytes=sources["018_PostingSchemaCheck.sql"])
+            cur.execute("""-- Read-only v19.3 exact return cost schema check
+                IF COL_LENGTH(N'dbo.PurchaseReturnLines', N'LineInventoryCostBase') IS NULL
+                    THROW 51029, N'مخطط تكلفة المرتجعات غير مكتمل.', 1;""")
             return {"status": "already_initialized", "database": database,
                     "verified_migrations": sorted(verified), "legacy_unverified": sorted(already - verified)}
         conn.autocommit = False
@@ -175,6 +179,9 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
                 _execute_file(cur, folder / "016_StartupSchemaCheck.sql", database, source_bytes=sources["016_StartupSchemaCheck.sql"])
             if "018_PostingSchemaCheck.sql" not in applied_migrations:
                 _execute_file(cur, folder / "018_PostingSchemaCheck.sql", database, source_bytes=sources["018_PostingSchemaCheck.sql"])
+            cur.execute("""-- Read-only v19.3 exact return cost schema check
+                IF COL_LENGTH(N'dbo.PurchaseReturnLines', N'LineInventoryCostBase') IS NULL
+                    THROW 51029, N'مخطط تكلفة المرتجعات غير مكتمل.', 1;""")
             conn.commit()
         except Exception:
             conn.rollback()

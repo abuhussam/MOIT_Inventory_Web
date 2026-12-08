@@ -616,7 +616,7 @@ class SalesService:
             prior_qty, prior_cost = issued.get(iid, (0, 0))
             used_qty = decimal_value(prior_qty) + decimal_value(base_qty)
             if used_qty == decimal_value(ic["total_qty_on_hand"]):
-                line_cogs = float(quant(decimal_value(ic["carrying_value_base"]) - prior_cost))
+                line_cogs = legacy_exact_number(decimal_value(ic["carrying_value_base"]) - prior_cost)
             else:
                 line_cogs = product(base_qty, unit_wac)
             issued[iid] = used_qty, prior_cost + decimal_value(line_cogs)
@@ -1043,7 +1043,7 @@ class SalesService:
                     "unit_id": int(lr[3]), "unit_name": units_map.get(int(lr[3]), ""),
                     "quantity": float(lr[4]), "conversion_factor": float(lr[5]), "base_quantity": float(lr[6]),
                     "unit_price_foreign": float(lr[7]), "line_total_foreign": float(lr[8]),
-                    "line_total_base": float(lr[9]), "unit_wac_base": float(lr[10]), "line_cogs_base": float(lr[11]),
+                    "line_total_base": legacy_exact_number(lr[9]), "unit_wac_base": legacy_exact_number(lr[10], 6), "line_cogs_base": legacy_exact_number(lr[11]),
                     **({"vat_treatment": str(lr[13]), "vat_rate": float(lr[14]), "vat_mode": str(lr[15]), "line_discount_foreign": float(lr[16]), "line_taxable_foreign": float(lr[17]), "line_vat_foreign": float(lr[18]), "line_taxable_base": float(lr[19]), "line_vat_base": float(lr[20])} if lr[12] else {}),
                 }
                 for lr in cur.fetchall()
