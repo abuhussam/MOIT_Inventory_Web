@@ -117,7 +117,9 @@ def cumulative_return_cost(original, original_qty, prior_qty, current_qty, poste
 
 
 def product(a, b, scale=4):
-    return legacy_exact_number(decimal_value(a) * decimal_value(b), scale)
+    with localcontext() as ctx:
+        ctx.prec = 48
+        return legacy_exact_number(decimal_value(a) * decimal_value(b), scale)
 
 
 def stock_quantity(value):

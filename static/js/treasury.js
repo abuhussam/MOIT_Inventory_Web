@@ -319,7 +319,7 @@
       const { bd } = openModal(isReceipt ? 'إنشاء سند قبض جديد (ترحيل آلي للأستاذ العام)' : 'إنشاء سند صرف جديد (ترحيل آلي للأستاذ العام)', body, async (form, close) => {
         const fd = new FormData(form);
         const m = String(fd.get('payment_method') || 'CASH');
-        const amtVal = Number(fd.get('amount_foreign') || 0);
+        const amtVal = window.ErpInputPro.requireFinancialDecimal(form.querySelector('#vchAmtInp'), 4, 0.0001, 'مبلغ السند');
         if (!Number.isFinite(amtVal) || amtVal <= 0) {
           if (window.ErpInputPro) window.ErpInputPro.setFieldError(form.querySelector('#vchAmtInp'), 'يجب إدخال مبلغ أكبر من صفر.');
           throw new Error('يجب إدخال مبلغ أكبر من صفر.');
@@ -350,8 +350,8 @@
             counter_account_id: Number(fd.get('counter_account_id')),
             cost_center_id: fd.get('cost_center_id') ? Number(fd.get('cost_center_id')) : null,
             currency_id: Number(fd.get('currency_id')),
-            exchange_rate: Number(fd.get('exchange_rate') || 1),
-            amount_foreign: Number(fd.get('amount_foreign')),
+            exchange_rate: fd.get('exchange_rate') ? window.ErpInputPro.requireFinancialDecimal(form.querySelector('[name="exchange_rate"]'), 6, 0.000001, 'سعر الصرف') : 1,
+            amount_foreign: amtVal,
             party_name: String(fd.get('party_name') || '').trim(),
             description: String(fd.get('description') || '').trim(),
             cheque_no: String(fd.get('cheque_no') || '').trim(),
@@ -361,7 +361,7 @@
               .map((inp) => ({
                 invoice_type: inp.dataset.itype,
                 invoice_id: Number(inp.dataset.iid),
-                allocated_foreign: Number(inp.value || 0),
+                allocated_foreign: inp.value.trim() === '' ? 0 : window.ErpInputPro.requireFinancialDecimal(inp, 4, 0, 'مبلغ التسوية'),
               }))
               .filter((a) => Number.isFinite(a.allocated_foreign) && a.allocated_foreign > 0),
           }),
