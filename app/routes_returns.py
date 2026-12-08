@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
 from .amounts import legacy_input_number
-from .posting_transaction import PostingConflict
+from .posting_transaction import PostingConflict, committed_request
 
 from .permissions import enforce_permission
 from .policies_store import PolicyDisabledError
@@ -85,6 +85,18 @@ def build_returns_router(
         enforce_permission(session.permissions, "PartialReturns", "view")
         try:
             return returns_svc.get_sales_return_eligibility(invoice_id)
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.get("/{kind}/request-status/{request_id}")
+    def api_return_request_status(kind: str, request_id: str, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "PartialReturns", "add")
+        operation = {"sales": "create_sales_return", "purchases": "create_purchase_return"}.get(kind)
+        if operation is None:
+            raise HTTPException(status_code=404, detail="نوع المرتجع غير معروف.")
+        try:
+            result = committed_request(returns_svc.store, operation, session.user_id, request_id)
+            return {"state": "COMMITTED", "item": result} if result is not None else {"state": "UNKNOWN"}
         except Exception as exc:
             raise _map_err(exc)
 

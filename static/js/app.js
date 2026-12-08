@@ -630,7 +630,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    runRender(() => window.PartialReturnsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
+    runRender(() => window.PartialReturnsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, actorId: state.user && state.user.user_id }));
     return;
   }
   if (window.VatReturnUI && window.VatReturnUI.canHandle(item.screen_name)) {

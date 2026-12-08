@@ -95,6 +95,9 @@ def exercise(app, password):
                 if i==0:
                     replay=post('/api/returns/'+kind,**body)['item']
                     assert replay['return_id']==result['return_id']
+                    receipt=call('GET','/api/returns/'+kind+'/request-status/'+body['request_id'])
+                    assert receipt['state']=='COMMITTED' and receipt['item']['return_id']==result['return_id']
+                    assert call('GET','/api/returns/'+kind+'/request-status/'+str(uuid4()))['state']=='UNKNOWN'
                     changed=dict(body,reason='changed replay')
                     assert c.post('/api/returns/'+kind,json=changed).status_code==409
                 returns.append(result)

@@ -134,5 +134,37 @@ with sync_playwright() as p:
         assert page.evaluate('window.applied.length')==100
         assert page.evaluate('window.applied[99]')==['001',1.125,12.3456]
         results.append({'browser':name,'case':'actual paste preview and 100-row draft callback','status':'PASS'})
+        # Real returns screen, simulated lost response after a committed write.
+        page.reload()
+        page.set_content('<main id="masterView"></main>')
+        page.add_script_tag(content=source('returns.js'))
+        page.evaluate("""async () => {
+          sessionStorage.clear();
+          window.newPostingId=()=>crypto.randomUUID();
+          window.showToast=()=>{};
+          window.GlassModalPro={askConfirm:async()=>true};
+          window.returnWrites=[];
+          window.fixture=async(url,opts={})=>{
+            if(opts.method==='POST') { window.returnWrites.push(JSON.parse(opts.body)); throw Error('response lost'); }
+            if(url.includes('/request-status/')) return {state:'COMMITTED',item:{return_id:17,status:'POSTED'}};
+            if(url.includes('/eligible/')) return {lines:[{original_line_id:8,item_name:'Fixture',original_quantity:2,already_returned_quantity:0,remaining_quantity:2}]};
+            if(url.includes('/invoices?')) return {items:[{invoice_id:4,invoice_no:'F-4',net_total_base:3}]};
+            return {items:[]};
+          };
+          window.renderReturns=async()=>PartialReturnsUI.render({screen_name:'PartialReturns'},document.querySelector('#masterView'),{apiFetch:fixture,escapeHtml:String,actorId:1});
+          await window.renderReturns();
+        }""")
+        page.locator('#retLoadLinesBtn').click()
+        page.locator('.ret-qty-input').fill('0.125')
+        page.locator('#retSubmitBtn').click()
+        page.locator('#retCheckPending').wait_for()
+        assert page.evaluate('returnWrites.length')==1
+        assert page.evaluate('returnWrites[0].lines[0].quantity')=='0.125'
+        page.evaluate('renderReturns()')
+        assert page.evaluate('returnWrites.length')==1
+        page.locator('#retCheckPending').click()
+        page.wait_for_function("!sessionStorage.getItem('moit.returns.pending.v193.1')")
+        assert page.evaluate('returnWrites.length')==1
+        results.append({'browser':name,'case':'actual return lost response, same-tab recovery without replay','status':'PASS'})
         browser.close()
 print(json.dumps(results, ensure_ascii=False, indent=2))
