@@ -91,6 +91,28 @@ def run(server):
     marker(11, "restored bytes after bootstrap")
     print("PASS backup / restore / marker / MULTI_USER", flush=True)
 
+    # Real SQL audit worker: explicitly generated clone, never production.
+    from app.audit_jobs import AuditJobs
+    from acceptance.run_historical_audit import audit_clone
+    target="ERP_AUDIT_"+uuid4().hex[:12]
+    audit_cfg=replace(fresh,sql=replace(fresh.sql,database=target))
+    ensure_database_initialized(audit_cfg,install=True)
+    with connection(audit_cfg,"master") as db:
+        db.cursor().execute(f"ALTER DATABASE [{target}] SET READ_ONLY WITH ROLLBACK IMMEDIATE")
+    identity=audit_clone(server,target,config=audit_cfg.sql,identity_only=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        queue=Path(tmp)/"audit.sqlite3"
+        first=AuditJobs(queue,binding=target)
+        jid=first.enqueue(target)
+        resumed=AuditJobs(queue,binding=target)
+        evidence=resumed.run_one(target,lambda t:audit_clone(server,t,config=audit_cfg.sql,expected=identity))
+        require(evidence["id"]==jid and evidence["state"]=="DONE","real read-only queue completed")
+        require(evidence["result"]["status"]=="CHECKS_PASSED","real read-only clone checks")
+        require(AuditJobs(queue,binding=target).get(jid)==evidence,"durable completed evidence")
+    with connection(audit_cfg,"master") as db:
+        db.cursor().execute(f"DROP DATABASE [{target}]")
+    print("PASS persistent queue restart and exact SQL read-only clone audit",flush=True)
+
     old = config("Old")
     with connection(old, "master") as db:
         cur = db.cursor()

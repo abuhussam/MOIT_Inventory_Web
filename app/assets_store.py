@@ -15,7 +15,7 @@ import re
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
-from .amounts import decimal_value, quant
+from .amounts import decimal_value, quant, legacy_exact_number, positive_amount, nonnegative_amount
 from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .posting_transaction import financial_operation
 from .validators import validate_finite_number, validate_iso_date
@@ -120,9 +120,9 @@ class FixedAssetsService:
                 "active_assets_count": sum(1 for a in items if a["status"] == "ACTIVE"),
                 "fully_depreciated_count": sum(1 for a in items if a["status"] == "FULLY_DEPRECIATED"),
                 "disposed_count": sum(1 for a in items if a["status"] == "DISPOSED"),
-                "total_acquisition_cost_base": float(tot_cost),
-                "total_accumulated_depr_base": float(tot_accum),
-                "total_net_book_value_base": float(tot_nbv),
+                "total_acquisition_cost_base": legacy_exact_number(tot_cost),
+                "total_accumulated_depr_base": legacy_exact_number(tot_accum),
+                "total_net_book_value_base": legacy_exact_number(tot_nbv),
             },
         }
 
@@ -192,8 +192,8 @@ class FixedAssetsService:
         if d_start < p_date:
             raise ValueError("تاريخ بدء الإهلاك لا يمكن أن يسبق تاريخ الشراء.")
 
-        cost_d = quant(decimal_value(validate_finite_number(data.get("acquisition_cost_base"), "تكلفة اقتناء الأصل", strictly_positive=True)), 4)
-        salvage_d = quant(decimal_value(validate_finite_number(data.get("salvage_value_base", 0) or 0, "القيمة التخريدية", min_val=0)), 4)
+        cost_d = quant(positive_amount(data.get("acquisition_cost_base")), 4)
+        salvage_d = quant(nonnegative_amount(data.get("salvage_value_base", 0) or 0), 4)
         if salvage_d >= cost_d:
             raise ValueError("القيمة التخريدية يجب أن تكون أقل من تكلفة اقتناء الأصل.")
 
@@ -224,12 +224,12 @@ class FixedAssetsService:
                 lines=[
                     {
                         "account_id": asset_acc, "cost_center_id": cc_id, "currency_id": base_cur_id,
-                        "exchange_rate": 1.0, "debit_foreign": float(cost_d), "credit_foreign": 0.0,
+                        "exchange_rate": 1.0, "debit_foreign": legacy_exact_number(cost_d), "credit_foreign": 0.0,
                         "line_notes": f"إثبات تكلفة اقتناء الأصل الثابت: {name}",
                     },
                     {
                         "account_id": cr_acc, "currency_id": base_cur_id,
-                        "exchange_rate": 1.0, "debit_foreign": 0.0, "credit_foreign": float(cost_d),
+                        "exchange_rate": 1.0, "debit_foreign": 0.0, "credit_foreign": legacy_exact_number(cost_d),
                         "line_notes": f"سداد / التزام اقتناء الأصل الثابت: {name}",
                     },
                 ],
@@ -252,17 +252,17 @@ class FixedAssetsService:
             rec = {
                 "asset_id": new_id, "asset_code": code, "asset_name": name, "category_name": category,
                 "branch_id": br_id, "cost_center_id": cc_id, "purchase_date": p_date,
-                "depreciation_start_date": d_start, "acquisition_cost_base": float(cost_d),
-                "salvage_value_base": float(salvage_d), "useful_life_months": life_months,
+                "depreciation_start_date": d_start, "acquisition_cost_base": legacy_exact_number(cost_d),
+                "salvage_value_base": legacy_exact_number(salvage_d), "useful_life_months": life_months,
                 "depreciation_method": "STRAIGHT_LINE", "accumulated_depr_base": 0.0,
-                "net_book_value_base": float(cost_d), "status": "ACTIVE",
+                "net_book_value_base": legacy_exact_number(cost_d), "status": "ACTIVE",
                 "asset_account_id": asset_acc, "accum_depr_account_id": accum_acc,
                 "depr_expense_account_id": exp_acc, "acquisition_journal_id": acq_jv_id,
                 "disposal_date": None, "disposal_proceeds_base": None, "disposal_journal_id": None,
                 "notes": notes, "created_by": actor_id, "created_at": now_iso,
             }
             s.fixed_assets.append(rec)  # type: ignore
-            self.store.write_audit_log("FixedAssets", new_id, "ADD", f"{code} — {name} بتكلفة {float(cost_d):,.2f}", actor_id)
+            self.store.write_audit_log("FixedAssets", new_id, "ADD", f"{code} — {name} بتكلفة {legacy_exact_number(cost_d):,.2f}", actor_id)
             return rec
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
@@ -283,13 +283,13 @@ class FixedAssetsService:
                 """,
                 (
                     code, name, category, br_id, cc_id, p_date, d_start,
-                    float(cost_d), float(salvage_d), life_months, float(cost_d),
+                    legacy_exact_number(cost_d), legacy_exact_number(salvage_d), life_months, legacy_exact_number(cost_d),
                     asset_acc, accum_acc, exp_acc, acq_jv_id, notes, actor_id,
                 ),
             )
             new_id = int(cur.fetchone()[0])
             conn.commit()
-        self.store.write_audit_log("FixedAssets", new_id, "ADD", f"{code} — {name} بتكلفة {float(cost_d):,.2f}", actor_id)
+        self.store.write_audit_log("FixedAssets", new_id, "ADD", f"{code} — {name} بتكلفة {legacy_exact_number(cost_d):,.2f}", actor_id)
         return self.get_asset(new_id)
 
     # ------------------------------------------------------------------
@@ -365,13 +365,13 @@ class FixedAssetsService:
                         "account_id": int(a["depr_expense_account_id"]),
                         "cost_center_id": a.get("cost_center_id"),
                         "currency_id": base_cur_id, "exchange_rate": 1.0,
-                        "debit_foreign": float(actual_d), "credit_foreign": 0.0,
+                        "debit_foreign": legacy_exact_number(actual_d), "credit_foreign": 0.0,
                         "line_notes": f"مصروف إهلاك {period_ym} — {a['asset_name']}",
                     },
                     {
                         "account_id": int(a["accum_depr_account_id"]),
                         "currency_id": base_cur_id, "exchange_rate": 1.0,
-                        "debit_foreign": 0.0, "credit_foreign": float(actual_d),
+                        "debit_foreign": 0.0, "credit_foreign": legacy_exact_number(actual_d),
                         "line_notes": f"مجمع إهلاك {period_ym} — {a['asset_name']}",
                     },
                 ],
@@ -386,16 +386,16 @@ class FixedAssetsService:
                 s: DemoDataStore = self.store  # type: ignore
                 for rec in s.fixed_assets:  # type: ignore
                     if int(rec["asset_id"]) == aid:
-                        rec["accumulated_depr_base"] = float(new_accum)
-                        rec["net_book_value_base"] = float(new_nbv)
+                        rec["accumulated_depr_base"] = legacy_exact_number(new_accum)
+                        rec["net_book_value_base"] = legacy_exact_number(new_nbv)
                         rec["status"] = new_status
                         break
                 run_id = max((int(x["run_id"]) for x in s.fixed_asset_depr_runs), default=0) + 1  # type: ignore
                 run_rec = {
                     "run_id": run_id, "asset_id": aid, "asset_code": a["asset_code"],
                     "asset_name": a["asset_name"], "period_ym": period_ym, "run_date": r_date,
-                    "depr_amount_base": float(actual_d), "accum_after_base": float(new_accum),
-                    "nbv_after_base": float(new_nbv), "journal_id": jv_id, "created_by": actor_id,
+                    "depr_amount_base": legacy_exact_number(actual_d), "accum_after_base": legacy_exact_number(new_accum),
+                    "nbv_after_base": legacy_exact_number(new_nbv), "journal_id": jv_id, "created_by": actor_id,
                 }
                 s.fixed_asset_depr_runs.append(run_rec)  # type: ignore
                 posted_runs.append(run_rec)
@@ -410,19 +410,19 @@ class FixedAssetsService:
                         OUTPUT INSERTED.RunId
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?);
                         """,
-                        (aid, period_ym, r_date, float(actual_d), float(new_accum), float(new_nbv), jv_id, actor_id),
+                        (aid, period_ym, r_date, legacy_exact_number(actual_d), legacy_exact_number(new_accum), legacy_exact_number(new_nbv), jv_id, actor_id),
                     )
                     run_id = int(cur.fetchone()[0])
                     cur.execute(
                         "UPDATE dbo.FixedAssets SET AccumulatedDeprBase=?, NetBookValueBase=?, Status=? WHERE AssetId=?;",
-                        (float(new_accum), float(new_nbv), new_status, aid),
+                        (legacy_exact_number(new_accum), legacy_exact_number(new_nbv), new_status, aid),
                     )
                     conn.commit()
                 posted_runs.append({
                     "run_id": run_id, "asset_id": aid, "asset_code": a["asset_code"],
                     "asset_name": a["asset_name"], "period_ym": period_ym, "run_date": r_date,
-                    "depr_amount_base": float(actual_d), "accum_after_base": float(new_accum),
-                    "nbv_after_base": float(new_nbv), "journal_id": jv_id,
+                    "depr_amount_base": legacy_exact_number(actual_d), "accum_after_base": legacy_exact_number(new_accum),
+                    "nbv_after_base": legacy_exact_number(new_nbv), "journal_id": jv_id,
                 })
 
             total_depr_posted += actual_d
@@ -442,7 +442,7 @@ class FixedAssetsService:
             "run_date": r_date,
             "posted_count": len(posted_runs),
             "skipped_already_run": skipped_already_run,
-            "total_depreciation_base": float(quant(total_depr_posted, 4)),
+            "total_depreciation_base": legacy_exact_number(total_depr_posted),
             "runs": posted_runs,
         }
 
@@ -469,7 +469,7 @@ class FixedAssetsService:
         if d_date < str(a["purchase_date"])[:10]:
             raise ValueError("تاريخ الاستبعاد لا يمكن أن يسبق تاريخ الشراء.")
 
-        proc_d = quant(decimal_value(validate_finite_number(proceeds_base or 0, "متحصلات البيع / الاستبعاد", min_val=0)), 4)
+        proc_d = quant(nonnegative_amount(proceeds_base or 0), 4)
         if proc_d > Decimal("0") and not debit_account_id:
             raise ValueError("يجب تحديد حساب التحصيل (صندوق/بنك) عند وجود متحصلات بيع للأصل.")
 
@@ -487,13 +487,13 @@ class FixedAssetsService:
         if proc_d > Decimal("0"):
             gl_lines.append({
                 "account_id": int(debit_account_id), "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": float(proc_d), "credit_foreign": 0.0,
+                "debit_foreign": legacy_exact_number(proc_d), "credit_foreign": 0.0,
                 "line_notes": f"متحصلات بيع/استبعاد الأصل {a['asset_code']} — {a['asset_name']}",
             })
         if accum_d > Decimal("0"):
             gl_lines.append({
                 "account_id": int(a["accum_depr_account_id"]), "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": float(accum_d), "credit_foreign": 0.0,
+                "debit_foreign": legacy_exact_number(accum_d), "credit_foreign": 0.0,
                 "line_notes": f"إقفال مجمع إهلاك الأصل {a['asset_code']}",
             })
         if gain_loss < Decimal("0"):
@@ -501,12 +501,12 @@ class FixedAssetsService:
                 raise ValueError("حساب خسائر استبعاد الأصول (5206) غير مهيأ.")
             gl_lines.append({
                 "account_id": loss_acc, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": float(abs(gain_loss)), "credit_foreign": 0.0,
+                "debit_foreign": legacy_exact_number(abs(gain_loss)), "credit_foreign": 0.0,
                 "line_notes": f"خسارة استبعاد الأصل {a['asset_code']}",
             })
         gl_lines.append({
             "account_id": int(a["asset_account_id"]), "currency_id": base_cur_id, "exchange_rate": 1.0,
-            "debit_foreign": 0.0, "credit_foreign": float(cost_d),
+            "debit_foreign": 0.0, "credit_foreign": legacy_exact_number(cost_d),
             "line_notes": f"إقفال تكلفة الأصل الثابت المستبعد {a['asset_code']}",
         })
         if gain_loss > Decimal("0"):
@@ -514,7 +514,7 @@ class FixedAssetsService:
                 raise ValueError("حساب أرباح استبعاد الأصول (4201) غير مهيأ.")
             gl_lines.append({
                 "account_id": gain_acc, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": 0.0, "credit_foreign": float(gain_loss),
+                "debit_foreign": 0.0, "credit_foreign": legacy_exact_number(gain_loss),
                 "line_notes": f"ربح بيع/استبعاد الأصل {a['asset_code']}",
             })
 
@@ -535,7 +535,7 @@ class FixedAssetsService:
                 if int(rec["asset_id"]) == int(asset_id):
                     rec["status"] = "DISPOSED"
                     rec["disposal_date"] = d_date
-                    rec["disposal_proceeds_base"] = float(proc_d)
+                    rec["disposal_proceeds_base"] = legacy_exact_number(proc_d)
                     rec["disposal_journal_id"] = jv_id
                     break
         else:
@@ -544,15 +544,15 @@ class FixedAssetsService:
                 cur = conn.cursor()
                 cur.execute(
                     "UPDATE dbo.FixedAssets SET Status=N'DISPOSED', DisposalDate=?, DisposalProceedsBase=?, DisposalJournalId=? WHERE AssetId=?;",
-                    (d_date, float(proc_d), jv_id, int(asset_id)),
+                    (d_date, legacy_exact_number(proc_d), jv_id, int(asset_id)),
                 )
                 conn.commit()
 
-        self.store.write_audit_log("FixedAssets", int(asset_id), "DISPOSE", f"استبعاد {a['asset_code']} بربح/خسارة {float(gain_loss):,.2f}", actor_id)
+        self.store.write_audit_log("FixedAssets", int(asset_id), "DISPOSE", f"استبعاد {a['asset_code']} بربح/خسارة {legacy_exact_number(gain_loss):,.2f}", actor_id)
         return {
             "ok": True,
             "asset": self.get_asset(asset_id),
-            "gain_or_loss_base": float(gain_loss),
+            "gain_or_loss_base": legacy_exact_number(gain_loss),
             "disposal_journal_id": jv_id,
         }
 
@@ -582,8 +582,8 @@ class FixedAssetsService:
                     "asset_name": a["asset_name"],
                     "useful_life_months": life_m,
                     "elapsed_months_as_of": elapsed,
-                    "residual_amount_base": float(residual),
+                    "residual_amount_base": legacy_exact_number(residual),
                     "as_of_period_ym": ym,
-                    "recommended_action_ar": f"تشغيل قسط تسوية إقفال بمبلغ {float(residual):.4f} في الفترة {ym} (مدين 5205 / دائن 1202) لإغلاق فرق التقريب وحفظ أثر التدقيق.",
+                    "recommended_action_ar": f"تشغيل قسط تسوية إقفال بمبلغ {legacy_exact_number(residual):.4f} في الفترة {ym} (مدين 5205 / دائن 1202) لإغلاق فرق التقريب وحفظ أثر التدقيق.",
                 })
         return {"as_of_period_ym": ym, "count": len(flagged), "items": flagged}

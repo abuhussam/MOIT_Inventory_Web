@@ -4,7 +4,9 @@ from __future__ import annotations
 from typing import Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
+from .decimal_route import DecimalJSONRoute
+from .amounts import legacy_input_number
 
 from .assets_store import FixedAssetsService
 from .permissions import enforce_permission
@@ -21,6 +23,11 @@ class FixedAssetCreatePayload(BaseModel):
     depreciation_start_date: Optional[str] = None
     acquisition_cost_base: float
     salvage_value_base: float = 0.0
+
+    @field_validator('acquisition_cost_base','salvage_value_base',mode='before')
+    @classmethod
+    def preserve_amount(cls,value):
+        return legacy_input_number(value)
     useful_life_months: int
     post_acquisition_journal: bool = False
     credit_account_id: Optional[int] = None
@@ -36,6 +43,11 @@ class DepreciationRunPayload(BaseModel):
 class AssetDisposalPayload(BaseModel):
     disposal_date: str
     proceeds_base: float = 0.0
+
+    @field_validator('proceeds_base',mode='before')
+    @classmethod
+    def preserve_amount(cls,value):
+        return legacy_input_number(value)
     debit_account_id: Optional[int] = None
 
 
@@ -53,7 +65,7 @@ def build_assets_router(
     assets_svc: FixedAssetsService,
     get_current_session: Callable,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/assets", tags=["fixed-assets"])
+    router = APIRouter(prefix="/api/assets", tags=["fixed-assets"], route_class=DecimalJSONRoute)
 
     @router.get("")
     def api_list_assets(

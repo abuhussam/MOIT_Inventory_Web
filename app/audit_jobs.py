@@ -16,7 +16,7 @@ CLONE_NAME = re.compile(r"ERP_AUDIT_[A-Za-z0-9_]{1,64}\Z")
 
 
 class AuditJobs:
-    def __init__(self, path, clock=time.time):
+    def __init__(self, path, clock=time.time, *, binding=None):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.clock = clock
@@ -26,6 +26,18 @@ class AuditJobs:
                 state TEXT NOT NULL CHECK(state IN ('QUEUED','RUNNING','DONE','FAILED')),
                 attempts INTEGER NOT NULL DEFAULT 0, lease_until REAL, token TEXT,
                 result TEXT, created REAL NOT NULL)""")
+            db.execute("CREATE TABLE IF NOT EXISTS queue_binding (id INTEGER PRIMARY KEY CHECK(id=1), binding TEXT NOT NULL)")
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT binding FROM queue_binding WHERE id=1").fetchone()
+            if binding is not None:
+                if row is None:
+                    if db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]:
+                        raise ValueError("Existing unbound queue; use a new queue file.")
+                    db.execute("INSERT INTO queue_binding VALUES(1,?)",(binding,))
+                elif row[0] != binding:
+                    raise ValueError("Queue belongs to another SQL audit copy.")
+            elif row is not None:
+                raise ValueError("Bound queue requires its original identity.")
             db.commit()
 
     def connect(self):
@@ -52,6 +64,11 @@ class AuditJobs:
         if result["result"] is not None:
             result["result"] = json.loads(result["result"])
         return result
+
+    def list_target(self, target):
+        with closing(self.connect()) as db:
+            ids=[row[0] for row in db.execute("SELECT id FROM jobs WHERE target=? ORDER BY created,id",(target,))]
+        return [self.get(i) for i in ids]
 
     def claim(self, target, lease_seconds=900):
         if not CLONE_NAME.fullmatch(target) or not 1 <= lease_seconds <= 86400:

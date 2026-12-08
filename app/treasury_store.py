@@ -1282,12 +1282,12 @@ class TreasuryService:
                     if str(arow[0]) == "SALES":
                         cur.execute(
                             "UPDATE dbo.SalesInvoices SET PaidAmountBase = CASE WHEN PaidAmountBase - ? < 0 THEN 0 ELSE PaidAmountBase - ? END WHERE InvoiceId = ?;",
-                            (float(arow[2]), float(arow[2]), int(arow[1])),
+                            (quant(arow[2]), quant(arow[2]), int(arow[1])),
                         )
                     else:
                         cur.execute(
                             "UPDATE dbo.PurchaseInvoices SET PaidAmountBase = CASE WHEN PaidAmountBase - ? < 0 THEN 0 ELSE PaidAmountBase - ? END WHERE InvoiceId = ?;",
-                            (float(arow[2]), float(arow[2]), int(arow[1])),
+                            (quant(arow[2]), quant(arow[2]), int(arow[1])),
                         )
                 cur.execute(
                     "UPDATE dbo.InvoiceSettlementAllocations SET IsReversed = 1 WHERE VoucherId = ? AND IsReversed = 0;",

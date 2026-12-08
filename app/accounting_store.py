@@ -8,6 +8,7 @@ Manages:
   - Cost Centers (hierarchical, branch-linked, cycle-safe)
 """
 from __future__ import annotations
+from .amounts import positive_amount, legacy_exact_number
 from .posting_transaction import financial_operation
 
 import calendar
@@ -650,14 +651,14 @@ class AccountingCoreService:
     ) -> Dict[str, Any]:
         """Append-only intraday exchange rate entry with Min/Max/Deviation safety guard."""
         rdate = validate_iso_date(rate_date, "تاريخ سعر الصرف")
-        rate_val = round(float(validate_finite_number(exchange_rate, "سعر الصرف", strictly_positive=True) or 0.0), 6)
+        rate_val = positive_amount(exchange_rate, 6)
         buy_val = (
-            round(float(validate_finite_number(buy_rate, "سعر الشراء", strictly_positive=True) or 0.0), 6)
+            positive_amount(buy_rate, 6)
             if buy_rate is not None and str(buy_rate).strip() != ""
             else rate_val
         )
         sell_val = (
-            round(float(validate_finite_number(sell_rate, "سعر البيع", strictly_positive=True) or 0.0), 6)
+            positive_amount(sell_rate, 6)
             if sell_rate is not None and str(sell_rate).strip() != ""
             else rate_val
         )
@@ -834,7 +835,7 @@ class AccountingCoreService:
                     ORDER BY EffectiveAt DESC, RateId DESC""", (currency_id, cutoff))
                 row = cur.fetchone()
                 if row:
-                    return float(row[{"MID":0,"BUY":1,"SELL":2}[rtype]])
+                    return legacy_exact_number(row[{"MID":0,"BUY":1,"SELL":2}[rtype]], 6)
             raise ValueError("لا يوجد سعر صرف معتمد في تاريخ ووقت المستند.")
         rates = [
             r for r in self.list_exchange_rates(currency_id)

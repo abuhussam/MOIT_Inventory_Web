@@ -1,5 +1,4 @@
 """Independent exact, read-only reconciliation. No corrections or guessed history."""
-from decimal import Decimal
 
 # SQL Server 2014-compatible; every check returns a scalar mismatch count.
 CHECKS = {
@@ -43,6 +42,48 @@ for prefix in ("Sales", "Purchase"):
       LEFT JOIN dbo.Transactions T ON T.TransId=R.StockTransId
       WHERE R.Status=N'POSTED' AND (J.JournalId IS NULL OR T.TransId IS NULL)"""
 
+CHECKS["voucher_journal_link"] = """
+    SELECT COUNT_BIG(*) FROM dbo.TreasuryVouchers V
+    LEFT JOIN dbo.JournalHeaders J ON V.JournalId=J.JournalId
+    LEFT JOIN dbo.JournalHeaders R ON V.ReversalJournalId=R.JournalId
+    WHERE J.JournalId IS NULL OR (V.Status=N'POSTED' AND J.Status<>N'POSTED')
+       OR (V.Status=N'CANCELLED' AND (R.JournalId IS NULL OR R.Status<>N'POSTED'))
+"""
+CHECKS["settlement_voucher_consistency"] = """
+    SELECT COUNT_BIG(*) FROM dbo.InvoiceSettlementAllocations A
+    LEFT JOIN dbo.TreasuryVouchers V ON V.VoucherId=A.VoucherId
+    WHERE V.VoucherId IS NULL OR (V.Status=N'CANCELLED' AND A.IsReversed=0)
+       OR (A.InvoiceType=N'SALES' AND V.VoucherType<>N'RECEIPT')
+       OR (A.InvoiceType=N'PURCHASE' AND V.VoucherType<>N'PAYMENT')
+       OR A.CurrencyId<>V.CurrencyId
+"""
+CHECKS["voucher_allocation_exceeds_amount"] = """
+    SELECT COUNT_BIG(*) FROM (
+      SELECT V.VoucherId FROM dbo.TreasuryVouchers V JOIN dbo.InvoiceSettlementAllocations A ON V.VoucherId=A.VoucherId
+      WHERE V.Status=N'POSTED' AND A.IsReversed=0
+      GROUP BY V.VoucherId,V.AmountForeign HAVING SUM(A.AllocatedForeign)>V.AmountForeign
+    ) X
+"""
+CHECKS["asset_book_value"] = """
+    SELECT COUNT_BIG(*) FROM dbo.FixedAssets
+    WHERE NetBookValueBase<>AcquisitionCostBase-AccumulatedDeprBase
+       OR AccumulatedDeprBase<0 OR NetBookValueBase<SalvageValueBase
+"""
+CHECKS["asset_depreciation_journal_link"] = """
+    SELECT COUNT_BIG(*) FROM dbo.FixedAssetDepreciationRuns D LEFT JOIN dbo.JournalHeaders J ON D.JournalId=J.JournalId
+    WHERE J.JournalId IS NULL OR J.Status<>N'POSTED'
+"""
+CHECKS["asset_disposal_journal_link"] = """
+    SELECT COUNT_BIG(*) FROM dbo.FixedAssets A LEFT JOIN dbo.JournalHeaders J ON A.DisposalJournalId=J.JournalId
+    WHERE A.Status=N'DISPOSED' AND (J.JournalId IS NULL OR J.Status<>N'POSTED')
+"""
+for prefix,kind in (("Sales","SALES"),("Purchase","PURCHASE")):
+    CHECKS[prefix.lower()+"_allocation_invoice_link"] = f"""
+      SELECT COUNT_BIG(*) FROM dbo.InvoiceSettlementAllocations A
+      LEFT JOIN dbo.{prefix}Invoices I ON I.InvoiceId=A.InvoiceId
+      WHERE A.InvoiceType=N'{kind}' AND (I.InvoiceId IS NULL OR A.CurrencyId<>I.CurrencyId)
+    """
+
 REVIEW = {
     "purchase_return_cost_snapshot_missing": """
       SELECT COUNT_BIG(*) FROM dbo.PurchaseReturnLines L JOIN dbo.PurchaseReturns R ON R.ReturnId=L.ReturnId
@@ -50,6 +91,22 @@ REVIEW = {
     "purchase_vat_snapshot_missing": "SELECT COUNT_BIG(*) FROM dbo.PurchaseInvoiceLines WHERE VatSnapshotRecorded=0 OR VatSnapshotRecorded IS NULL",
     "sales_vat_snapshot_missing": "SELECT COUNT_BIG(*) FROM dbo.SalesInvoiceLines WHERE VatSnapshotRecorded=0 OR VatSnapshotRecorded IS NULL",
 }
+
+# PaidAmountBase may contain historical payments without an allocation trail.
+# Do not erase that residual or assume a date; expose it for documentary review.
+for prefix,kind,note in (("Sales","SALES","CREDIT_NOTE"),("Purchase","PURCHASE","DEBIT_NOTE")):
+    REVIEW[prefix.lower()+"_unexplained_payment_residual"] = f"""
+      SELECT COUNT_BIG(*) FROM dbo.{prefix}Invoices I
+      LEFT JOIN (SELECT InvoiceId,SUM(AllocatedBaseAtInvoice) Paid FROM dbo.InvoiceSettlementAllocations
+                 WHERE InvoiceType=N'{kind}' AND IsReversed=0 GROUP BY InvoiceId) A ON A.InvoiceId=I.InvoiceId
+      WHERE I.Status=N'POSTED' AND I.PaymentType=N'CREDIT' AND I.PaidAmountBase<>COALESCE(A.Paid,0)
+    """
+    REVIEW[prefix.lower()+"_negative_open_balance"] = f"""
+      SELECT COUNT_BIG(*) FROM dbo.{prefix}Invoices I
+      LEFT JOIN (SELECT OriginalInvoiceId,SUM(NetTotalBase) Total FROM dbo.{prefix}Returns
+                 WHERE Status=N'POSTED' AND RefundType=N'{note}' GROUP BY OriginalInvoiceId) R ON R.OriginalInvoiceId=I.InvoiceId
+      WHERE I.Status=N'POSTED' AND I.PaymentType=N'CREDIT' AND I.NetTotalBase-I.PaidAmountBase-COALESCE(R.Total,0)<0
+    """
 
 
 def audit_cursor(cur):
@@ -69,5 +126,5 @@ def audit_cursor(cur):
             result[name] = {"count": count, "status": severity if count else "PASS"}
     status = "DIFFERENCES" if any(r["status"]=="DIFFERENCE" for r in result.values()) else (
         "REVIEW_REQUIRED" if any(r["status"]=="REVIEW_REQUIRED" for r in result.values()) else "CHECKS_PASSED")
-    return {"status": status, "checks": result, "scope": "ledger header/lines, stock, document links, return quantities and snapshot coverage",
-            "limitations": ["complete opening/movement history required", "not full AR/AP, fixed asset, bank, or external statement certification"]}
+    return {"status": status, "checks": result, "scope": "ledger, stock, documents, returns, voucher allocations, asset book values and history coverage",
+            "limitations": ["complete opening/movement history required", "not complete party-to-GL, asset-to-GL, bank or external statement certification"]}
