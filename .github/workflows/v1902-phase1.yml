@@ -98,7 +98,7 @@ jobs:
           retention-days: 7
   invoice-dom:
     # Dedicated diagnostic: very large UI fixture; no SQL writes or production data.
-    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' }}
+    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -120,7 +120,7 @@ jobs:
           path: invoice-catalog-evidence/
           retention-days: 7
   supply-chain:
-    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' }}
+    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -150,7 +150,7 @@ jobs:
           retention-days: 14
 
   release-evidence:
-    if: ${{ always() && github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' }}
+    if: ${{ always() && (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore') }}
     needs: [regression, sql2022, browser, invoice-dom, supply-chain]
     runs-on: ubuntu-24.04
     timeout-minutes: 10

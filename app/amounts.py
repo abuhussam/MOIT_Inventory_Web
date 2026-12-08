@@ -33,6 +33,31 @@ def legacy_exact_number(value, scale=4):
     return number
 
 
+def legacy_input_number(value):
+    """Reject precision lost by coercion, before Pydantic/legacy float conversion.
+
+    Does not quantize: the existing business rules still choose the field scale.
+    JSON numbers already parsed as float cannot recover their original lexeme.
+    """
+    exact = decimal_value(value)
+    number = float(exact)
+    if not Decimal(str(number)).is_finite() or Decimal(str(number)) != exact:
+        raise ValueError("القيمة لا يمكن تمثيلها بدقة في الواجهة الرقمية الحالية.")
+    return number
+
+
+def invoice_unit_price(value):
+    exact = decimal_value(value)
+    if exact < 0:
+        raise ValueError("سعر الوحدة لا يمكن أن يكون سالباً.")
+    return legacy_exact_number(exact)
+
+
+def add_amount(a, b):
+    """Sum persisted-scale amounts without binary floating point arithmetic."""
+    return legacy_exact_number(decimal_value(a) + decimal_value(b))
+
+
 def product(a, b, scale=4):
     return legacy_exact_number(decimal_value(a) * decimal_value(b), scale)
 

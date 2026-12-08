@@ -14,7 +14,7 @@ Enforces strict accounting & inventory invariants in both SQL Server & Demo Mode
 """
 from __future__ import annotations
 from .posting_transaction import financial_operation, finish_sql_cursor
-from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value
+from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value, invoice_unit_price, add_amount
 
 import datetime as dt
 from typing import Any, Dict, List, Optional
@@ -516,16 +516,14 @@ class PurchasingService:
         for idx, ln in enumerate(raw_lines, start=1):
             iid = int(ln.get("item_id") or 0)
             uid = int(ln.get("unit_id") or 0)
-            qty = float(validate_finite_number(ln.get("quantity"), f"الكمية (السطر {idx})", strictly_positive=True) or 0.0)
-            price_f = float(validate_finite_number(ln.get("unit_price_foreign"), f"سعر الوحدة (السطر {idx})", min_val=0) or 0.0)
+            qty = stock_quantity(ln.get("quantity"))
+            price_f = invoice_unit_price(ln.get("unit_price_foreign"))
             if iid <= 0 or uid <= 0:
                 raise ValueError(f"السطر {idx}: يجب تحديد الصنف والوحدة.")
             cf = self._resolve_conversion_factor(iid, uid)
-            qty = stock_quantity(qty)
-            price_f = float(quant(price_f))
             base_qty = stock_quantity(decimal_value(qty) * decimal_value(cf))
             line_tot_f = product(qty, price_f)
-            subtotal_f = round(subtotal_f + line_tot_f, 4)
+            subtotal_f = add_amount(subtotal_f, line_tot_f)
             prepared_lines.append({
                 "line_no": idx, "item_id": iid, "unit_id": uid, "quantity": round(qty, 4),
                 "conversion_factor": round(cf, 6), "base_quantity": base_qty,
