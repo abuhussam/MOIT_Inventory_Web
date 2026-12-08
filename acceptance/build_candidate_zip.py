@@ -34,8 +34,34 @@ def main():
                   "acceptance/sql_lab.py","acceptance/run_sqlserver2014_lab.ps1","sql/029_PurchaseReturnExactCost.sql"}
         if not required<=files:
             raise RuntimeError("Required deployment files missing")
-        if z.read("app/main.py")!=run("show",sha+":app/main.py"):
-            raise RuntimeError("Source bytes differ")
+        # Compare every archived byte with the Git blob, not just a sentinel.
+        tree=run("ls-tree","-r","-z",sha).decode().rstrip("\0").split("\0")
+        entries=[]
+        for record in tree:
+            meta,name=record.split("\t",1)
+            mode,kind,oid=meta.split()
+            if kind!="blob" or mode not in ("100644","100755"):
+                raise RuntimeError("Unsupported tracked entry "+name)
+            entries.append((name,oid))
+        # Single batched Git process, avoids one subprocess per source file.
+        raw=subprocess.check_output(["git","cat-file","--batch"],input=("".join(oid+"\n" for _,oid in entries)).encode())
+        offset=0
+        manifest={}
+        for name,oid in entries:
+            end=raw.index(b"\n",offset)
+            obj,kind,size=raw[offset:end].decode().split()
+            size=int(size)
+            start=end+1
+            data=raw[start:start+size]
+            if obj!=oid or kind!="blob" or len(data)!=size or raw[start+size:start+size+1]!=b"\n":
+                raise RuntimeError("Git blob verification failed")
+            if z.read(name)!=data:
+                raise RuntimeError("Source bytes differ: "+name)
+            manifest[name]=hashlib.sha256(data).hexdigest()
+            offset=start+size+1
+        if offset!=len(raw):
+            raise RuntimeError("Unexpected git batch output")
+    (out/"package-files.json").write_text(json.dumps({"sha":sha,"files":manifest},indent=2),encoding="utf-8")
     evidence={"sha":sha,"file":target.name,"sha256":hashlib.sha256(target.read_bytes()).hexdigest(),"files":len(files),
               "status":"SOURCE_PACKAGE_VERIFIED","not":"Windows install or production certification"}
     (out/"package-evidence.json").write_text(json.dumps(evidence,indent=2),encoding="utf-8")

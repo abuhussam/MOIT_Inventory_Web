@@ -97,14 +97,14 @@ class FixedAssetsService:
                         "category_name": str(r[3]), "branch_id": int(r[4]),
                         "cost_center_id": int(r[5]) if r[5] else None,
                         "purchase_date": str(r[6]), "depreciation_start_date": str(r[7]),
-                        "acquisition_cost_base": float(r[8]), "salvage_value_base": float(r[9]),
+                        "acquisition_cost_base": legacy_exact_number(r[8]), "salvage_value_base": legacy_exact_number(r[9]),
                         "useful_life_months": int(r[10]), "depreciation_method": str(r[11]),
-                        "accumulated_depr_base": float(r[12]), "net_book_value_base": float(r[13]),
+                        "accumulated_depr_base": legacy_exact_number(r[12]), "net_book_value_base": legacy_exact_number(r[13]),
                         "status": str(r[14]), "asset_account_id": int(r[15]),
                         "accum_depr_account_id": int(r[16]), "depr_expense_account_id": int(r[17]),
                         "acquisition_journal_id": int(r[18]) if r[18] else None,
                         "disposal_date": str(r[19]) if r[19] else None,
-                        "disposal_proceeds_base": float(r[20]) if r[20] is not None else None,
+                        "disposal_proceeds_base": legacy_exact_number(r[20]) if r[20] is not None else None,
                         "disposal_journal_id": int(r[21]) if r[21] else None,
                         "notes": str(r[22] or ""),
                     })
@@ -169,8 +169,8 @@ class FixedAssetsService:
                 {
                     "run_id": int(x[0]), "asset_id": int(x[1]), "asset_code": str(x[2]),
                     "asset_name": str(x[3]), "period_ym": str(x[4]), "run_date": str(x[5]),
-                    "depr_amount_base": float(x[6]), "accum_after_base": float(x[7]),
-                    "nbv_after_base": float(x[8]), "journal_id": int(x[9]),
+                    "depr_amount_base": legacy_exact_number(x[6]), "accum_after_base": legacy_exact_number(x[7]),
+                    "nbv_after_base": legacy_exact_number(x[8]), "journal_id": int(x[9]),
                 }
                 for x in cur.fetchall()
             ]

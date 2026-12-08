@@ -449,10 +449,10 @@ class TreasuryService:
                 {
                     "allocation_id": int(r[0]), "voucher_id": int(r[1]), "invoice_type": str(r[2]),
                     "invoice_id": int(r[3]), "currency_id": int(r[4]),
-                    "invoice_rate": float(r[5]), "settlement_rate": float(r[6]),
-                    "allocated_foreign": float(r[7]), "allocated_base_at_invoice": float(r[8]),
-                    "allocated_base_at_settlement": float(r[9]),
-                    "realized_fx_diff_base": float(r[10]), "is_reversed": bool(r[11]),
+                    "invoice_rate": legacy_exact_number(r[5],6), "settlement_rate": legacy_exact_number(r[6],6),
+                    "allocated_foreign": legacy_exact_number(r[7]), "allocated_base_at_invoice": legacy_exact_number(r[8]),
+                    "allocated_base_at_settlement": legacy_exact_number(r[9]),
+                    "realized_fx_diff_base": legacy_exact_number(r[10]), "is_reversed": bool(r[11]),
                 }
                 for r in cur.fetchall()
             ]
@@ -1158,8 +1158,8 @@ class TreasuryService:
                     "bank_account_id": int(r[7]) if r[7] is not None else None,
                     "counter_account_id": int(r[8]),
                     "cost_center_id": int(r[9]) if r[9] is not None else None,
-                    "currency_id": int(r[10]), "exchange_rate": float(r[11]),
-                    "amount_foreign": float(r[12]), "amount_base": float(r[13]),
+                    "currency_id": int(r[10]), "exchange_rate": legacy_exact_number(r[11],6),
+                    "amount_foreign": legacy_exact_number(r[12]), "amount_base": legacy_exact_number(r[13]),
                     "party_name": str(r[14] or ""), "description": str(r[15]),
                     "status": str(r[16]), "journal_id": int(r[17]),
                     "reversal_journal_id": int(r[18]) if r[18] is not None else None,
@@ -1206,8 +1206,8 @@ class TreasuryService:
                 "bank_account_id": int(r[7]) if r[7] is not None else None,
                 "counter_account_id": int(r[8]),
                 "cost_center_id": int(r[9]) if r[9] is not None else None,
-                "currency_id": int(r[10]), "exchange_rate": float(r[11]),
-                "amount_foreign": float(r[12]), "amount_base": float(r[13]),
+                "currency_id": int(r[10]), "exchange_rate": legacy_exact_number(r[11],6),
+                "amount_foreign": legacy_exact_number(r[12]), "amount_base": legacy_exact_number(r[13]),
                 "party_name": str(r[14] or ""), "description": str(r[15]),
                 "status": str(r[16]), "journal_id": int(r[17]),
                 "reversal_journal_id": int(r[18]) if r[18] is not None else None,
@@ -1358,7 +1358,7 @@ class TreasuryService:
                     "bank_name": str(r[4] or ""), "bank_account_id": int(r[5]) if r[5] is not None else None,
                     "issue_date": str(r[6]), "due_date": str(r[7]), "party_name": str(r[8] or ""),
                     "counter_account_id": int(r[9]), "branch_id": int(r[10]), "currency_id": int(r[11]),
-                    "exchange_rate": float(r[12]), "amount_foreign": float(r[13]), "amount_base": float(r[14]),
+                    "exchange_rate": legacy_exact_number(r[12],6), "amount_foreign": legacy_exact_number(r[13]), "amount_base": legacy_exact_number(r[14]),
                     "status": str(r[15]), "clearing_journal_id": int(r[16]) if r[16] is not None else None,
                     "status_notes": str(r[17] or ""),
                 }

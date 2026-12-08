@@ -9,7 +9,19 @@ Produces audited IFRS-aligned financial statements directly from POSTED/REVERSED
 """
 from __future__ import annotations
 from functools import lru_cache
-from .amounts import decimal_value, quant
+from .amounts import decimal_value, quant, legacy_exact_number
+from decimal import Decimal
+
+
+def _numeric_report(value):
+    """Keep numeric response compatibility, reject lossy totals at serialization."""
+    if isinstance(value, Decimal):
+        return legacy_exact_number(value)
+    if isinstance(value, dict):
+        return {k:_numeric_report(v) for k,v in value.items()}
+    if isinstance(value, list):
+        return [_numeric_report(v) for v in value]
+    return value
 
 import datetime as dt
 import io
@@ -66,8 +78,8 @@ class FinancialReportsService:
                 out.append({
                     "journal_date": h["journal_date"],
                     "account_id": int(ln["account_id"]),
-                    "debit_base": float(ln["debit_base"]),
-                    "credit_base": float(ln["credit_base"]),
+                    "debit_base": decimal_value(ln["debit_base"]),
+                    "credit_base": decimal_value(ln["credit_base"]),
                 })
             return out
 
@@ -76,17 +88,18 @@ class FinancialReportsService:
             cur = conn.cursor()
             cur.execute(
                 """
-                SELECT CONVERT(NVARCHAR(10), H.JournalDate, 23), L.AccountId, L.DebitBase, L.CreditBase
+                SELECT CONVERT(NVARCHAR(10), H.JournalDate, 23), L.AccountId, SUM(L.DebitBase), SUM(L.CreditBase)
                 FROM dbo.JournalLines L
                 INNER JOIN dbo.JournalHeaders H ON H.JournalId = L.JournalId
                 WHERE H.Status IN (N'POSTED', N'REVERSED')
                   AND (? IS NULL OR H.BranchId = ?)
-                  AND (? IS NULL OR L.CostCenterId = ?);
+                  AND (? IS NULL OR L.CostCenterId = ?)
+                GROUP BY H.JournalDate,L.AccountId;
                 """,
                 (branch_id, branch_id, cost_center_id, cost_center_id),
             )
             return [
-                {"journal_date": str(r[0]), "account_id": int(r[1]), "debit_base": float(r[2]), "credit_base": float(r[3])}
+                {"journal_date": str(r[0]), "account_id": int(r[1]), "debit_base": decimal_value(r[2]), "credit_base": decimal_value(r[3])}
                 for r in cur.fetchall()
             ]
 
@@ -106,8 +119,8 @@ class FinancialReportsService:
         accts = [a for a in self.acct.list_accounts(include_inactive=True) if a["is_posting"]]
         lines = self._fetch_posted_lines(branch_id, cost_center_id)
 
-        agg: Dict[int, Dict[str, float]] = {
-            int(a["account_id"]): {"op_dr": 0.0, "op_cr": 0.0, "per_dr": 0.0, "per_cr": 0.0}
+        agg: Dict[int, Dict[str, Decimal]] = {
+            int(a["account_id"]): {"op_dr": Decimal(0), "op_cr": Decimal(0), "per_dr": Decimal(0), "per_cr": Decimal(0)}
             for a in accts
         }
         for ln in lines:
@@ -116,35 +129,35 @@ class FinancialReportsService:
                 continue
             jd = ln["journal_date"]
             if jd < df:
-                agg[aid]["op_dr"] = round(agg[aid]["op_dr"] + ln["debit_base"], 4)
-                agg[aid]["op_cr"] = round(agg[aid]["op_cr"] + ln["credit_base"], 4)
+                agg[aid]["op_dr"] = (agg[aid]["op_dr"] + ln["debit_base"])
+                agg[aid]["op_cr"] = (agg[aid]["op_cr"] + ln["credit_base"])
             elif jd <= dt_to:
-                agg[aid]["per_dr"] = round(agg[aid]["per_dr"] + ln["debit_base"], 4)
-                agg[aid]["per_cr"] = round(agg[aid]["per_cr"] + ln["credit_base"], 4)
+                agg[aid]["per_dr"] = (agg[aid]["per_dr"] + ln["debit_base"])
+                agg[aid]["per_cr"] = (agg[aid]["per_cr"] + ln["credit_base"])
 
         rows = []
-        tot_op_dr = tot_op_cr = tot_per_dr = tot_per_cr = tot_cl_dr = tot_cl_cr = 0.0
+        tot_op_dr = tot_op_cr = tot_per_dr = tot_per_cr = tot_cl_dr = tot_cl_cr = Decimal(0)
 
         for a in sorted(accts, key=lambda x: x["account_code"]):
             st = agg[int(a["account_id"])]
-            op_net = round(st["op_dr"] - st["op_cr"], 4)
-            op_dr = op_net if op_net > 0 else 0.0
-            op_cr = abs(op_net) if op_net < 0 else 0.0
+            op_net = (st["op_dr"] - st["op_cr"])
+            op_dr = op_net if op_net > 0 else Decimal(0)
+            op_cr = abs(op_net) if op_net < 0 else Decimal(0)
             per_dr = st["per_dr"]
             per_cr = st["per_cr"]
-            cl_net = round((op_dr + per_dr) - (op_cr + per_cr), 4)
-            cl_dr = cl_net if cl_net > 0 else 0.0
-            cl_cr = abs(cl_net) if cl_net < 0 else 0.0
+            cl_net = ((op_dr + per_dr) - (op_cr + per_cr))
+            cl_dr = cl_net if cl_net > 0 else Decimal(0)
+            cl_cr = abs(cl_net) if cl_net < 0 else Decimal(0)
 
             if hide_zero and op_dr == 0 and op_cr == 0 and per_dr == 0 and per_cr == 0:
                 continue
 
-            tot_op_dr = round(tot_op_dr + op_dr, 4)
-            tot_op_cr = round(tot_op_cr + op_cr, 4)
-            tot_per_dr = round(tot_per_dr + per_dr, 4)
-            tot_per_cr = round(tot_per_cr + per_cr, 4)
-            tot_cl_dr = round(tot_cl_dr + cl_dr, 4)
-            tot_cl_cr = round(tot_cl_cr + cl_cr, 4)
+            tot_op_dr = (tot_op_dr + op_dr)
+            tot_op_cr = (tot_op_cr + op_cr)
+            tot_per_dr = (tot_per_dr + per_dr)
+            tot_per_cr = (tot_per_cr + per_cr)
+            tot_cl_dr = (tot_cl_dr + cl_dr)
+            tot_cl_cr = (tot_cl_cr + cl_cr)
 
             rows.append({
                 "account_id": a["account_id"],
@@ -160,7 +173,7 @@ class FinancialReportsService:
                 "closing_credit": cl_cr,
             })
 
-        return {
+        return _numeric_report({
             "date_from": df,
             "date_to": dt_to,
             "rows": rows,
@@ -173,7 +186,7 @@ class FinancialReportsService:
                 "closing_credit": tot_cl_cr,
             },
             "is_balanced": quant(tot_cl_dr) == quant(tot_cl_cr) and quant(tot_per_dr) == quant(tot_per_cr),
-        }
+        })
 
     # ---------------- 2. INCOME STATEMENT (قائمة الدخل / الأرباح والخسائر) ----------------
     def get_income_statement(
@@ -192,7 +205,7 @@ class FinancialReportsService:
         settings = self.gl.get_settings()
         cogs_id = int(settings.get("COGS") or 0)
 
-        bal: Dict[int, float] = {}
+        bal: Dict[int, Decimal] = {}
         for ln in lines:
             if not (df <= ln["journal_date"] <= dt_to):
                 continue
@@ -201,13 +214,13 @@ class FinancialReportsService:
             if not acc or acc["root_type"] not in ("REVENUE", "EXPENSE"):
                 continue
             delta = (ln["credit_base"] - ln["debit_base"]) if acc["root_type"] == "REVENUE" else (ln["debit_base"] - ln["credit_base"])
-            bal[aid] = round(bal.get(aid, 0.0) + delta, 4)
+            bal[aid] = (bal.get(aid, Decimal(0)) + delta)
 
         revenues = []
         cogs_rows = []
         expenses = []
         for aid, amt in sorted(bal.items(), key=lambda kv: accts[kv[0]]["account_code"]):
-            if abs(amt) < 0.0001:
+            if abs(amt) < Decimal("0.0001"):
                 continue
             acc = accts[aid]
             item = {"account_id": aid, "account_code": acc["account_code"], "account_name": acc["account_name"], "amount_base": amt}
@@ -218,13 +231,13 @@ class FinancialReportsService:
             else:
                 expenses.append(item)
 
-        total_rev = round(sum(x["amount_base"] for x in revenues), 4)
-        total_cogs = round(sum(x["amount_base"] for x in cogs_rows), 4)
-        gross_profit = round(total_rev - total_cogs, 4)
-        total_opex = round(sum(x["amount_base"] for x in expenses), 4)
-        net_income = round(gross_profit - total_opex, 4)
+        total_rev = (sum((x["amount_base"] for x in revenues), Decimal(0)))
+        total_cogs = (sum((x["amount_base"] for x in cogs_rows), Decimal(0)))
+        gross_profit = (total_rev - total_cogs)
+        total_opex = (sum((x["amount_base"] for x in expenses), Decimal(0)))
+        net_income = (gross_profit - total_opex)
 
-        return {
+        return _numeric_report({
             "date_from": df,
             "date_to": dt_to,
             "revenues": revenues,
@@ -235,7 +248,7 @@ class FinancialReportsService:
             "gross_profit": gross_profit,
             "total_operating_expenses": total_opex,
             "net_income": net_income,
-        }
+        })
 
     # ---------------- 3. BALANCE SHEET (الميزانية العمومية) ----------------
     def get_balance_sheet(self, as_of_date: str, branch_id: Optional[int] = None) -> Dict[str, Any]:
@@ -243,8 +256,8 @@ class FinancialReportsService:
         accts = {int(a["account_id"]): a for a in self.acct.list_accounts(include_inactive=True) if a["is_posting"]}
         lines = self._fetch_posted_lines(branch_id, None)
 
-        bal: Dict[int, float] = {}
-        unclosed_net_income = 0.0
+        bal: Dict[int, Decimal] = {}
+        unclosed_net_income = Decimal(0)
         for ln in lines:
             if ln["journal_date"] > as_of:
                 continue
@@ -254,19 +267,19 @@ class FinancialReportsService:
                 continue
             rt = acc["root_type"]
             if rt == "ASSET":
-                bal[aid] = round(bal.get(aid, 0.0) + ln["debit_base"] - ln["credit_base"], 4)
+                bal[aid] = (bal.get(aid, Decimal(0)) + ln["debit_base"] - ln["credit_base"])
             elif rt in ("LIABILITY", "EQUITY"):
-                bal[aid] = round(bal.get(aid, 0.0) + ln["credit_base"] - ln["debit_base"], 4)
+                bal[aid] = (bal.get(aid, Decimal(0)) + ln["credit_base"] - ln["debit_base"])
             elif rt == "REVENUE":
-                unclosed_net_income = round(unclosed_net_income + ln["credit_base"] - ln["debit_base"], 4)
+                unclosed_net_income = (unclosed_net_income + ln["credit_base"] - ln["debit_base"])
             elif rt == "EXPENSE":
-                unclosed_net_income = round(unclosed_net_income - (ln["debit_base"] - ln["credit_base"]), 4)
+                unclosed_net_income = (unclosed_net_income - (ln["debit_base"] - ln["credit_base"]))
 
         assets = []
         liabilities = []
         equity = []
         for aid, amt in sorted(bal.items(), key=lambda kv: accts[kv[0]]["account_code"]):
-            if abs(amt) < 0.0001:
+            if abs(amt) < Decimal("0.0001"):
                 continue
             acc = accts[aid]
             item = {"account_id": aid, "account_code": acc["account_code"], "account_name": acc["account_name"], "amount_base": amt}
@@ -277,7 +290,7 @@ class FinancialReportsService:
             elif acc["root_type"] == "EQUITY":
                 equity.append(item)
 
-        if abs(unclosed_net_income) >= 0.0001:
+        if abs(unclosed_net_income) >= Decimal("0.0001"):
             equity.append({
                 "account_id": 0,
                 "account_code": "PNL-CUR",
@@ -285,12 +298,12 @@ class FinancialReportsService:
                 "amount_base": unclosed_net_income,
             })
 
-        tot_assets = round(sum(x["amount_base"] for x in assets), 4)
-        tot_liab = round(sum(x["amount_base"] for x in liabilities), 4)
-        tot_eq = round(sum(x["amount_base"] for x in equity), 4)
-        tot_liab_eq = round(tot_liab + tot_eq, 4)
+        tot_assets = (sum((x["amount_base"] for x in assets), Decimal(0)))
+        tot_liab = (sum((x["amount_base"] for x in liabilities), Decimal(0)))
+        tot_eq = (sum((x["amount_base"] for x in equity), Decimal(0)))
+        tot_liab_eq = (tot_liab + tot_eq)
 
-        return {
+        return _numeric_report({
             "as_of_date": as_of,
             "assets": assets,
             "liabilities": liabilities,
@@ -301,7 +314,7 @@ class FinancialReportsService:
             "unclosed_net_income": unclosed_net_income,
             "total_liabilities_and_equity": tot_liab_eq,
             "is_balanced": quant(tot_assets) == quant(tot_liab_eq),
-        }
+        })
 
     # ---------------- 4. AR / AP AGING REPORT (أعمار ذمم العملاء والموردين) ----------------
     def _aging_invoices(self, sales, cutoff):
@@ -425,12 +438,12 @@ class FinancialReportsService:
 
         rows = sorted(parties.values(), key=lambda x: x["total"], reverse=True)
         totals = {
-            k: float(quant(sum(decimal_value(r[k]) for r in rows)))
+            k: legacy_exact_number(sum((decimal_value(r[k]) for r in rows), Decimal(0)))
             for k in ("current", "d1_30", "d31_60", "d61_90", "d90_plus", "total")
         }
         for row in rows:
             for key in totals:
-                row[key] = float(row[key])
+                row[key] = legacy_exact_number(row[key])
         return {"party_type": pt, "as_of_date": as_of_str, "rows": rows, "totals": totals}
 
     # ---------------- 5. RTL EXCEL EXPORT ----------------
