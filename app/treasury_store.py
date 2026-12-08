@@ -10,7 +10,7 @@ Enforces strict accounting invariants in both SQL Server & Demo Mode:
 """
 from __future__ import annotations
 from .posting_transaction import financial_operation
-from .amounts import quant, product, stock_quantity, decimal_value
+from .amounts import quant, product, stock_quantity, decimal_value, positive_amount, legacy_exact_number, legacy_input_number, add_amount
 
 import datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
@@ -618,7 +618,7 @@ class TreasuryService:
         if not desc:
             raise ValueError("البيان العام للسند إلزامي.")
         party = str(data.get("party_name") or "").strip()[:200]
-        amt_f = float(validate_finite_number(data.get("amount_foreign"), "المبلغ", strictly_positive=True) or 0.0)
+        amt_f = positive_amount(data.get("amount_foreign"))
         counter_acc_id = int(data.get("counter_account_id") or 0)
         if counter_acc_id <= 0:
             raise ValueError("يجب اختيار الحساب المقابل.")
@@ -638,13 +638,13 @@ class TreasuryService:
         else:
             raw_rate = data.get("exchange_rate")
             if raw_rate not in (None, "", 0):
-                rate = float(validate_finite_number(raw_rate, "سعر الصرف", strictly_positive=True) or 1.0)
+                rate = positive_amount(raw_rate, 6)
             else:
                 rate = self.acct.get_effective_rate(cur_id, vdate)
-        amt_f, rate = float(quant(amt_f)), float(quant(rate, 6))
+        amt_f, rate = positive_amount(amt_f), positive_amount(rate, 6)
         if amt_f <= 0 or rate <= 0 or product(amt_f, rate) <= 0:
             raise ValueError("قيمة السند بعد التقريب يجب أن تكون موجبة.")
-        amt_b = float((Decimal(str(amt_f)) * Decimal(str(rate))).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+        amt_b = product(amt_f, rate)
 
         # Resolve Branch & Treasury Account
         branches = self.acct.list_branches()
@@ -730,17 +730,17 @@ class TreasuryService:
                     raise ValueError("الطرف أو حساب الفاتورة لا يطابق السند.")
                 if vdate < inv["invoice_date"]:
                     raise ValueError("تاريخ السند يسبق تاريخ الفاتورة.")
-                af = round(float(validate_finite_number(a.get("allocated_foreign"), f"مبلغ التسوية (السطر {a_idx})", strictly_positive=True) or 0.0), 4)
+                af = legacy_exact_number(round(legacy_input_number(a.get("allocated_foreign")), 4))
                 if af <= 0 or decimal_value(af) > decimal_value(inv["remaining_foreign"]):
                     raise ValueError(
                         f"مبلغ تسوية الفاتورة {inv['invoice_no']} ({af:,.4f}) يتجاوز المتبقي المفتوح ({float(inv['remaining_foreign']):,.4f})."
                     )
                 inv_rate = float(inv["invoice_rate"])
-                base_at_inv = float((Decimal(str(af)) * Decimal(str(inv_rate))).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
-                base_at_set = float((Decimal(str(af)) * Decimal(str(rate))).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
-                fx_diff = float((Decimal(str(base_at_set)) - Decimal(str(base_at_inv))).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)) if vtype == "RECEIPT" else float((Decimal(str(base_at_inv)) - Decimal(str(base_at_set))).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
-                total_alloc_f = round(total_alloc_f + af, 4)
-                total_fx_diff = round(total_fx_diff + fx_diff, 4)
+                base_at_inv = product(af, inv_rate)
+                base_at_set = product(af, rate)
+                fx_diff = legacy_exact_number(decimal_value(base_at_set) - decimal_value(base_at_inv)) if vtype == "RECEIPT" else legacy_exact_number(decimal_value(base_at_inv) - decimal_value(base_at_set))
+                total_alloc_f = add_amount(total_alloc_f, af)
+                total_fx_diff = add_amount(total_fx_diff, fx_diff)
                 prepared_allocs.append({
                     "invoice_type": expected_inv_type,
                     "invoice_id": iid,

@@ -4,7 +4,9 @@ from __future__ import annotations
 from typing import Callable, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from .amounts import legacy_input_number
 
 from .permissions import enforce_permission
 from .posting_transaction import PostingConflict
@@ -37,8 +39,18 @@ class VoucherAllocationPayload(BaseModel):
     invoice_id: int
     allocated_foreign: float
 
+    @field_validator("allocated_foreign", mode="before")
+    @classmethod
+    def preserve_numeric_input(cls, value):
+        return legacy_input_number(value)
+
 
 class VoucherCreatePayload(BaseModel):
+    @field_validator("exchange_rate", "amount_foreign", mode="before")
+    @classmethod
+    def preserve_numeric_input(cls, value):
+        return None if value is None else legacy_input_number(value)
+
     party_id: Optional[int] = None
     request_id: Optional[str] = Field(None, max_length=36)
     voucher_type: str

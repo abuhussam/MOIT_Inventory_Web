@@ -58,6 +58,26 @@ def add_amount(a, b):
     return legacy_exact_number(decimal_value(a) + decimal_value(b))
 
 
+def positive_amount(value, scale=4):
+    """Validate the original value and enforce the existing persisted scale."""
+    exact = decimal_value(value)
+    if exact <= 0:
+        raise ValueError("المبلغ أو الكمية يجب أن تكون أكبر من صفر.")
+    result = legacy_exact_number(exact, scale)
+    if result <= 0:
+        raise ValueError("المبلغ أو الكمية يساوي صفراً بعد التقريب.")
+    return result
+
+
+def remaining_return_amounts(original_tax, original_vat, posted_tax, posted_vat):
+    """Use actual posted snapshots, not estimated prior proportional amounts."""
+    tax = quant(decimal_value(original_tax) - decimal_value(posted_tax))
+    vat = quant(decimal_value(original_vat) - decimal_value(posted_vat))
+    if tax < 0 or vat < 0:
+        raise ValueError("مبالغ المرتجعات السابقة تتجاوز الأصل؛ يلزم تدقيق المستند.")
+    return tax, vat, quant(tax + vat)
+
+
 def product(a, b, scale=4):
     return legacy_exact_number(decimal_value(a) * decimal_value(b), scale)
 

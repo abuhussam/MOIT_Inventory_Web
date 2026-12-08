@@ -653,17 +653,33 @@ class OperationsService:
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
             cur = conn.cursor()
+            # Bounded set reads under the existing transaction/isolation.
+            # Retain original line-order validation and error semantics.
+            item_ids = sorted({int(ln["item_id"]) for ln in lines})
+            unit_ids = sorted({int(ln["unit_id"]) for ln in lines})
+            items, units = {}, set()
+            try:
+                for start in range(0, len(item_ids), 500):
+                    ids = item_ids[start:start + 500]
+                    marks = ",".join("?" for _ in ids)
+                    cur.execute(f"SELECT ItemId, ItemName, IsActive FROM dbo.Items WHERE ItemId IN ({marks});", tuple(ids))
+                    items.update({int(row[0]): (row[1], bool(row[2])) for row in cur.fetchall()})
+                for start in range(0, len(unit_ids), 500):
+                    ids = unit_ids[start:start + 500]
+                    marks = ",".join("?" for _ in ids)
+                    cur.execute(f"SELECT UnitId FROM dbo.Units WHERE UnitId IN ({marks});", tuple(ids))
+                    units.update(int(row[0]) for row in cur.fetchall())
+            finally:
+                cur.close()
             for ln in lines:
                 iid = int(ln["item_id"])
                 uid = int(ln["unit_id"])
-                cur.execute("SELECT ItemName, IsActive FROM dbo.Items WHERE ItemId = ?;", (iid,))
-                irow = cur.fetchone()
+                irow = items.get(iid)
                 if not irow:
                     raise ValueError(f"الصنف رقم {iid} غير موجود في دليل الأصناف.")
-                if not bool(irow[1]):
+                if not irow[1]:
                     raise ValueError(f"الصنف ({irow[0]}) موقوف ولا يمكن استخدامه في حركات جديدة.")
-                cur.execute("SELECT COUNT(1) FROM dbo.Units WHERE UnitId = ?;", (uid,))
-                if int(cur.fetchone()[0]) == 0:
+                if uid not in units:
                     raise ValueError(f"وحدة القياس رقم {uid} غير موجودة.")
 
     @financial_operation

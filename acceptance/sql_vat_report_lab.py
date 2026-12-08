@@ -80,6 +80,28 @@ def exercise(app, password):
                 for tbl,inv,values in [('Sales',sale,(400,200,100)),('Purchase',purchase,(200,100,50))]:
                     rows=cur.execute(f'SELECT VatTreatment,LineTaxableBase,VatSnapshotRecorded FROM dbo.{tbl}InvoiceLines WHERE InvoiceId=? ORDER BY [LineNo]',inv['invoice_id']).fetchall()
                     assert [(r[0],Decimal(str(r[1])),bool(r[2])) for r in rows]==[(t,Decimal(v),True) for t,v in zip(('STANDARD','ZERO_RATED','EXEMPT'),values)]
+        # Three separate partial returns; rounding cumulative prior quantity
+        # is NOT equivalent to summing actual posted tax snapshots.
+        fraction_line = dict(item_id=items[0],unit_id=unit,quantity=3,unit_price_foreign='1.1111',vat_treatment='STANDARD')
+        p3=post('/api/purchasing/invoices',request_id=str(uuid4()),supplier_id=sup,lines=[fraction_line],**shared)['invoice']
+        s3=post('/api/sales/invoices',request_id=str(uuid4()),customer_id=cus,cost_center_id=cc,lines=[dict(fraction_line,unit_price_foreign='2.1111')],**shared)['invoice']
+        for kind,invoice in [('sales',s3),('purchases',p3)]:
+            returns=[]
+            for i in range(3):
+                body=dict(request_id=str(uuid4()),original_invoice_id=invoice['invoice_id'],return_date=today,
+                          refund_type='CREDIT_NOTE' if kind=='sales' else 'DEBIT_NOTE',
+                          reason='three part exact VAT remainder',lines=[dict(original_line_id=invoice['lines'][0]['line_id'],quantity=1)])
+                result=post('/api/returns/'+kind,**body)['item']
+                if i==0:
+                    replay=post('/api/returns/'+kind,**body)['item']
+                    assert replay['return_id']==result['return_id']
+                    changed=dict(body,reason='changed replay')
+                    assert c.post('/api/returns/'+kind,json=changed).status_code==409
+                returns.append(result)
+            for field in ('taxable_base','vat_amount_base','net_total_base'):
+                amount(sum(Decimal(str(r[field])) for r in returns),invoice[field])
+        report((200,100,50),(100,50,25),(30,15))
+        print('PASS exact three-part tax and net remainder, idempotent return replay and unchanged VAT/GL totals',flush=True)
         # Simulate a historical missing marker without altering original amounts.
         if demo:
             for l in app.state.store.purchase_invoice_lines:
