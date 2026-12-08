@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 from .amounts import stock_quantity, exact_stock_input
 
 from .ops_store import OperationsService
+from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission, has_permission
 from .security import build_content_disposition
 from .posting_transaction import PostingConflict, committed_request
@@ -102,7 +103,7 @@ def _map_err(exc: Exception) -> HTTPException:
 
 
 def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) -> APIRouter:
-    router = APIRouter(prefix="/api/ops", tags=["Operations"])
+    router = APIRouter(prefix="/api/ops", tags=["Operations"], route_class=DecimalJSONRoute)
 
     @router.get("/lookups")
     def api_ops_lookups(session=Depends(get_current_session)):

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .amounts import legacy_input_number
 
+from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission
 from .posting_transaction import PostingConflict
 from .policies_store import PolicyDisabledError
@@ -105,7 +106,7 @@ def build_treasury_router(
     get_current_session: Callable,
     policies_svc=None,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/treasury", tags=["treasury"])
+    router = APIRouter(prefix="/api/treasury", tags=["treasury"], route_class=DecimalJSONRoute)
 
     @router.get("/summary")
     def api_treasury_summary(session=Depends(get_current_session)):

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .amounts import legacy_input_number
 
+from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission
 from .posting_transaction import PostingConflict
 from .purchasing_store import PurchasingService
@@ -106,7 +107,7 @@ def build_purchasing_router(
     purchasing_svc: PurchasingService,
     get_current_session: Callable,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/purchasing", tags=["purchasing"])
+    router = APIRouter(prefix="/api/purchasing", tags=["purchasing"], route_class=DecimalJSONRoute)
 
     # ---------- SUPPLIERS ----------
     @router.get("/suppliers")

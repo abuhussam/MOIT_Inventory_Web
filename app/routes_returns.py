@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from .amounts import legacy_input_number
 from .posting_transaction import PostingConflict, committed_request
 
+from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission
 from .policies_store import PolicyDisabledError
 from .returns_store import PartialReturnsService
@@ -67,7 +68,7 @@ def build_returns_router(
     returns_svc: PartialReturnsService,
     get_current_session: Callable,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/returns", tags=["partial-returns"])
+    router = APIRouter(prefix="/api/returns", tags=["partial-returns"], route_class=DecimalJSONRoute)
 
     @router.get("/sales")
     def api_list_sales_returns(

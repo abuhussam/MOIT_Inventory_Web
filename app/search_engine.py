@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 import time
+from copy import deepcopy
+from threading import RLock
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 from .archive_acl import ArchiveACL
 
@@ -53,19 +55,34 @@ class InvertedPrefixIndex:
 
     def __init__(self, ttl_seconds: float = 30.0):
         self.ttl_seconds = ttl_seconds
+        self._lock = RLock()
+        self._generation = 0
         self._built_at: float = 0.0
         self._records: List[Dict[str, Any]] = []
         self._norm_blobs: List[str] = []
         self._postings: Dict[str, Set[int]] = {}
 
     def invalidate(self) -> None:
-        self._built_at = 0.0
+        with self._lock:
+            self._generation += 1
+            self._built_at = 0.0
 
     def is_stale(self) -> bool:
-        return self._built_at <= 0.0 or (time.monotonic() - self._built_at) > self.ttl_seconds
+        with self._lock:
+            return self._built_at <= 0.0 or (time.monotonic() - self._built_at) > self.ttl_seconds
+
+    def ensure(self, loader, text_fn):
+        """One refresh per scope; an invalidation cannot be lost during loading."""
+        with self._lock:
+            if self.is_stale():
+                self.rebuild(loader(), text_fn)
 
     def rebuild(self, records: Iterable[Dict[str, Any]], text_fn: Callable[[Dict[str, Any]], str]) -> None:
-        recs = list(records)
+        with self._lock:
+            self._rebuild(records, text_fn)
+
+    def _rebuild(self, records, text_fn):
+        recs = deepcopy(list(records))
         blobs: List[str] = []
         postings: Dict[str, Set[int]] = {}
         for idx, rec in enumerate(recs):
@@ -83,6 +100,10 @@ class InvertedPrefixIndex:
         self._built_at = time.monotonic()
 
     def search(self, query: str, limit: int = 25) -> List[Dict[str, Any]]:
+        with self._lock:
+            return deepcopy(self._search(query, limit))
+
+    def _search(self, query: str, limit: int):
         q_norm = normalize_arabic(query)
         if not q_norm:
             return self._records[:limit]
@@ -133,21 +154,18 @@ class TurboSearchService:
             idx.invalidate()
 
     def _ensure_index(self, scope: str, can_view_secret: bool = False) -> InvertedPrefixIndex:
+        if scope == "archive":
+            raise ValueError("Archive search requires a principal-specific index.")
         idx = self.indexes[scope]
-        if not idx.is_stale():
-            return idx
         if scope == "items":
-            rows = self.master_svc.list_items(include_inactive=False)
-            idx.rebuild(rows, lambda r: f"{r.get('item_code','')} {r.get('item_name','')} {r.get('category_path','')} {r.get('unit_name','')}")
+            idx.ensure(lambda: self.master_svc.list_items(include_inactive=False),
+                       lambda r: f"{r.get('item_code','')} {r.get('item_name','')} {r.get('category_path','')} {r.get('unit_name','')}")
         elif scope == "transactions":
-            rows = self.ops_svc.list_transactions(include_cancelled=True, limit=1500)
-            idx.rebuild(rows, lambda r: f"{r.get('trans_no','')} {r.get('trans_type_ar','')} {r.get('from_store','')} {r.get('to_store','')} {r.get('ordered_by','')} {r.get('notes','')}")
-        elif scope == "archive":
-            rows = self.archive_svc.list_documents(can_view_secret=True)
-            idx.rebuild(rows, lambda r: f"{r.get('document_no','')} {r.get('title','')} {r.get('document_type','')} {r.get('entity_name','')} {r.get('folder_path','')}")
+            idx.ensure(lambda: self.ops_svc.list_transactions(include_cancelled=True, limit=1500),
+                       lambda r: f"{r.get('trans_no','')} {r.get('trans_type_ar','')} {r.get('from_store','')} {r.get('to_store','')} {r.get('ordered_by','')} {r.get('notes','')}")
         elif scope == "vehicles":
-            rows = self.master_svc.list_vehicles()
-            idx.rebuild(rows, lambda r: f"{r.get('unique_no','')} {r.get('plate_no','')} {r.get('vehicle_type','')} {r.get('model','')}")
+            idx.ensure(self.master_svc.list_vehicles,
+                       lambda r: f"{r.get('unique_no','')} {r.get('plate_no','')} {r.get('vehicle_type','')} {r.get('model','')}")
         return idx
 
     def instant_search(
