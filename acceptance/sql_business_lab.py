@@ -437,6 +437,12 @@ class BusinessCycle:
                 WHERE COALESCE(E.Qty,0)<>COALESCE(B.Quantity,0)
             """)
             self.ev.equal('independent all store/item stock movements versus balances',differences,[])
+            from app.reconciliation import audit_cursor
+            with self.store._connect() as connection:
+                audit=audit_cursor(connection.cursor())
+            self.ev.data['independent_reconciliation']=audit
+            self.ev.equal('independent reconciliation no differences',
+                          [k for k,v in audit['checks'].items() if v['status']=='DIFFERENCE'],[])
             # Same-run exact equivalence of batch reference lookup to existing path.
             sample_ids=[self.i1,self.i2,bulk_item]
             reference={i:master.list_item_units(i) for i in sample_ids}

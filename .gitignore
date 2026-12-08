@@ -16,3 +16,7 @@ venv/
 *.login.sqlite3
 *.login.sqlite3-*
 /backups/
+
+/audit-jobs/
+/package-work/
+/release-package/

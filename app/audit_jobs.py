@@ -1,0 +1,99 @@
+"""Durable local queue for repeatable read-only reconciliation jobs.
+
+No automatic financial posting, backup, restore, or retry of side effects.
+SQLite is a separate operational job ledger, not the accounting database.
+"""
+import json
+import re
+import sqlite3
+import time
+from pathlib import Path
+from uuid import uuid4
+from contextlib import closing
+
+MAX_ATTEMPTS = 3
+CLONE_NAME = re.compile(r"ERP_AUDIT_[A-Za-z0-9_]{1,64}\Z")
+
+
+class AuditJobs:
+    def __init__(self, path, clock=time.time):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.clock = clock
+        with closing(self.connect()) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS jobs(
+                id TEXT PRIMARY KEY, target TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('QUEUED','RUNNING','DONE','FAILED')),
+                attempts INTEGER NOT NULL DEFAULT 0, lease_until REAL, token TEXT,
+                result TEXT, created REAL NOT NULL)""")
+            db.commit()
+
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA synchronous=FULL")
+        return db
+
+    def enqueue(self, target):
+        if not CLONE_NAME.fullmatch(target):
+            raise ValueError("Use an isolated ERP_AUDIT_* read-only clone.")
+        job_id = str(uuid4())
+        with closing(self.connect()) as db, db:
+            db.execute("INSERT INTO jobs(id,target,state,created) VALUES (?,?,'QUEUED',?)",
+                       (job_id,target,self.clock()))
+        return job_id
+
+    def get(self, job_id):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT id,target,state,attempts,result FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if row is None:
+            raise KeyError(job_id)
+        result = dict(row)
+        if result["result"] is not None:
+            result["result"] = json.loads(result["result"])
+        return result
+
+    def claim(self, target, lease_seconds=900):
+        if not CLONE_NAME.fullmatch(target) or not 1 <= lease_seconds <= 86400:
+            raise ValueError("Invalid job target or lease.")
+        now = self.clock()
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""UPDATE jobs SET state='FAILED',token=NULL,lease_until=NULL,result=?
+                          WHERE target=? AND state='RUNNING' AND lease_until<=? AND attempts>=?""",
+                       (json.dumps({"status":"FAILED","reason":"lease expired; attempts exhausted"}),target,now,MAX_ATTEMPTS))
+            row = db.execute("""SELECT id FROM jobs WHERE target=? AND attempts<? AND
+                (state='QUEUED' OR (state='RUNNING' AND lease_until<=?)) ORDER BY created,id LIMIT 1""",
+                (target,MAX_ATTEMPTS,now)).fetchone()
+            if row is None:
+                return None
+            token = str(uuid4())
+            db.execute("UPDATE jobs SET state='RUNNING',attempts=attempts+1,token=?,lease_until=? WHERE id=?",
+                       (token,now+lease_seconds,row["id"]))
+            return row["id"],token
+
+    def finish(self, job_id, token, result, *, failed=False):
+        # Fencing prevents expired or superseded workers from publishing results.
+        now = self.clock()
+        encoded = json.dumps(result,ensure_ascii=False,allow_nan=False)
+        with closing(self.connect()) as db, db:
+            cur = db.execute("""UPDATE jobs SET
+                state=CASE WHEN ?=0 THEN 'DONE' WHEN attempts>=? THEN 'FAILED' ELSE 'QUEUED' END,
+                result=?,token=NULL,lease_until=NULL
+                WHERE id=? AND token=? AND state='RUNNING' AND lease_until>?""",
+                (int(failed),MAX_ATTEMPTS,encoded,job_id,token,now))
+            return cur.rowcount == 1
+
+    def run_one(self, target, audit, lease_seconds=900):
+        claim = self.claim(target, lease_seconds)
+        if claim is None:
+            return None
+        job_id,token = claim
+        try:
+            result = audit(target)
+        except Exception as exc:
+            # Do not persist credentials, SQL errors, or personal records.
+            self.finish(job_id,token,{"status":"FAILED","error_type":type(exc).__name__},failed=True)
+        else:
+            self.finish(job_id,token,result)
+        return self.get(job_id)

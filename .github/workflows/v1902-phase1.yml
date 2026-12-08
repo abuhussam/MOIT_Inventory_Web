@@ -68,7 +68,9 @@ jobs:
         if: always()
         with:
           name: sql2022-evidence
-          path: sql-evidence/
+          path: |
+            sql-evidence/
+            release-package/
           retention-days: 7
   browser:
     if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[sql-lab-only]') }}
