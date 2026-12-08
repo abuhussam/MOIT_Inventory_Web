@@ -375,30 +375,30 @@ class PartialReturnsService:
         gl_lines = [
             {
                 "account_id": ret_acc, "cost_center_id": cc_id, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": float(tot_taxable_b), "credit_foreign": 0.0,
+                "debit_foreign": legacy_exact_number(tot_taxable_b), "credit_foreign": 0.0,
                 "line_notes": f"مردودات مبيعات للفاتورة {inv['invoice_no']} — {cus['customer_name']}",
             },
             {
-                "account_id": credit_refund_acc, "currency_id": cur_id, "exchange_rate": float(inv_rate),
-                "debit_foreign": 0.0, "credit_foreign": float(tot_net_f),
+                "account_id": credit_refund_acc, "currency_id": cur_id, "exchange_rate": legacy_exact_number(inv_rate, 6),
+                "debit_foreign": 0.0, "credit_foreign": legacy_exact_number(tot_net_f),
                 "line_notes": f"تسوية مرتجع مبيعات ({refund_type}) — {cus['customer_name']}",
             },
         ]
         if tot_vat_b > Decimal("0"):
             gl_lines.append({
                 "account_id": vat_out_acc, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": float(tot_vat_b), "credit_foreign": 0.0,
+                "debit_foreign": legacy_exact_number(tot_vat_b), "credit_foreign": 0.0,
                 "line_notes": f"عكس ضريبة مخرجات لمرتجع الفاتورة {inv['invoice_no']}",
             })
         if tot_cogs_b > Decimal("0") and inv_acc and cogs_acc:
             gl_lines.append({
                 "account_id": inv_acc, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": float(tot_cogs_b), "credit_foreign": 0.0,
+                "debit_foreign": legacy_exact_number(tot_cogs_b), "credit_foreign": 0.0,
                 "line_notes": f"إعادة المخزون السلعي لمرتجع الفاتورة {inv['invoice_no']}",
             })
             gl_lines.append({
                 "account_id": cogs_acc, "cost_center_id": cc_id, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": 0.0, "credit_foreign": float(tot_cogs_b),
+                "debit_foreign": 0.0, "credit_foreign": legacy_exact_number(tot_cogs_b),
                 "line_notes": f"عكس تكلفة البضاعة المباعة لمرتجع الفاتورة {inv['invoice_no']}",
             })
 
@@ -439,12 +439,12 @@ class PartialReturnsService:
                 "original_invoice_id": orig_inv_id, "original_invoice_no": inv["invoice_no"],
                 "customer_id": cus_id, "customer_name": cus["customer_name"],
                 "branch_id": br_id, "store_id": store_id, "currency_id": cur_id,
-                "exchange_rate": float(inv_rate), "refund_type": refund_type,
+                "exchange_rate": legacy_exact_number(inv_rate, 6), "refund_type": refund_type,
                 "cash_box_id": cash_box_id, "bank_account_id": bank_acc_id,
-                "subtotal_foreign": float(tot_sub_f), "vat_amount_foreign": float(tot_vat_f),
-                "net_total_foreign": float(tot_net_f), "taxable_base": float(tot_taxable_b),
-                "vat_amount_base": float(tot_vat_b), "net_total_base": float(tot_net_b),
-                "total_cogs_reversed_base": float(tot_cogs_b), "status": "POSTED",
+                "subtotal_foreign": legacy_exact_number(tot_sub_f), "vat_amount_foreign": legacy_exact_number(tot_vat_f),
+                "net_total_foreign": legacy_exact_number(tot_net_f), "taxable_base": legacy_exact_number(tot_taxable_b),
+                "vat_amount_base": legacy_exact_number(tot_vat_b), "net_total_base": legacy_exact_number(tot_net_b),
+                "total_cogs_reversed_base": legacy_exact_number(tot_cogs_b), "status": "POSTED",
                 "stock_trans_id": stock_trans_id, "journal_id": jv_id,
                 "reason": reason, "created_by": actor_id, "created_at": now_iso,
             }
@@ -455,7 +455,7 @@ class PartialReturnsService:
                 row = {"return_line_id": next_lid + i, "return_id": new_id, **pl}
                 s.sales_return_lines.append(row)  # type: ignore
                 ret_lines_saved.append(row)
-            self.store.write_audit_log("SalesReturns", new_id, "ADD", f"{ret_no} مرتجع مبيعات بمبلغ {float(tot_net_b):,.2f}", actor_id)
+            self.store.write_audit_log("SalesReturns", new_id, "ADD", f"{ret_no} مرتجع مبيعات بمبلغ {legacy_exact_number(tot_net_b):,.2f}", actor_id)
             return {**rec, "lines": ret_lines_saved}
 
         # Single-owner SQL transaction: one connection across stock, GL, ItemCosts, Return header/lines, AuditLog & read-back
@@ -504,9 +504,9 @@ class PartialReturnsService:
                 """,
                 (
                     ret_no, ret_date, orig_inv_id, cus_id, br_id, store_id,
-                    cur_id, float(inv_rate), refund_type, cash_box_id, bank_acc_id,
-                    float(tot_sub_f), float(tot_vat_f), float(tot_net_f),
-                    float(tot_taxable_b), float(tot_vat_b), float(tot_net_b), float(tot_cogs_b),
+                    cur_id, legacy_exact_number(inv_rate, 6), refund_type, cash_box_id, bank_acc_id,
+                    legacy_exact_number(tot_sub_f), legacy_exact_number(tot_vat_f), legacy_exact_number(tot_net_f),
+                    legacy_exact_number(tot_taxable_b), legacy_exact_number(tot_vat_b), legacy_exact_number(tot_net_b), legacy_exact_number(tot_cogs_b),
                     stock_trans_id or None, jv_id, reason, actor_id,
                 ),
             )
@@ -526,14 +526,14 @@ class PartialReturnsService:
                         pl["unit_wac_base"], pl["line_cogs_reversed_base"],
                     ),
                 )
-            self.store.write_audit_log("SalesReturns", new_id, "ADD", f"{ret_no} مرتجع مبيعات بمبلغ {float(tot_net_b):,.2f}", actor_id, conn=conn)
+            self.store.write_audit_log("SalesReturns", new_id, "ADD", f"{ret_no} مرتجع مبيعات بمبلغ {legacy_exact_number(tot_net_b):,.2f}", actor_id, conn=conn)
             result = {
                 "return_id": new_id, "return_no": ret_no, "return_date": ret_date,
                 "original_invoice_id": orig_inv_id, "original_invoice_no": inv["invoice_no"],
                 "customer_id": cus_id, "customer_name": cus["customer_name"],
-                "refund_type": refund_type, "taxable_base": float(tot_taxable_b),
-                "vat_amount_base": float(tot_vat_b), "net_total_base": float(tot_net_b),
-                "total_cogs_reversed_base": float(tot_cogs_b), "status": "POSTED",
+                "refund_type": refund_type, "taxable_base": legacy_exact_number(tot_taxable_b),
+                "vat_amount_base": legacy_exact_number(tot_vat_b), "net_total_base": legacy_exact_number(tot_net_b),
+                "total_cogs_reversed_base": legacy_exact_number(tot_cogs_b), "status": "POSTED",
                 "stock_trans_id": stock_trans_id, "journal_id": jv_id, "reason": reason,
             }
             if owns_conn:
@@ -714,13 +714,13 @@ class PartialReturnsService:
 
         gl_lines = [
             {
-                "account_id": debit_refund_acc, "currency_id": cur_id, "exchange_rate": float(inv_rate),
-                "debit_foreign": float(tot_net_f), "credit_foreign": 0.0,
+                "account_id": debit_refund_acc, "currency_id": cur_id, "exchange_rate": legacy_exact_number(inv_rate, 6),
+                "debit_foreign": legacy_exact_number(tot_net_f), "credit_foreign": 0.0,
                 "line_notes": f"إشعار مدين / تسوية مرتجع مشتريات ({refund_type}) — {sup['supplier_name']}",
             },
             {
                 "account_id": inv_acc, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": 0.0, "credit_foreign": float(tot_inv_cost_b),
+                "debit_foreign": 0.0, "credit_foreign": legacy_exact_number(tot_inv_cost_b),
                 "line_notes": f"تخفيض المخزون لمرتجع مشتريات الفاتورة {inv['invoice_no']}",
             },
         ]
@@ -729,13 +729,13 @@ class PartialReturnsService:
                 raise ValueError("حساب تكلفة البضاعة المباعة (COGS) غير مهيأ لتسوية فرق تكلفة التوريد في المرتجع.")
             gl_lines.append({
                 "account_id": cogs_acc, "cost_center_id": cc_id, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": float(tot_landed_b), "credit_foreign": 0.0,
+                "debit_foreign": legacy_exact_number(tot_landed_b), "credit_foreign": 0.0,
                 "line_notes": f"فرق تكلفة توريد غير مستردة لمرتجع الفاتورة {inv['invoice_no']}",
             })
         if tot_vat_b > Decimal("0"):
             gl_lines.append({
                 "account_id": vat_in_acc, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": 0.0, "credit_foreign": float(tot_vat_b),
+                "debit_foreign": 0.0, "credit_foreign": legacy_exact_number(tot_vat_b),
                 "line_notes": f"عكس ضريبة مدخلات لمرتجع الفاتورة {inv['invoice_no']}",
             })
 
@@ -776,13 +776,13 @@ class PartialReturnsService:
                 "original_invoice_id": orig_inv_id, "original_invoice_no": inv["invoice_no"],
                 "supplier_id": sup_id, "supplier_name": sup["supplier_name"],
                 "branch_id": br_id, "store_id": store_id, "currency_id": cur_id,
-                "exchange_rate": float(inv_rate), "refund_type": refund_type,
+                "exchange_rate": legacy_exact_number(inv_rate, 6), "refund_type": refund_type,
                 "cash_box_id": cash_box_id, "bank_account_id": bank_acc_id,
-                "subtotal_foreign": float(tot_sub_f), "vat_amount_foreign": float(tot_vat_f),
-                "net_total_foreign": float(tot_net_f), "taxable_base": float(tot_taxable_b),
-                "vat_amount_base": float(tot_vat_b), "net_total_base": float(tot_net_b),
-                "landed_cost_reversed_base": float(tot_landed_b),
-                "inventory_cost_reversed_base": float(tot_inv_cost_b),
+                "subtotal_foreign": legacy_exact_number(tot_sub_f), "vat_amount_foreign": legacy_exact_number(tot_vat_f),
+                "net_total_foreign": legacy_exact_number(tot_net_f), "taxable_base": legacy_exact_number(tot_taxable_b),
+                "vat_amount_base": legacy_exact_number(tot_vat_b), "net_total_base": legacy_exact_number(tot_net_b),
+                "landed_cost_reversed_base": legacy_exact_number(tot_landed_b),
+                "inventory_cost_reversed_base": legacy_exact_number(tot_inv_cost_b),
                 "status": "POSTED", "stock_trans_id": stock_trans_id, "journal_id": jv_id,
                 "reason": reason, "created_by": actor_id, "created_at": now_iso,
             }
@@ -793,7 +793,7 @@ class PartialReturnsService:
                 row = {"return_line_id": next_lid + i, "return_id": new_id, **pl}
                 s.purchase_return_lines.append(row)  # type: ignore
                 ret_lines_saved.append(row)
-            self.store.write_audit_log("PurchaseReturns", new_id, "ADD", f"{ret_no} مرتجع مشتريات بمبلغ {float(tot_net_b):,.2f}", actor_id)
+            self.store.write_audit_log("PurchaseReturns", new_id, "ADD", f"{ret_no} مرتجع مشتريات بمبلغ {legacy_exact_number(tot_net_b):,.2f}", actor_id)
             return {**rec, "lines": ret_lines_saved}
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
@@ -840,9 +840,9 @@ class PartialReturnsService:
                 """,
                 (
                     ret_no, ret_date, orig_inv_id, sup_id, br_id, store_id,
-                    cur_id, float(inv_rate), refund_type, cash_box_id, bank_acc_id,
-                    float(tot_sub_f), float(tot_vat_f), float(tot_net_f),
-                    float(tot_taxable_b), float(tot_vat_b), float(tot_net_b),
+                    cur_id, legacy_exact_number(inv_rate, 6), refund_type, cash_box_id, bank_acc_id,
+                    legacy_exact_number(tot_sub_f), legacy_exact_number(tot_vat_f), legacy_exact_number(tot_net_f),
+                    legacy_exact_number(tot_taxable_b), legacy_exact_number(tot_vat_b), legacy_exact_number(tot_net_b),
                     stock_trans_id or None, jv_id, reason, actor_id,
                 ),
             )
@@ -862,15 +862,15 @@ class PartialReturnsService:
                         pl["unit_cost_reversed_base"],
                     ),
                 )
-            self.store.write_audit_log("PurchaseReturns", new_id, "ADD", f"{ret_no} مرتجع مشتريات بمبلغ {float(tot_net_b):,.2f}", actor_id, conn=conn)
+            self.store.write_audit_log("PurchaseReturns", new_id, "ADD", f"{ret_no} مرتجع مشتريات بمبلغ {legacy_exact_number(tot_net_b):,.2f}", actor_id, conn=conn)
             result = {
                 "return_id": new_id, "return_no": ret_no, "return_date": ret_date,
                 "original_invoice_id": orig_inv_id, "original_invoice_no": inv["invoice_no"],
                 "supplier_id": sup_id, "supplier_name": sup["supplier_name"],
-                "refund_type": refund_type, "taxable_base": float(tot_taxable_b),
-                "vat_amount_base": float(tot_vat_b), "net_total_base": float(tot_net_b),
-                "landed_cost_reversed_base": float(tot_landed_b),
-                "inventory_cost_reversed_base": float(tot_inv_cost_b),
+                "refund_type": refund_type, "taxable_base": legacy_exact_number(tot_taxable_b),
+                "vat_amount_base": legacy_exact_number(tot_vat_b), "net_total_base": legacy_exact_number(tot_net_b),
+                "landed_cost_reversed_base": legacy_exact_number(tot_landed_b),
+                "inventory_cost_reversed_base": legacy_exact_number(tot_inv_cost_b),
                 "status": "POSTED", "stock_trans_id": stock_trans_id, "journal_id": jv_id, "reason": reason,
             }
             if owns_conn:

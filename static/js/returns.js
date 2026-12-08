@@ -43,7 +43,7 @@
       try {
         const pending = readPending();
         if (!pending) return;
-        const result = await apiFetch('/api/returns/' + pending.kind + '/request-status/' + encodeURIComponent(pending.request_id));
+        const result = await apiFetch(`/api/returns/${pending.kind}/request-status/${encodeURIComponent(pending.request_id)}`);
         if (result.state === 'COMMITTED' && confirmed(result.item)) {
           clearPending(pending);
           toast('تم العثور على المرتجع المرحل سابقاً. لم يتم تكرار الترحيل.', 'success');

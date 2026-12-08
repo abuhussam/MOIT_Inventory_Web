@@ -35,10 +35,10 @@ class PurchaseLinePayload(BaseModel):
     quantity: float
     unit_price_foreign: float
 
-    @field_validator("quantity", "unit_price_foreign", mode="before")
+    @field_validator("quantity", "unit_price_foreign", "vat_rate", mode="before")
     @classmethod
     def preserve_numeric_input(cls, value):
-        return legacy_input_number(value)
+        return None if value is None else legacy_input_number(value)
 
     vat_treatment: Optional[str] = None
     vat_rate: Optional[float] = None
@@ -60,7 +60,7 @@ class LandedCostPayload(BaseModel):
 
 
 class PurchaseInvoicePayload(BaseModel):
-    @field_validator("exchange_rate", "discount_foreign", "tax_foreign", mode="before")
+    @field_validator("exchange_rate", "discount_foreign", "tax_foreign", "vat_rate", mode="before")
     @classmethod
     def preserve_numeric_input(cls, value):
         return None if value is None else legacy_input_number(value)

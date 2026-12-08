@@ -58,6 +58,13 @@ def add_amount(a, b):
     return legacy_exact_number(decimal_value(a) + decimal_value(b))
 
 
+def nonnegative_amount(value, scale=4):
+    exact = decimal_value(value)
+    if exact < 0:
+        raise ValueError("المبلغ لا يمكن أن يكون سالباً.")
+    return legacy_exact_number(exact, scale)
+
+
 def positive_amount(value, scale=4):
     """Validate the original value and enforce the existing persisted scale."""
     exact = decimal_value(value)

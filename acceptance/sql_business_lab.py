@@ -418,6 +418,25 @@ class BusinessCycle:
             for item,expected_qty in ((self.i1,154),(self.i2,5)):
                 rows=self.query('''SELECT COALESCE(SUM(CASE WHEN T.TransType='IN' THEN L.BaseQuantity WHEN T.TransType='OUT' THEN -L.BaseQuantity ELSE 0 END),0) FROM dbo.TransactionLines L JOIN dbo.Transactions T ON T.TransId=L.TransId WHERE L.ItemId=? AND T.IsCancelled=0''',item)
                 self.ev.amount('independent movement total',rows[0][0],expected_qty)
+            # Independent exact reconstruction of every store/item movement balance.
+            # The laboratory is newly installed; no opening stock is imported.
+            differences=self.query("""
+                WITH movement AS (
+                    SELECT T.ToStoreId AS StoreId,L.ItemId,L.BaseQuantity AS Qty
+                    FROM dbo.Transactions T JOIN dbo.TransactionLines L ON L.TransId=T.TransId
+                    WHERE T.IsCancelled=0 AND T.TransType IN (N'IN',N'TRANSFER')
+                    UNION ALL
+                    SELECT T.FromStoreId,L.ItemId,-L.BaseQuantity
+                    FROM dbo.Transactions T JOIN dbo.TransactionLines L ON L.TransId=T.TransId
+                    WHERE T.IsCancelled=0 AND T.TransType IN (N'OUT',N'TRANSFER')
+                ), expected AS (
+                    SELECT StoreId,ItemId,SUM(Qty) AS Qty FROM movement GROUP BY StoreId,ItemId
+                )
+                SELECT COALESCE(E.StoreId,B.StoreId),COALESCE(E.ItemId,B.ItemId),E.Qty,B.Quantity
+                FROM expected E FULL OUTER JOIN dbo.StockBalances B ON E.StoreId=B.StoreId AND E.ItemId=B.ItemId
+                WHERE COALESCE(E.Qty,0)<>COALESCE(B.Quantity,0)
+            """)
+            self.ev.equal('independent all store/item stock movements versus balances',differences,[])
             self.ev.equal('negative stock rows',len(self.query('SELECT ItemId FROM dbo.StockBalances WHERE Quantity<0')),0)
             self.ev.amount('inventory GL vs total valued item cost',self.expected[inv],self.query('SELECT SUM(CarryingValueBase) FROM dbo.ItemCosts')[0][0])
 

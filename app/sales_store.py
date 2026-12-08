@@ -16,7 +16,7 @@ Enforces strict accounting & inventory invariants in both SQL Server & Demo Mode
 """
 from __future__ import annotations
 from .posting_transaction import financial_operation
-from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value, invoice_unit_price, add_amount, legacy_exact_number
+from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value, invoice_unit_price, add_amount, legacy_exact_number, nonnegative_amount, positive_amount, legacy_input_number
 
 import datetime as dt
 from typing import Any, Dict, List, Optional
@@ -566,7 +566,9 @@ class SalesService:
         else:
             raw_rate = data.get("exchange_rate")
             if raw_rate not in (None, "", 0):
-                rate = float(validate_finite_number(raw_rate, "سعر الصرف", strictly_positive=True) or 1.0)
+                rate = legacy_input_number(raw_rate)
+                if rate <= 0:
+                    raise ValueError("سعر الصرف يجب أن يكون موجبًا.")
             else:
                 rate = self.acct.get_effective_rate(cur_id, inv_date)
 
@@ -627,8 +629,12 @@ class SalesService:
                 "unit_wac_base": round(unit_wac, 6), "line_cogs_base": line_cogs,
             })
 
-        disc_f = float(validate_finite_number(data.get("discount_foreign", 0) or 0, "الخصم", min_val=0) or 0.0)
-        tax_f = float(validate_finite_number(data.get("tax_foreign", 0) or 0, "الضريبة", min_val=0) or 0.0)
+        disc_f = legacy_input_number(data.get("discount_foreign", 0) or 0)
+        if disc_f < 0:
+            raise ValueError("الخصم لا يمكن أن يكون سالباً.")
+        tax_f = legacy_input_number(data.get("tax_foreign", 0) or 0)
+        if tax_f < 0:
+            raise ValueError("الضريبة لا يمكن أن يكون سالباً.")
         # v19.0 Phase 1 — Server-side Organization Policy Enforcement (POS / Discount / Price Edit / Below-Cost WAC)
         if self.policies is not None:
             is_pos_req = bool(data.get("is_pos"))
@@ -678,8 +684,8 @@ class SalesService:
                                 f"سعر البيع الصافي بعد الخصم ({net_unit_base}) أقل من متوسط التكلفة المرجح ({wac_base}) للصنف (#{ln['item_id']})."
                             )
 
-        disc_f, tax_f = float(quant(disc_f)), float(quant(tax_f))
-        rate = float(quant(rate, 6))
+        disc_f, tax_f = nonnegative_amount(disc_f), nonnegative_amount(tax_f)
+        rate = positive_amount(rate, 6)
         if rate <= 0:
             raise ValueError("سعر الصرف بعد التقريب يجب أن يكون موجبًا.")
         if due_date < inv_date:
