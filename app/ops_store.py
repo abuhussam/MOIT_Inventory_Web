@@ -5,7 +5,7 @@ and full transactional DemoDataStore for instant preview and automated testing.
 """
 from __future__ import annotations
 from .posting_transaction import financial_operation, finish_sql_cursor
-from .amounts import decimal_value, quant, legacy_exact_number
+from .amounts import decimal_value, quant, legacy_exact_number, exact_stock_input, stock_quantity, add_amount, subtract_amount, product
 from decimal import Decimal
 
 import base64
@@ -297,14 +297,14 @@ class OperationsService:
 
     def get_stock_balance(self, store_id: int, item_id: int) -> float:
         if self.is_demo:
-            return float(self.store.stock_balances.get((int(store_id), int(item_id)), 0.0))  # type: ignore
+            return legacy_exact_number(self.store.stock_balances.get((int(store_id), int(item_id)), 0.0), 3)  # type: ignore
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute("SELECT ISNULL(Quantity, 0) FROM dbo.StockBalances WHERE StoreId = ? AND ItemId = ?;", (store_id, item_id))
             row = cur.fetchone()
             finish_sql_cursor(cur)
-            return float(row[0]) if row else 0.0
+            return legacy_exact_number(row[0], 3) if row else 0.0
 
     def get_ops_lookups(self) -> Dict[str, Any]:
         stores = [s for s in self.master.list_stores(include_inactive=False) if s.get("is_leaf")]
@@ -312,9 +312,10 @@ class OperationsService:
         units = self.master.list_units(include_inactive=False)
         units_map = {u["unit_id"]: u["unit_name"] for u in units}
         item_units_map: Dict[str, List[Dict[str, Any]]] = {}
+        units_by_item = self.master.list_item_units_bulk([it["item_id"] for it in items])
         for it in items:
             iid = it["item_id"]
-            ius = self.master.list_item_units(iid)
+            ius = units_by_item.get(iid, [])
             if not ius:
                 ius = [{
                     "item_unit_id": 0, "item_id": iid, "unit_id": it["unit_id"],
@@ -710,7 +711,7 @@ class OperationsService:
         if not lines:
             raise ValueError("يجب إضافة صنف واحد على الأقل داخل الحركة.")
         for _ln in lines:
-            validate_finite_number(_ln.get("quantity"), "الكمية", strictly_positive=True)
+            stock_quantity(_ln.get("quantity"))
         if from_id:
             self._validate_operational_store(int(from_id), "مخزن المصدر")
         if to_id:
@@ -735,7 +736,7 @@ class OperationsService:
                 for ln in lines:
                     iid = int(ln["item_id"])
                     cf = self._demo_conversion_factor(iid, int(ln["unit_id"]))
-                    needed[iid] = needed.get(iid, 0.0) + float(ln["quantity"]) * cf
+                    needed[iid] = add_amount(needed.get(iid, 0.0), product(stock_quantity(ln["quantity"]), cf, 3), 3)
                 for iid, req_qty in needed.items():
                     avail = self.get_stock_balance(int(from_id), iid)
                     if avail < req_qty:
@@ -750,17 +751,17 @@ class OperationsService:
             for idx, ln in enumerate(lines, start=1):
                 iid = int(ln["item_id"])
                 uid = int(ln["unit_id"])
-                qty = float(ln["quantity"])
+                qty = stock_quantity(ln["quantity"])
                 cf = self._demo_conversion_factor(iid, uid)
-                bq = round(qty * cf, 3)
+                bq = product(qty, cf, 3)
                 built_lines.append({"line_id": new_id * 100 + idx, "item_id": iid, "unit_id": uid, "quantity": qty, "conversion_factor": cf, "base_quantity": bq})
 
                 if tt in ("OUT", "TRANSFER"):
                     k = (int(from_id), iid)
-                    self.store.stock_balances[k] = round(self.store.stock_balances.get(k, 0.0) - bq, 3)  # type: ignore
+                    self.store.stock_balances[k] = subtract_amount(self.store.stock_balances.get(k, 0.0), bq, 3)  # type: ignore
                 if tt in ("IN", "TRANSFER"):
                     k = (int(to_id), iid)
-                    self.store.stock_balances[k] = round(self.store.stock_balances.get(k, 0.0) + bq, 3)  # type: ignore
+                    self.store.stock_balances[k] = add_amount(self.store.stock_balances.get(k, 0.0), bq, 3)  # type: ignore
 
             rec = {
                 "trans_id": new_id,
@@ -806,7 +807,7 @@ class OperationsService:
             params: List[Any] = []
             for ln in lines:
                 line_inserts.append("INSERT INTO @Lines (ItemId, UnitId, Quantity) VALUES (?, ?, ?);")
-                params.extend([int(ln["item_id"]), int(ln["unit_id"]), float(ln["quantity"])])
+                params.extend([int(ln["item_id"]), int(ln["unit_id"]), quant(stock_quantity(ln["quantity"]), 3)])
 
             tsql = f"""
             SET NOCOUNT ON;
@@ -908,7 +909,7 @@ class OperationsService:
         if not lines:
             raise ValueError("يجب إضافة صنف واحد على الأقل داخل الحركة.")
         for _ln in lines:
-            validate_finite_number(_ln.get("quantity"), "الكمية", strictly_positive=True)
+            stock_quantity(_ln.get("quantity"))
         if from_id:
             self._validate_operational_store(int(from_id), "مخزن المصدر")
         if to_id:
@@ -935,23 +936,23 @@ class OperationsService:
             for old_ln in t["lines"]:
                 iid, bq = old_ln["item_id"], old_ln["base_quantity"]
                 if t["trans_type"] in ("OUT", "TRANSFER") and t["from_store_id"]:
-                    sim[(t["from_store_id"], iid)] = round(sim.get((t["from_store_id"], iid), 0.0) + bq, 3)
+                    sim[(t["from_store_id"], iid)] = add_amount(sim.get((t["from_store_id"], iid), 0.0), bq, 3)
                 if t["trans_type"] in ("IN", "TRANSFER") and t["to_store_id"]:
-                    sim[(t["to_store_id"], iid)] = round(sim.get((t["to_store_id"], iid), 0.0) - bq, 3)
+                    sim[(t["to_store_id"], iid)] = subtract_amount(sim.get((t["to_store_id"], iid), 0.0), bq, 3)
 
             built_lines = []
             for idx, ln in enumerate(lines, start=1):
-                iid, uid, qty = int(ln["item_id"]), int(ln["unit_id"]), float(ln["quantity"])
+                iid, uid, qty = int(ln["item_id"]), int(ln["unit_id"]), stock_quantity(ln["quantity"])
                 cf = self._demo_conversion_factor(iid, uid)
-                bq = round(qty * cf, 3)
+                bq = product(qty, cf, 3)
                 built_lines.append({"line_id": trans_id * 100 + idx, "item_id": iid, "unit_id": uid, "quantity": qty, "conversion_factor": cf, "base_quantity": bq})
                 if tt in ("OUT", "TRANSFER"):
                     avail = sim.get((int(from_id), iid), 0.0)
                     if avail < bq:
                         raise ValueError(f"الرصيد المتاح غير كافٍ للصنف رقم {iid} بعد التعديل (المتاح: {avail}، المطلوب: {bq}).")
-                    sim[(int(from_id), iid)] = round(avail - bq, 3)
+                    sim[(int(from_id), iid)] = subtract_amount(avail, bq, 3)
                 if tt in ("IN", "TRANSFER"):
-                    sim[(int(to_id), iid)] = round(sim.get((int(to_id), iid), 0.0) + bq, 3)
+                    sim[(int(to_id), iid)] = add_amount(sim.get((int(to_id), iid), 0.0), bq, 3)
 
             # Commit atomic balances & updated header/lines
             self.store.stock_balances = sim  # type: ignore
@@ -982,7 +983,7 @@ class OperationsService:
             params: List[Any] = []
             for ln in lines:
                 line_inserts.append("INSERT INTO @Lines (ItemId, UnitId, Quantity) VALUES (?, ?, ?);")
-                params.extend([int(ln["item_id"]), int(ln["unit_id"]), float(ln["quantity"])])
+                params.extend([int(ln["item_id"]), int(ln["unit_id"]), quant(stock_quantity(ln["quantity"]), 3)])
             tsql = f"""
             SET NOCOUNT ON;
             DECLARE @OutTransId INT = ?;
@@ -1093,10 +1094,10 @@ class OperationsService:
                 bq = ln["base_quantity"]
                 if t["trans_type"] in ("OUT", "TRANSFER") and t["from_store_id"]:
                     k = (t["from_store_id"], iid)
-                    self.store.stock_balances[k] = round(self.store.stock_balances.get(k, 0.0) + bq, 3)  # type: ignore
+                    self.store.stock_balances[k] = add_amount(self.store.stock_balances.get(k, 0.0), bq, 3)  # type: ignore
                 if t["trans_type"] in ("IN", "TRANSFER") and t["to_store_id"]:
                     k = (t["to_store_id"], iid)
-                    self.store.stock_balances[k] = round(self.store.stock_balances.get(k, 0.0) - bq, 3)  # type: ignore
+                    self.store.stock_balances[k] = subtract_amount(self.store.stock_balances.get(k, 0.0), bq, 3)  # type: ignore
             t["is_cancelled"] = True
             t["cancel_reason"] = clean_reason
             self.store.write_audit_log("Transactions", trans_id, "CANCEL", f"إلغاء حركة رقم {t['trans_no']}: {clean_reason}", actor_id)
@@ -1382,7 +1383,7 @@ class OperationsService:
         return {**ses, "summary": {"total_lines": len(lines), "matched": matched, "surplus": surplus, "shortage": shortage}, "lines": lines}
 
     def save_annual_line(self, inventory_line_id: int, counted_quantity: float, notes: str, actor_id: int) -> None:
-        counted_quantity = float(validate_finite_number(counted_quantity, "الكمية الفعلية", min_val=0) or 0.0)
+        counted_quantity = exact_stock_input(counted_quantity, nonnegative=True)
         if self.is_demo:
             ln = next((x for x in self.store.annual_lines if x["inventory_line_id"] == inventory_line_id), None)  # type: ignore
             if not ln:
@@ -1570,10 +1571,10 @@ class OperationsService:
         if not norm:
             raise ValueError("يرجى مسح أو إدخال كود الصنف.")
         if set_qty is not None:
-            new_set = float(validate_finite_number(set_qty, "الكمية الفعلية", min_val=0) or 0.0)
+            new_set = exact_stock_input(set_qty, nonnegative=True)
             delta_val = None
         else:
-            delta_val = float(validate_finite_number(1.0 if delta is None else delta, "مقدار التعديل"))
+            delta_val = exact_stock_input(1 if delta is None else delta)
             if delta_val == 0:
                 raise ValueError("مقدار التعديل يجب ألا يساوي صفراً.")
             new_set = None
@@ -1594,12 +1595,12 @@ class OperationsService:
             if new_set is not None:
                 final_q = round(new_set, 3)
             else:
-                final_q = round(cur_q + float(delta_val), 3)
+                final_q = add_amount(cur_q, delta_val, 3)
                 if final_q < 0:
                     raise ValueError("لا يمكن إنقاص الكمية الفعلية إلى قيمة سالبة.")
             ln["counted_quantity"] = final_q
             sys_q = float(ln["system_quantity"] or 0.0)
-            diff = round(final_q - sys_q, 3)
+            diff = subtract_amount(final_q, sys_q, 3)
             self.store.write_audit_log("AnnualInventoryLines", ln["inventory_line_id"], "SCAN", f"جرد بالباركود {item['item_code']} -> {final_q}", actor_id)
             return {
                 "inventory_line_id": int(ln["inventory_line_id"]),
@@ -1646,7 +1647,7 @@ class OperationsService:
                 lrow = cur.fetchone()
                 if not lrow:
                     raise KeyError(f"الصنف ({item['item_name']}) غير مدرج في جلسة الجرد الحالية.")
-                if float(lrow[1]) + float(delta_val) < 0:
+                if decimal_value(lrow[1]) + decimal_value(delta_val) < 0:
                     raise ValueError("لا يمكن إنقاص الكمية الفعلية إلى قيمة سالبة.")
                 cur.execute(
                     """
@@ -1655,7 +1656,7 @@ class OperationsService:
                     OUTPUT INSERTED.InventoryLineId, INSERTED.SystemQuantity, INSERTED.CountedQuantity
                     WHERE InventoryId = ? AND ItemId = ?
                     """,
-                    (float(delta_val), inventory_id, item_id),
+                    (quant(delta_val, 3), inventory_id, item_id),
                 )
             urow = cur.fetchone()
             if not urow:
@@ -1674,6 +1675,6 @@ class OperationsService:
                 "system_quantity": sys_q,
                 "counted_quantity": final_q,
                 "counted_breakdown": format_unit_breakdown(final_q, self.master.list_item_units(item_id)),
-                "variance": round(final_q - sys_q, 3),
+                "variance": subtract_amount(final_q, sys_q, 3),
             }
 

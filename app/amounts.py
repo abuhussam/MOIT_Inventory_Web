@@ -53,9 +53,21 @@ def invoice_unit_price(value):
     return legacy_exact_number(exact)
 
 
-def add_amount(a, b):
+def add_amount(a, b, scale=4):
     """Sum persisted-scale amounts without binary floating point arithmetic."""
-    return legacy_exact_number(decimal_value(a) + decimal_value(b))
+    return legacy_exact_number(decimal_value(a) + decimal_value(b), scale)
+
+
+def subtract_amount(a, b, scale=4):
+    return legacy_exact_number(decimal_value(a) - decimal_value(b), scale)
+
+
+def exact_stock_input(value, *, nonnegative=False):
+    """For stock columns persisted at three decimals, never silently round."""
+    exact = decimal_value(value)
+    if quant(exact, 3) != exact or (nonnegative and exact < 0):
+        raise ValueError("كمية المخزون غير صالحة أو تتجاوز ثلاث خانات عشرية.")
+    return legacy_exact_number(exact, 3)
 
 
 def nonnegative_amount(value, scale=4):

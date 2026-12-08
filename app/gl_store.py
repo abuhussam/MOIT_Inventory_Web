@@ -10,7 +10,7 @@ Enforces strict accounting invariants in both SQL Server & Demo Mode:
 """
 from __future__ import annotations
 from .posting_transaction import financial_operation, finish_sql_cursor
-from .amounts import quant, product, stock_quantity, decimal_value, legacy_exact_number
+from .amounts import quant, product, stock_quantity, decimal_value, legacy_exact_number, add_amount
 
 import datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
@@ -672,16 +672,16 @@ class GeneralLedgerService:
         for e in all_entries:
             delta = (e["debit_base"] - e["credit_base"]) if is_debit_nat else (e["credit_base"] - e["debit_base"])
             if e["journal_date"] < df:
-                opening = round(opening + delta, 4)
+                opening = add_amount(opening, delta)
             elif e["journal_date"] <= dt_to:
-                tot_dr = round(tot_dr + e["debit_base"], 4)
-                tot_cr = round(tot_cr + e["credit_base"], 4)
+                tot_dr = add_amount(tot_dr, e["debit_base"])
+                tot_cr = add_amount(tot_cr, e["credit_base"])
                 rows.append(e)
 
         running = opening
         for r in rows:
             delta = (r["debit_base"] - r["credit_base"]) if is_debit_nat else (r["credit_base"] - r["debit_base"])
-            running = round(running + delta, 4)
+            running = add_amount(running, delta)
             r["running_balance"] = running
 
         return {

@@ -437,6 +437,11 @@ class BusinessCycle:
                 WHERE COALESCE(E.Qty,0)<>COALESCE(B.Quantity,0)
             """)
             self.ev.equal('independent all store/item stock movements versus balances',differences,[])
+            # Same-run exact equivalence of batch reference lookup to existing path.
+            sample_ids=[self.i1,self.i2,bulk_item]
+            reference={i:master.list_item_units(i) for i in sample_ids}
+            self.ev.equal('bulk item units exact parity',master.list_item_units_bulk(sample_ids),reference)
+            self.ev.equal('bulk item units empty',master.list_item_units_bulk([]),{})
             self.ev.equal('negative stock rows',len(self.query('SELECT ItemId FROM dbo.StockBalances WHERE Quantity<0')),0)
             self.ev.amount('inventory GL vs total valued item cost',self.expected[inv],self.query('SELECT SUM(CarryingValueBase) FROM dbo.ItemCosts')[0][0])
 

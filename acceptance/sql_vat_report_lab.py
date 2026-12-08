@@ -73,6 +73,24 @@ def exercise(app, password):
         amount(return_half('sales',sale)['net_total_base'],380)
         amount(return_half('purchase',purchase)['net_total_base'],190)
         report((200,100,50),(100,50,25),(30,15))
+        # Independently assert credit/debit note deduction in treasury, not only VAT.
+        for kind,invoice,expected in [('RECEIPT',sale,380),('PAYMENT',purchase,190)]:
+            open_rows=call('GET','/api/treasury/open-invoices',params={'voucher_type':kind,'currency_id':base})['items']
+            row=next(x for x in open_rows if x['invoice_id']==invoice['invoice_id'])
+            amount(row['remaining_foreign'],expected)
+            amount(row['remaining_base_at_invoice'],expected)
+            # A request above the remaining balance must not post a journal.
+            boxes=app.state.treasury_svc.list_cash_boxes(include_inactive=False)
+            if boxes:
+                before=app.state.treasury_svc.list_vouchers(page=1,page_size=1)['total']
+                response=c.post('/api/treasury/vouchers',json=dict(request_id=str(uuid4()),voucher_type=kind,
+                    payment_method='CASH',voucher_date=today,branch_id=br,cash_box_id=boxes[0]['cash_box_id'],
+                    counter_account_id=row['account_id'],party_id=row['party_id'],currency_id=base,
+                    amount_foreign=expected+1,description='excess allocation must fail',
+                    allocations=[dict(invoice_id=invoice['invoice_id'],allocated_foreign=expected+1)]))
+                assert response.status_code==400,response.text
+                assert app.state.treasury_svc.list_vouchers(page=1,page_size=1)['total']==before
+        print('PASS treasury open receivables/payables net of posted credit/debit notes',flush=True)
         # SQL-only evidence: row snapshots and the amounts in stored return lines.
         if not demo:
             with app.state.store._connect() as conn:
@@ -104,6 +122,9 @@ def exercise(app, password):
             for field in ('taxable_base','vat_amount_base','net_total_base'):
                 amount(sum(Decimal(str(r[field])) for r in returns),invoice[field])
         report((200,100,50),(100,50,25),(30,15))
+        for kind,invoice in [('RECEIPT',s3),('PAYMENT',p3)]:
+            rows=call('GET','/api/treasury/open-invoices',params={'voucher_type':kind,'currency_id':base})['items']
+            assert not any(x['invoice_id']==invoice['invoice_id'] for x in rows)
         print('PASS exact three-part tax and net remainder, idempotent return replay and unchanged VAT/GL totals',flush=True)
         # Simulate a historical missing marker without altering original amounts.
         if demo:
