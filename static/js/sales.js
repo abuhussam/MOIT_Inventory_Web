@@ -1385,7 +1385,7 @@
         }
         const scaled=v=>{
           const s=String(v).trim();
-          if(!/^\\d{1,14}(?:\\.\\d{1,4})?$/.test(s))throw Error('أدخل مبلغاً بدقة أربع منازل عشرية.');
+          if(!/^[0-9]{1,14}(?:[.][0-9]{1,4})?$/.test(s))throw Error('أدخل مبلغاً بدقة أربع منازل عشرية.');
           const [a,b='']=s.split('.');
           return BigInt(a)*10000n+BigInt(b.padEnd(4,'0'));
         };
