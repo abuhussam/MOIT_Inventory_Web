@@ -62,6 +62,12 @@ class SalesLinePayload(BaseModel):
     is_vat_recoverable: Optional[bool] = None
 
 
+class MixedTenderPayload(BaseModel):
+    method: str = Field(max_length=8)
+    target_id: int = Field(gt=0)
+    amount: str = Field(max_length=40)
+
+
 class SalesInvoicePayload(BaseModel):
     @field_validator("exchange_rate", "discount_foreign", "tax_foreign", "vat_rate", mode="before")
     @classmethod
@@ -87,6 +93,8 @@ class SalesInvoicePayload(BaseModel):
     vat_rate: Optional[float] = None
     notes: str = ""
     is_pos: bool = False
+    payments: Optional[List[MixedTenderPayload]] = Field(default=None,max_length=20)
+    cash_received: Optional[str] = Field(default=None,max_length=40)
     lines: List[SalesLinePayload]
 
 
@@ -223,7 +231,7 @@ def build_sales_router(
         if not sales_svc.is_demo and not body.request_id:
             raise HTTPException(status_code=400, detail="معرف طلب الترحيل مطلوب. حدّث التطبيق.")
         try:
-            return {"ok": True, "invoice": sales_svc.create_sales_invoice(body.dict(), session.user_id)}
+            return {"ok": True, "invoice": sales_svc.create_sales_invoice(body.dict(exclude={"payments","cash_received"} if body.payments is None and body.cash_received is None else set()), session.user_id)}
         except Exception as exc:
             raise _map_err(exc)
 
