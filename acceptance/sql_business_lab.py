@@ -265,6 +265,12 @@ class BusinessCycle:
         for party,party_id,expected in [('CUSTOMERS',self.cus['customer_id'],2500),('SUPPLIERS',self.sup['supplier_id'],8000)]:
             age=self.get('/api/fin-reports/aging',party_type=party,as_of_date=self.today)
             self.ev.amount(party+' aging',next(r['total'] for r in age['rows'] if r['party_id']==party_id),expected)
+        for endpoint,party,party_id,balance,expected in (
+            ('/api/sales/customers','customer',self.cus['customer_id'],'receivable_balance_base',2500),
+            ('/api/purchasing/suppliers','supplier',self.sup['supplier_id'],'payable_balance_base',8000),
+        ):
+            record=next(r for r in self.get(endpoint)['items'] if r[party+'_id']==party_id)
+            self.ev.amount(party+' list net balance agrees with aging',record[balance],expected)
         self.reports('core')
         self.invoice('sales',self.invoice_body('sales',self.i1,5,150,'CASH',is_pos=True),'cash POS',[(cash,750),(rev,-750),(cogs,550),(inv,-550)],750,550)
         self.stock(self.i1,{self.s1:165,self.s2:0},18150,110)
@@ -291,6 +297,12 @@ class BusinessCycle:
         self.ev.amount('VAT sale snapshot VAT',sv['lines'][0]['line_vat_base'],120)
         sr=self.item('/api/returns/sales',original_invoice_id=sv['invoice_id'],return_date=self.today,refund_type='CREDIT_NOTE',lines=[dict(original_line_id=sv['lines'][0]['line_id'],quantity=1)])
         self.ev.amount('VAT sales return total',sr['net_total_base'],230);self.check('VAT sales return',[(ret,200),(a['210401'],30),(ar,-230),(inv,100),(cogs,-100)])
+        for endpoint,party,party_id,balance,expected in (
+            ('/api/sales/customers','customer',self.cus['customer_id'],'receivable_balance_base',3190),
+            ('/api/purchasing/suppliers','supplier',self.sup['supplier_id'],'payable_balance_base',8920),
+        ):
+            record=next(r for r in self.get(endpoint)['items'] if r[party+'_id']==party_id)
+            self.ev.amount(party+' list balance after VAT credit/debit note',record[balance],expected)
         self.stock(self.i2,{self.s1:5,self.s2:0},500,100)
         vat=self.get('/api/vat/return',date_from=self.today,date_to=self.today)
         for k,v in [('input_vat_base',120),('output_vat_base',90),('net_vat_payable_base',-30)]:self.ev.amount('VAT '+k,vat['net_position'][k],v)
