@@ -943,6 +943,7 @@
 
   function buildPos80Html(opts) {
     const o = opts || {};
+    const width = o.paperWidth === 58 ? 58 : 80;
     const invNo = escH(o.invoiceNo || 'POS');
     const dt = escH(o.date || new Date().toISOString().slice(0, 16).replace('T', ' '));
     const items = o.items || [];
@@ -957,12 +958,14 @@
 <meta charset="UTF-8">
 <title>إيصال كاشير ${invNo}</title>
 <style>
-  @page { size: 80mm auto; margin: 3mm; }
-  body { margin: 0; width: 74mm; font-family: 'IBM Plex Sans Arabic', Tahoma, sans-serif; font-size: 11px; color: #000; background: #fff; }
+  @page { margin: 2mm; }
+  body { margin: 0; width: ${width-4}mm; font-family: 'IBM Plex Sans Arabic', Tahoma, sans-serif; font-size: 11px; color: #000; background: #fff; }
   .c { text-align: center; }
   .hr { border-top: 1px dashed #000; margin: 6px 0; }
   table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
-  th, td { padding: 3px 2px; text-align: right; }
+  th, td { padding: 3px 2px; text-align: right; overflow-wrap:anywhere; }
+  tr { break-inside:avoid; }
+  thead { display:table-header-group; }
   .num { font-family: monospace; direction: ltr; text-align: left; }
   .tot { display: flex; justify-content: space-between; font-size: 13px; font-weight: 800; margin: 6px 0; }
 </style>
@@ -974,16 +977,23 @@
     <div>التاريخ: ${dt}</div>
     ${o.customerName ? `<div>العميل: ${escH(o.customerName)}</div>` : ''}
     ${o.paymentLabel ? `<div>الدفع: ${escH(o.paymentLabel)}</div>` : ''}
+    ${o.deviceLabel ? `<div>الجهاز: ${escH(o.deviceLabel)}</div>` : ''}
+    ${o.cashierId != null ? `<div>معرف الكاشير: ${escH(String(o.cashierId))}</div>` : ''}
   </div>
   <div class="hr"></div>
   <table>
     <thead><tr><th>الصنف</th><th>ك</th><th>سعر</th><th>إجمالي</th></tr></thead>
     <tbody>
-      ${items.map((x) => `<tr><td>${escH(x.item_name)}</td><td class="num">${x.qty}</td><td class="num">${fmtN(x.price)}</td><td class="num">${fmtN(x.lineTotal ?? (x.qty * x.price))}</td></tr>`).join('')}
+      ${items.map((x) => `<tr><td>${escH(x.item_name)}${x.unit_name?`<div>${escH(x.unit_name)}</div>`:''}</td><td class="num">${escH(String(x.qty))}</td><td class="num">${fmtN(x.price)}</td><td class="num">${fmtN(x.lineTotal ?? (x.qty * x.price))}</td></tr>`).join('')}
     </tbody>
   </table>
   <div class="hr"></div>
+  ${o.discount!=null?`<div>الخصم: ${escH(String(o.discount))}</div>`:''}
+  ${o.vat!=null?`<div>الضريبة: ${escH(String(o.vat))}</div>`:''}
   <div class="tot"><span>الإجمالي المطلوب:</span><span class="num">${fmtN(total)}</span></div>
+  ${Array.isArray(o.payments)&&o.payments.length?`<table><tbody>${o.payments.map(p=>`<tr><td>${escH(({CASH:'نقدي',BANK:'بنكي (مسجل محاسبياً)',CREDIT:'آجل'})[p.method]||'غير محدد')}</td><td class="num">${escH(String(p.amount_base))}</td></tr>`).join('')}</tbody></table>`:''}
+  ${o.cashReceived!=null?`<div>المستلم نقداً: ${escH(String(o.cashReceived))}</div>`:''}
+  ${o.cashChange!=null?`<div>الباقي: ${escH(String(o.cashChange))}</div>`:''}
   ${taf ? `<div style="font-size:10px;margin-bottom:6px;">${escH(taf)}</div>` : ''}
   <div class="c" style="margin-top:8px;">${qrSvg}<div style="font-size:9.5px;margin-top:3px;">شكراً لتعاملكم معنا</div></div>
 </body>
