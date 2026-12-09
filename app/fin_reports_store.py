@@ -350,23 +350,28 @@ class FinancialReportsService:
                     oiid = int(r["original_invoice_id"])
                     ret_at[oiid] = ret_at.get(oiid, 0) + decimal_value(r.get("net_total_base", 0))
             for inv in (store.sales_invoices if sales else store.purchase_invoices):
-                if inv["payment_type"] != "CREDIT" or inv["invoice_date"] > cutoff:
+                if inv["payment_type"] not in (("CREDIT","MIXED") if sales else ("CREDIT",)) or inv["invoice_date"] > cutoff:
                     continue
                 reverse = journals.get(inv.get("reversal_journal_id"))
                 if inv["status"] != "POSTED" and (not reverse or reverse <= cutoff):
                     continue
                 iid = inv["invoice_id"]
                 p = parties[inv[party+"_id"]]
-                yield {**inv, **{party+"_code": p[party+"_code"], party+"_name":p[party+"_name"]},
+                initial=decimal_value(inv.get("initial_paid_base") or 0) if sales else decimal_value(0)
+                yield {**inv, "net_total_base":decimal_value(inv["net_total_base"])-initial,
+                       "paid_amount_base":decimal_value(inv["paid_amount_base"])-initial,
+                       **{party+"_code": p[party+"_code"], party+"_name":p[party+"_name"]},
                        "known_paid": paid_at.get(iid, 0) + ret_at.get(iid, 0), "allocated_now": paid_now.get(iid, 0)}
             return
         table, parties, prefix = ("SalesInvoices","Customers","Customer") if sales else ("PurchaseInvoices","Suppliers","Supplier")
         ret_table, note_type = ("SalesReturns", "CREDIT_NOTE") if sales else ("PurchaseReturns", "DEBIT_NOTE")
+        initial = "COALESCE(I.InitialPaidBase,0)" if sales else "0"
+        types = "N'CREDIT',N'MIXED'" if sales else "N'CREDIT'"
         with self.store._connect() as conn:
             cur = conn.cursor()
             cur.execute(f"""
                 SELECT I.{prefix}Id,P.{prefix}Code,P.{prefix}Name,I.DueDate,I.InvoiceDate,
-                       I.NetTotalBase,I.PaidAmountBase,ISNULL(A.PaidAt,0),ISNULL(A.PaidNow,0),ISNULL(RT.RetAt,0)
+                       I.NetTotalBase-{initial},I.PaidAmountBase-{initial},ISNULL(A.PaidAt,0),ISNULL(A.PaidNow,0),ISNULL(RT.RetAt,0)
                 FROM dbo.{table} I JOIN dbo.{parties} P ON P.{prefix}Id=I.{prefix}Id
                 LEFT JOIN dbo.JournalHeaders R ON R.JournalId=I.ReversalJournalId
                 LEFT JOIN (
@@ -385,7 +390,7 @@ class FinancialReportsService:
                     FROM dbo.{ret_table} RT0
                     WHERE RT0.RefundType=? GROUP BY RT0.OriginalInvoiceId
                 ) RT ON I.InvoiceId=RT.OriginalInvoiceId
-                WHERE I.InvoiceDate<=? AND I.PaymentType=N'CREDIT' AND (I.Status=N'POSTED' OR R.JournalDate>?)
+                WHERE I.InvoiceDate<=? AND I.PaymentType IN ({types}) AND (I.Status=N'POSTED' OR R.JournalDate>?)
             """, (cutoff,cutoff,kind,cutoff,cutoff,note_type,cutoff,cutoff))
             for row in cur:
                 # Adding two SQL SUM(DECIMAL(18,4)) results would reduce scale
