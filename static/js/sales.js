@@ -902,7 +902,7 @@
     const [cusRes, stRes, itRes, unRes, pilotRes] = await Promise.all([
       apiFetch('/api/sales/customers'),
       apiFetch('/api/master/stores'),
-      apiFetch('/api/master/items?page=1&page_size=40&include_inactive=false'),
+      apiFetch('/api/sales/pos-search?limit=40'),
       apiFetch('/api/master/units'),
       apiFetch('/api/sales/pos/workspace').catch(()=>({enabled:false})),
     ]);
@@ -973,7 +973,9 @@
     let searchSequence = 0;
     let renderVersion = 0;
     async function lookup(text) {
-      return (await apiFetch(`/api/master/items?search=${encodeURIComponent(text)}&page=1&page_size=40&include_inactive=false`)).items || [];
+      const first=await apiFetch(`/api/sales/pos-search?search=${encodeURIComponent(text)}&limit=40`);
+      if((first.items||[]).length||!text.trim())return first.items||[];
+      return (await apiFetch(`/api/sales/pos-search?search=${encodeURIComponent(text)}&contains=true&limit=40`)).items||[];
     }
     async function addItem(it, deferRender = false, stillCurrent = () => true) {
       if (paying || outcomeUnknown) return;
