@@ -914,6 +914,7 @@
     let pilot = pilotRes || {enabled:false};
     let activeDraft = null, pendingClaim = null, pendingReview = null, pendingHold = null;
     let pilotBusy = false;
+    let shiftHistory = null, selectedShiftReport = null;
     let openId = window.newPostingId(), closeId = window.newPostingId();
     const pilotRoot = '/api/sales/pos/shifts';
     const shiftPath = () => pilotRoot+'/'+encodeURIComponent(pilot.shift.shift_id);
@@ -1047,6 +1048,19 @@
       lastFailedCode = event.code || event.item?.item_code || '';
       if (isCurrent()) toast((event.code ? event.code + ': ' : '') + arErr(err,'تعذر إضافة الصنف.'),'error');
     });
+    function shiftReportPanel() {
+      const report=selectedShiftReport;
+      return `<div class="panel section-card" style="margin-bottom:14px;">
+        <div class="toolbar"><button type="button" id="posShiftHistory" class="btn">سجل الورديات</button></div>
+        ${shiftHistory?`<div class="table-wrap"><table><thead><tr><th>تاريخ الوردية</th><th>الجهاز</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody>
+          ${shiftHistory.map((s,i)=>`<tr><td>${escapeHtml(String(s.business_date))}</td><td>${escapeHtml(s.device_label)}</td><td>${s.status==='CLOSED'?'مغلقة':'مفتوحة'}</td><td><button type="button" class="btn btn-sm pos-shift-report" data-idx="${i}">التقرير</button></td></tr>`).join('')||'<tr><td colspan="4">لا توجد ورديات</td></tr>'}</tbody></table></div>`:''}
+        ${report?`<h4>تقرير الوردية — ${escapeHtml(String(report.shift.business_date))}</h4>
+          <p>المستندات حسب حالتها الحالية؛ الإجماليات الأصلية قبل المرتجعات، وليست صافي النقد عند الإغلاق.</p>
+          <div class="table-wrap"><table><tbody>
+          ${[['الفواتير المرحلة',report.posted_count],['الملغاة',report.cancelled_count],['المبيعات النقدية الأصلية',report.cash_sales_gross],['المبيعات البنكية الأصلية',report.bank_sales_gross],['المبيعات الآجلة الأصلية',report.credit_sales_gross],['إجمالي المبيعات المرحلة',report.gross_posted_sales],['النقد الافتتاحي',report.shift.opening_count],['النقد المتوقع عند الإغلاق',report.shift.expected_cash],['النقد المعدود',report.shift.counted_cash],['فرق الإغلاق',report.shift.difference],['سبب الفرق',report.shift.difference_reason]].map(([k,v])=>`<tr><th>${k}</th><td class="mono">${escapeHtml(v==null?'غير مسجل':String(v))}</td></tr>`).join('')}
+          </tbody></table></div><p>المبلغ البنكي مسجل محاسبياً، ولم يتم تأكيده مصرفياً.</p>`:''}
+        </div>`;
+    }
     function pilotPanel() {
       if (!pilot.enabled) return '';
       if (!pilot.shift) return `<div class="panel section-card" style="margin-bottom:14px;">
@@ -1088,6 +1102,7 @@
 
       container.innerHTML = `
         ${pilotPanel()}
+        ${pilot.enabled?shiftReportPanel():''}
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:16px;">
           <div class="panel section-card">
             ${window.ErpInputPro ? window.ErpInputPro.kbdBarHtml([{ key: 'F2', label: 'تركيز الباركود' }, { key: 'Enter', label: 'إضافة فورية للسلة' }]) : ''}
@@ -1326,6 +1341,15 @@
       const bind=(id,fn)=>q(id)?.addEventListener('click',()=>void run(fn));
       const reason=()=>q('posActionReason')?.value.trim()||'';
       const clearCart=()=>{cart=[];activeDraft=null;pendingClaim=null;pendingReview=null;pendingHold=null;requestId=window.newPostingId();scanCompleted=scanFailed=0;lastFailedCode='';};
+      bind('posShiftHistory',async()=>{
+        if(cart.length||pendingHold||pendingReview)throw Error('أكمل السلة الحالية قبل فتح سجل الورديات.');
+        shiftHistory=(await apiFetch(pilotRoot)).items||[];
+      });
+      container.querySelectorAll('.pos-shift-report').forEach(b=>b.onclick=()=>void run(async()=>{
+        if(cart.length||pendingHold||pendingReview)throw Error('أكمل السلة الحالية أولاً.');
+        const s=shiftHistory[Number(b.dataset.idx)];
+        if(s)selectedShiftReport=await apiFetch(pilotRoot+'/'+encodeURIComponent(s.shift_id)+'/report');
+      }));
       if(!pilot.shift) {
         lock();
         bind('posOpenShift',async()=>{
@@ -1394,7 +1418,9 @@
         const counted=q('posCountedCash').value.trim(),why=reason();
         if(typeof window.openGlassConfirmModal!=='function'||!await window.openGlassConfirmModal('إغلاق الوردية وتثبيت النقد المعدود؟'))return;
         const r=await postJson(shiftPath()+'/close',{request_id:closeId,counted,reason:why});
-        toast('أغلقت الوردية؛ الفرق: '+r.shift.difference,'success');closeId=window.newPostingId();await refreshPilot();
+        toast('أغلقت الوردية؛ الفرق: '+r.shift.difference,'success');closeId=window.newPostingId();
+        const closedPath=shiftPath(); await refreshPilot();
+        selectedShiftReport=await apiFetch(closedPath+'/report');shiftHistory=(await apiFetch(pilotRoot)).items||[];
       });
       if(outcomeUnknown||pilotBusy||scanQueue.pending())container.querySelectorAll('#posHoldDraft,#posRefreshDrafts,#posReleaseDraft,#posAcceptReview,#posCancelReview,#posPreviewClose,#posCloseShift,.pos-claim,.pos-discard,.pos-recover').forEach(b=>b.disabled=true);
     }
