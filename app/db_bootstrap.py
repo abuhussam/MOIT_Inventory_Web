@@ -70,6 +70,7 @@ MIGRATIONS = (
     "032_PosShifts.sql",
     "033_PosDraftDiscard.sql",
     "034_PosMixedPayments.sql",
+    "035_PosSearch.sql",
 )
 
 
@@ -169,7 +170,9 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
                 IF OBJECT_ID(N'dbo.PosShifts',N'U') IS NULL OR COL_LENGTH(N'dbo.PosDrafts',N'ShiftId') IS NULL
                     THROW 51032, N'مخطط ورديات الكاشير غير مكتمل.', 1;
                 IF OBJECT_ID(N'dbo.PosInvoicePayments',N'U') IS NULL OR OBJECT_ID(N'dbo.PosShiftInvoices',N'U') IS NULL OR COL_LENGTH(N'dbo.SalesInvoices',N'InitialPaidBase') IS NULL
-                    THROW 51034, N'مخطط الدفع المختلط غير مكتمل.', 1;""")
+                    THROW 51034, N'مخطط الدفع المختلط غير مكتمل.', 1;
+                IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.Items') AND name=N'IX_Items_PosActiveName')
+                    THROW 51035, N'فهرس بحث الكاشير غير مكتمل.', 1;""")
             return {"status": "already_initialized", "database": database,
                     "verified_migrations": sorted(verified), "legacy_unverified": sorted(already - verified)}
         conn.autocommit = False
@@ -202,7 +205,9 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
                 IF OBJECT_ID(N'dbo.PosShifts',N'U') IS NULL OR COL_LENGTH(N'dbo.PosDrafts',N'ShiftId') IS NULL
                     THROW 51032, N'مخطط ورديات الكاشير غير مكتمل.', 1;
                 IF OBJECT_ID(N'dbo.PosInvoicePayments',N'U') IS NULL OR OBJECT_ID(N'dbo.PosShiftInvoices',N'U') IS NULL OR COL_LENGTH(N'dbo.SalesInvoices',N'InitialPaidBase') IS NULL
-                    THROW 51034, N'مخطط الدفع المختلط غير مكتمل.', 1;""")
+                    THROW 51034, N'مخطط الدفع المختلط غير مكتمل.', 1;
+                IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.Items') AND name=N'IX_Items_PosActiveName')
+                    THROW 51035, N'فهرس بحث الكاشير غير مكتمل.', 1;""")
             conn.commit()
         except Exception:
             conn.rollback()
