@@ -8,6 +8,7 @@ import os
 from uuid import uuid4
 import logging
 from threading import Lock
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Dict, List
 
@@ -15,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from .config import AppSettings, BASE_DIR
+from .backup_policy import BackupPolicy, policy_health
 from .db_bootstrap import ensure_database_initialized
 from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .permissions import enforce_permission
@@ -69,6 +71,41 @@ def verify_backup_manifest(path: Path, database: str) -> None:
         raise ValueError("بصمة النسخة الاحتياطية غير مطابقة أو ملف التحقق غير صالح.") from exc
 
 
+class BackupBusyError(RuntimeError):
+    pass
+
+
+@contextmanager
+def backup_operation_lock(directory: Path):
+    """Shared nonblocking OS file lock for local web and scheduled processes."""
+    with (directory / ".recovery-operation.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            if lock.seek(0, os.SEEK_END) == 0:
+                lock.write(bytes(1))
+                lock.flush()
+            lock.seek(0)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise BackupBusyError("توجد عملية نسخ أو استعادة قيد التنفيذ.") from exc
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise BackupBusyError("توجد عملية نسخ أو استعادة قيد التنفيذ.") from exc
+            try:
+                yield
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
 class BackupActionPayload(BaseModel):
     backup_path: str = Field(default="", max_length=400)
     confirm_phrase: str = ""
@@ -102,11 +139,16 @@ class BackupRestoreService:
             db_name = str(row[0]) if row else self.settings.sql.database
             rec_model = str(row[1]) if row else "UNKNOWN"
         files = sorted(self.backup_dir.glob("*.bak"), key=lambda p: p.stat().st_mtime, reverse=True)
+        try:
+            policy = self.get_policy_health()
+        except (OSError, ValueError, TypeError):
+            policy = {"enabled": False, "warnings": ["POLICY_UNAVAILABLE"], "due": None}
         return {
             "mode": "sqlserver",
             "server": self.settings.sql.server,
             "database": db_name,
             "recovery_model": rec_model,
+            "policy": policy,
             "backup_dir": str(self.backup_dir),
             "backups": [
                 {
@@ -119,7 +161,17 @@ class BackupRestoreService:
             ],
         }
 
+    def get_policy_health(self):
+        return policy_health(self.backup_dir, self.settings.sql.database,
+                             BackupPolicy.load(BASE_DIR / "backup-policy.local.json"))
+
     def create_backup(self, actor_id: int) -> Dict[str, Any]:
+        if self.is_demo:
+            return self._create_backup(actor_id)
+        with backup_operation_lock(self.backup_dir):
+            return self._create_backup(actor_id)
+
+    def _create_backup(self, actor_id: int) -> Dict[str, Any]:
         ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         if self.is_demo:
             fname = f"LocalInventory_Demo_{ts}.json"
@@ -173,6 +225,12 @@ class BackupRestoreService:
         return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
 
     def restore_backup(self, backup_path: str, confirm_phrase: str, actor_id: int) -> Dict[str, Any]:
+        if self.is_demo:
+            return self._restore_backup(backup_path, confirm_phrase, actor_id)
+        with backup_operation_lock(self.backup_dir):
+            return self._restore_backup(backup_path, confirm_phrase, actor_id)
+
+    def _restore_backup(self, backup_path: str, confirm_phrase: str, actor_id: int) -> Dict[str, Any]:
         if confirm_phrase.strip().upper() != "RESTORE":
             raise ValueError("لتأكيد الاستعادة، يجب كتابة كلمة التأكيد RESTORE بدقة.")
         if not backup_path.strip():
@@ -242,6 +300,8 @@ def build_backup_router(backup_svc: BackupRestoreService, get_current_session: C
         enforce_permission(session.permissions, "BackupRestore", "add")
         try:
             return {"ok": True, "backup": backup_svc.create_backup(session.user_id)}
+        except BackupBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as exc:
             logging.getLogger(__name__).error("Backup creation failed (%s)", type(exc).__name__)
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="فشل إنشاء النسخة أو التحقق منها. راجع مسؤول الخادم.") from exc
@@ -264,22 +324,28 @@ def build_backup_router(backup_svc: BackupRestoreService, get_current_session: C
             raise HTTPException(status_code=409, detail="توجد عملية استعادة قيد التنفيذ.")
         try:
             if not backup_svc.is_demo:
-                request.app.state.schema_ready = False
+                with backup_operation_lock(backup_svc.backup_dir):
+                    request.app.state.schema_ready = False
+                    try:
+                        return backup_svc._restore_backup(body.backup_path, body.confirm_phrase, session.user_id)
+                    finally:
+                        try:
+                            ensure_database_initialized(backup_svc.settings)
+                            request.app.state.schema_ready = True
+                        except Exception as exc:
+                            logging.getLogger(__name__).exception("فشل التحقق بعد محاولة الاستعادة")
+                            raise HTTPException(status_code=503, detail="تعذر تأكيد جاهزية القاعدة بعد محاولة الاستعادة.") from exc
             return backup_svc.restore_backup(body.backup_path, body.confirm_phrase, session.user_id)
+        except HTTPException:
+            raise
+        except BackupBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         except Exception as exc:
             logging.getLogger(__name__).exception("فشلت استعادة قاعدة البيانات")
             raise HTTPException(status_code=500, detail="فشلت الاستعادة. راجع سجل الخادم وحالة القاعدة.") from exc
         finally:
-            try:
-                if not backup_svc.is_demo:
-                    ensure_database_initialized(backup_svc.settings)
-                    request.app.state.schema_ready = True
-            except Exception as exc:
-                logging.getLogger(__name__).exception("فشل التحقق بعد محاولة الاستعادة")
-                raise HTTPException(status_code=503, detail="تعذر تأكيد جاهزية القاعدة بعد محاولة الاستعادة.") from exc
-            finally:
-                backup_svc.restore_lock.release()
+            backup_svc.restore_lock.release()
 
     return router
