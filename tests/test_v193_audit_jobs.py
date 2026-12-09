@@ -34,6 +34,52 @@ class DurableAuditJobs(unittest.TestCase):
         self.assertTrue(fresh.finish(jid,new_token,{"new":True}))
         self.assertEqual(fresh.get(jid)["result"],{"new":True})
 
+    def test_finish_samples_clock_after_lock_acquisition(self):
+        jid=self.q.enqueue(self.target)
+        _,token=self.q.claim(self.target,lease_seconds=10)
+        original=self.q.connect
+        # Deterministic lock-delay simulation: the clock advances while the
+        # connection's BEGIN IMMEDIATE is executing.
+        owner=self
+        class DelayedConnection:
+            def __init__(self,db): self.db=db
+            def __enter__(self): return self.db.__enter__()
+            def __exit__(self,*args): return self.db.__exit__(*args)
+            def close(self): self.db.close()
+            def execute(self,sql,*args):
+                result=self.db.execute(sql,*args)
+                if sql=="BEGIN IMMEDIATE": owner.now+=11
+                return result
+        self.q.connect=lambda:DelayedConnection(original())
+        try:
+            self.assertFalse(self.q.finish(jid,token,{"status":"CHECKS_PASSED"}))
+        finally:
+            self.q.connect=original
+        self.assertEqual(self.q.get(jid)["state"],"RUNNING")
+
+    def test_claim_samples_clock_after_lock_acquisition(self):
+        jid=self.q.enqueue(self.target)
+        original=self.q.connect
+        def delayed_connection():
+            self.now+=11
+            return original()
+        self.q.connect=delayed_connection
+        try:
+            _,token=self.q.claim(self.target,lease_seconds=10)
+        finally:
+            self.q.connect=original
+        self.assertTrue(self.q.finish(jid,token,{"status":"CHECKS_PASSED"}))
+
+    def test_run_one_rejects_unpublished_result(self):
+        jid=self.q.enqueue(self.target)
+        def late_audit(target):
+            self.now+=11
+            return {"status":"CHECKS_PASSED"}
+        with self.assertRaisesRegex(RuntimeError,"not published"):
+            self.q.run_one(self.target,late_audit,lease_seconds=10)
+        self.assertEqual(self.q.get(jid)["state"],"RUNNING")
+        self.assertIsNone(self.q.get(jid)["result"])
+
     def test_concurrent_claim_is_exclusive(self):
         self.q.enqueue(self.target)
         with ThreadPoolExecutor(max_workers=8) as pool:
