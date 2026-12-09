@@ -74,12 +74,21 @@ with sync_playwright() as p:
           window.newPostingId=()=>crypto.randomUUID();
           window.showToast=()=>{};
           window.postCalls=0;
+          window.scanLookups=[];
+          window.scanGate=new Promise(resolve=>{window.scanRelease=resolve;});
           const fixture = async (url,opts={})=>{
             if(opts.method==='POST') { window.postCalls++; throw Error('posting prohibited in fixture'); }
             if(url.includes('/customers')) return {items:[{customer_id:1,customer_name:'Fixture customer'}]};
             if(url.includes('/stores')) return {items:[{store_id:1,store_name:'Fixture store',is_leaf:true,is_active:true}]};
             if(url.includes('/units')) return {items:[{unit_id:1,unit_name:'Unit'}]};
             if(url.includes('/prices/resolve')) return {source:'LIST',sale_price_base:12.3456};
+            if(url.includes('/pos-item/')) {
+              const code=decodeURIComponent(url.split('/').pop());
+              window.scanLookups.push(code);
+              await window.scanGate;
+              if(code!=='001') throw Error('unknown fixture barcode');
+              return {item:{item_id:1,item_code:'001',item_name:'Fixture item',unit_id:1}};
+            }
             if(url.includes('/items')) return {items:[{item_id:1,item_code:'001',item_name:'Fixture item',unit_id:1}]};
             throw Error('unexpected fixture URL: '+url);
           };
@@ -110,6 +119,33 @@ with sync_playwright() as p:
         assert page.locator('.pos-c-qty').count() == 0
         assert page.evaluate('window.postCalls') == 0
         results.append({'browser':name,'case':'UX-0019/0022 actual POS invalid values and confirmed clear','status':'PASS'})
+        # Use the actual input/Enter listener while the first API lookup is held.
+        # 100 rapid valid scans plus an unknown code must not overwrite input or
+        # allow posting before the queue settles. Synthetic keyboard events.
+        page.evaluate("""() => {
+          const search=document.querySelector('#posSearch');
+          search.focus();
+          for(let i=0;i<101;i++){
+            search.value=i===50?'missing':'001';
+            search.dispatchEvent(new Event('input',{bubbles:true}));
+            search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+            if(search.value!=='') throw Error('scan input not cleared synchronously');
+          }
+        }""")
+        assert page.locator('#posPayCash').is_disabled()
+        assert page.locator('#posClear').is_disabled()
+        assert page.evaluate('window.scanLookups') == ['001']
+        assert page.evaluate('window.postCalls') == 0
+        page.evaluate('window.scanRelease()')
+        page.wait_for_function("""() => document.querySelector('#posScanStatus').textContent.includes('معلقة: 0') &&
+          document.querySelector('.pos-c-qty')?.value==='100'""")
+        assert page.evaluate('window.scanLookups') == ['001']*50+['missing']+['001']*50
+        assert 'مضافة: 100' in page.locator('#posScanStatus').inner_text()
+        assert 'مرفوضة: 1' in page.locator('#posScanStatus').inner_text()
+        assert page.locator('#posPayCash').is_enabled()
+        assert page.evaluate('window.postCalls') == 0
+        results.append({'browser':name,'case':'v20 POS FIFO 100 valid scans + one rejection, actual DOM with synthetic API','status':'PASS'})
+
         # Actual shared paste preview UI, deliberately no backend writes.
         page.reload()
         page.set_content('<main id="masterView"></main>')
