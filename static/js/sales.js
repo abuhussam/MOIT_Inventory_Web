@@ -962,7 +962,7 @@
         const next = Math.round(existing.qty * 1000) + 1000;
         if (!Number.isSafeInteger(next)) throw Error('الكمية تتجاوز الحد الآمن.');
         existing.qty = next / 1000;
-      } else cart.push({item_id:it.item_id, item_name:it.item_name, unit_id:uid, qty:1, price:Number(price.sale_price_base)});
+      } else cart.push({item_id:it.item_id, item_name:it.item_name, unit_id:uid, unit_name:it.unit_name || String(uid), qty:1, price:Number(price.sale_price_base)});
       if (!deferRender) {
         filterText = '';
         renderPos();
@@ -1062,7 +1062,7 @@
                 <tbody>
                   ${cart.map((c, idx) => `
                     <tr>
-                      <td>${escapeHtml(c.item_name)}</td>
+                      <td>${escapeHtml(c.item_name)}<div style="font-size:12px;color:var(--muted);">${escapeHtml(c.unit_name || String(c.unit_id))}</div></td>
                       <td><input type="number" required min="0.001" step="0.001" class="input mono pos-c-qty" data-idx="${idx}" value="${c.qty}" style="width:65px;padding:4px 6px;"></td>
                       <td><input type="number" required min="0" step="0.0001" class="input mono pos-c-pr" data-idx="${idx}" value="${c.price}" style="width:82px;padding:4px 6px;"></td>
                       <td class="mono pos-line-total">${fmtNum(c.qty * c.price)}</td>
@@ -1236,6 +1236,7 @@
               customer_id: Number(document.getElementById('posCus').value),
               store_id: Number(document.getElementById('posStore').value),
               payment_type: payType,
+              is_pos: true,
               notes: 'نقطة البيع السريعة (POS)',
               lines: cart.map((c) => ({ item_id: c.item_id, unit_id: c.unit_id, quantity: c.qty, unit_price_foreign: c.price })),
             }),
