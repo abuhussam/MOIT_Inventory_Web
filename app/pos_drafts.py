@@ -71,9 +71,9 @@ def _save(unit,draft_id,row,insert=False):
                     (draft_id,row["owner_id"],row["branch_id"],row["store_id"],row["status"],row["claim_id"],
                      row["revision"],row["payload"],row["snapshot"],row["invoice_id"],row.get("shift_id")))
     else:
-        cur.execute("""UPDATE dbo.PosDrafts SET Status=?,ClaimId=?,Revision=?,SnapshotJson=?,InvoiceId=?,UpdatedAt=SYSUTCDATETIME()
+        cur.execute("""UPDATE dbo.PosDrafts SET Status=?,ClaimId=?,Revision=?,PayloadJson=?,SnapshotJson=?,InvoiceId=?,UpdatedAt=SYSUTCDATETIME()
                         WHERE DraftId=? AND OwnerId=? AND BranchId=?""",
-                    (row["status"],row["claim_id"],row["revision"],row["snapshot"],row["invoice_id"],
+                    (row["status"],row["claim_id"],row["revision"],row["payload"],row["snapshot"],row["invoice_id"],
                      draft_id,row["owner_id"],row["branch_id"]))
         if cur.rowcount!=1:
             finish_sql_cursor(cur)
@@ -268,3 +268,43 @@ def recover_claim(store,draft_id,owner,branch,shift_id,expected_revision,reason)
         _save(unit,draft_id,row)
         store.write_audit_log("PosDrafts",None,"EDIT","استرداد حجز المسودة وإبطال الرمز السابق: "+reason[:250],owner,conn=unit)
         return _public(draft_id,row)
+
+
+def edit_claimed(store,draft_id,owner,branch,shift_id,old_claim,new_claim,revision,payload,snapshot_provider):
+    """Compare-and-swap edit; rotate claim to fence the previous checkout.
+    Exact retry returns the saved revision, never creates another draft.
+    """
+    did,old_claim,new_claim=map(_uuid,(draft_id,old_claim,new_claim))
+    if old_claim==new_claim:
+        raise ValueError("معرف الحجز الجديد يجب أن يكون مختلفاً.")
+    if payload.get("payment_type")!="CASH" or not 1<=len(payload.get("lines") or [])<=100:
+        raise ValueError("تعديل المسودة النقدية يتطلب من 1 إلى 100 سطر.")
+    raw=_json({**payload,"request_id":did,"is_pos":True})
+    with transaction(store) as unit:
+        row=assert_draft_scope(store,unit,did,owner,branch,shift_id)
+        _require_bound_shift(store,unit,row,payload)
+        if row["status"]=="CLAIMED" and row["claim_id"]==new_claim and row["revision"]==int(revision)+1 and row["payload"]==raw:
+            return {**_public(did,row),"payload":json.loads(raw),"claim_id":new_claim}
+        if row["status"]!="CLAIMED" or row["claim_id"]!=old_claim or row["revision"]!=int(revision):
+            raise PostingConflict("تغيرت نسخة المسودة أو انتهى الحجز.")
+        original=json.loads(row["payload"])
+        # No silent change of date or scope; editable fields are explicitly bounded.
+        if any(original.get(k)!=payload.get(k) for k in set(original)|set(payload)
+               if k not in {"lines","notes","request_id","is_pos"}):
+            raise ValueError("تغيير نطاق أو بيانات رأس المسودة غير مسموح.")
+        latest=snapshot_provider(json.loads(raw))
+        if any(not x["sufficient"] for x in latest.get("stock",[])):
+            raise ValueError("المخزون لا يكفي للكميات المعدلة.")
+        row.update(payload=raw,snapshot=_json(latest),revision=row["revision"]+1,claim_id=new_claim)
+        _save(unit,did,row)
+        store.write_audit_log("PosDrafts",None,"EDIT","تعديل المسودة وإبطال الحجز السابق",owner,conn=unit)
+        return {**_public(did,row),"payload":json.loads(raw),"claim_id":new_claim}
+
+
+def draft_status(store,draft_id,owner,branch,shift_id,claim_id=None):
+    with transaction(store) as unit:
+        row=assert_draft_scope(store,unit,draft_id,owner,branch,shift_id)
+        out=_public(_uuid(draft_id),row)
+        if row["status"]=="CLAIMED" and claim_id and row["claim_id"]==_uuid(claim_id):
+            out.update(payload=json.loads(row["payload"]),claim_id=row["claim_id"])
+        return out
