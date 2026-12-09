@@ -1074,9 +1074,9 @@
         ${shiftHistory?`<div class="table-wrap"><table><thead><tr><th>تاريخ الوردية</th><th>الجهاز</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody>
           ${shiftHistory.map((s,i)=>`<tr><td>${escapeHtml(String(s.business_date))}</td><td>${escapeHtml(s.device_label)}</td><td>${s.status==='CLOSED'?'مغلقة':'مفتوحة'}</td><td><button type="button" class="btn btn-sm pos-shift-report" data-idx="${i}">التقرير</button></td></tr>`).join('')||'<tr><td colspan="4">لا توجد ورديات</td></tr>'}</tbody></table></div>`:''}
         ${report?`<h4>تقرير الوردية — ${escapeHtml(String(report.shift.business_date))}</h4>
-          <p>المستندات حسب حالتها الحالية؛ الإجماليات الأصلية قبل المرتجعات، وليست صافي النقد عند الإغلاق.</p>
+          <p>المستندات حسب حالتها الحالية؛ المرتجعات منسوبة لوردية البيع الأصلي لا لوقت الرد. ليست صافي النقد عند الإغلاق.</p>
           <div class="table-wrap"><table><tbody>
-          ${[['الفواتير المرحلة',report.posted_count],['الملغاة',report.cancelled_count],['المبيعات النقدية الأصلية',report.cash_sales_gross],['المبيعات البنكية الأصلية',report.bank_sales_gross],['المبيعات الآجلة الأصلية',report.credit_sales_gross],['إجمالي المبيعات المرحلة',report.gross_posted_sales],['النقد الافتتاحي',report.shift.opening_count],['النقد المتوقع عند الإغلاق',report.shift.expected_cash],['النقد المعدود',report.shift.counted_cash],['فرق الإغلاق',report.shift.difference],['سبب الفرق',report.shift.difference_reason]].map(([k,v])=>`<tr><th>${k}</th><td class="mono">${escapeHtml(v==null?'غير مسجل':String(v))}</td></tr>`).join('')}
+          ${[['الفواتير المرحلة',report.posted_count],['الملغاة',report.cancelled_count],['المبيعات النقدية الأصلية',report.cash_sales_gross],['المبيعات البنكية الأصلية',report.bank_sales_gross],['المبيعات الآجلة الأصلية',report.credit_sales_gross],['إجمالي المبيعات المرحلة',report.gross_posted_sales],['عدد المرتجعات المنسوبة للفواتير',report.attributed_return_count],['قيمة المرتجعات المنسوبة للفواتير',report.attributed_return_total],['الصافي الحالي بعد المرتجعات المنسوبة للفواتير',report.attributed_net_sales],['النقد الافتتاحي',report.shift.opening_count],['النقد المتوقع عند الإغلاق',report.shift.expected_cash],['النقد المعدود',report.shift.counted_cash],['فرق الإغلاق',report.shift.difference],['سبب الفرق',report.shift.difference_reason]].map(([k,v])=>`<tr><th>${k}</th><td class="mono">${escapeHtml(v==null?'غير مسجل':String(v))}</td></tr>`).join('')}
           </tbody></table></div><p>المبلغ البنكي مسجل محاسبياً، ولم يتم تأكيده مصرفياً.</p>`:''}
         </div>`;
     }
@@ -1167,7 +1167,7 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               ${item.can_add ? '<button type="button" id="posPayCash" class="btn btn-primary" style="flex:1;">💵 بيع نقدي فوري</button><button type="button" id="posPayBank" class="btn" style="flex:1;">🏦 بيع بنكي</button>' : ''}
               ${item.can_add && mixedEnabled() && !activeDraft ? '<button type="button" id="posPayMixed" class="btn">دفع مختلط</button>' : ''}
-              ${item.can_print ? '<button type="button" id="posPrint80Btn" class="btn" title="طباعة إيصال كاشير حراري 80mm">🧾 إيصال 80mm</button>' : ''}
+              ${item.can_print ? '<select id="posPaperWidth" class="select" aria-label="عرض ورق الإيصال"><option value="80">80mm</option><option value="58">58mm</option></select><button type="button" id="posPrint80Btn" class="btn" title="طباعة آخر إيصال مؤكد">🧾 إيصال حراري</button>' : ''}
               <button type="button" id="posClear" class="btn btn-danger">تفريغ</button>
             </div>
           </div>
@@ -1291,8 +1291,10 @@
             window.ErpPrintPro.printPosReceipt80mm({
               invoiceNo: inv.invoice_no, date: inv.invoice_date,
               customerName: inv.customer_name, paymentLabel: inv.payment_type_ar || inv.payment_type,
-              items: inv.lines.map(ln => ({ item_name: ln.item_name, qty: ln.quantity, price: ln.unit_price_foreign, lineTotal: ln.line_total_base })),
-              total: inv.net_total_base,
+              items: inv.lines.map(ln => ({ item_name: ln.item_name, unit_name:ln.unit_name, qty: ln.quantity, price: ln.unit_price_foreign, lineTotal: ln.line_total_base })),
+              total: inv.net_total_base, paperWidth:Number(container.querySelector('#posPaperWidth')?.value||80),
+              payments:inv.payments, cashReceived:inv.pos_receipt?.cash_received,cashChange:inv.pos_receipt?.cash_change,deviceLabel:inv.pos_receipt?.device_label,
+              discount:inv.discount_foreign,vat:inv.vat_amount_base,
             });
           } catch (err) { toast(arErr(err, 'تعذرت طباعة الفاتورة المؤكدة.'), 'error'); }
           finally { posPrBtn.disabled = false; }
