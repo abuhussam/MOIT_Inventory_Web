@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Callable, List, Optional
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
@@ -22,7 +23,7 @@ class CustomerPayload(BaseModel):
     email: str = ""
     address: str = ""
     tax_no: str = ""
-    credit_limit_base: float = 0.0
+    credit_limit_base: Decimal = Decimal("0")
     account_id: Optional[int] = None
     customer_group_id: Optional[int] = None
     is_active: bool = True
