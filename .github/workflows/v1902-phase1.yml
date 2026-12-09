@@ -2,7 +2,7 @@ name: v19.0.2 verification (candidate)
 on:
   push:
     branches: [fix/v19.0.2-hardening, fix/v19.1-financial-integrity, feature/v19.2-enterprise-ux-turbocore, feature/v19.2-phase2-workspace-lab, feature/v19.2-phase3-financial-entry-lab, feature/v19.2-phase4-design-performance-lab, feature/v19.2-phase5-certification-lab, feature/v19.3-financial-turbocore, feature/v20.0-commercial-reliability]
-    paths: ['app/**', 'sql/**', 'static/**', 'tests/**', 'requirements.txt', 'acceptance/**.py', 'acceptance/**.sh', 'acceptance/**.cjs', '.github/workflows/v1902-phase1.yml']
+    paths: ['app/**', 'sql/**', 'static/**', 'tests/**', 'requirements.txt', 'acceptance/**.py', 'acceptance/**.sh', 'acceptance/**.cjs', 'docs/acceptance/v20.0-commercial-reliability/**', '.github/workflows/v1902-phase1.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +12,7 @@ concurrency:
 jobs:
   regression:
     # Explicit focused SQL iterations are not final certification.
-    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[sql-lab-only]') }}
+    if: ${{ github.ref == 'refs/heads/feature/v20.0-commercial-reliability' || github.event_name != 'push' || !contains(github.event.head_commit.message, '[sql-lab-only]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -73,7 +73,7 @@ jobs:
             release-package/
           retention-days: 7
   browser:
-    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[sql-lab-only]') }}
+    if: ${{ github.ref == 'refs/heads/feature/v20.0-commercial-reliability' || github.event_name != 'push' || !contains(github.event.head_commit.message, '[sql-lab-only]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
