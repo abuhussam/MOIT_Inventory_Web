@@ -193,7 +193,7 @@ class PurchasingService:
             acc = accts.get(r["account_id"], {})
             r["account_code"] = acc.get("account_code", "")
             r["account_name"] = acc.get("account_name", "")
-            r["payable_balance_base"] = float(bal_map.get(r["supplier_id"], 0))
+            r["payable_balance_base"] = legacy_input_number(bal_map.get(r["supplier_id"], 0))
             gid = r.get("supplier_group_id")
             grp = sg_map.get(int(gid)) if gid else None
             r["supplier_group_id"] = int(gid) if gid else None
