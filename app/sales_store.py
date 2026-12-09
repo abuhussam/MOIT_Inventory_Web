@@ -107,7 +107,8 @@ class SalesService:
 
     # ---------------- CUSTOMERS ----------------
     def list_customers(
-        self, search: str = "", include_inactive: bool = False, group_id: Optional[int] = None
+        self, search: str = "", include_inactive: bool = False, group_id: Optional[int] = None,
+        *, _exact_financial: bool = False
     ) -> List[Dict[str, Any]]:
         q = (search or "").strip().lower()
         accts = {a["account_id"]: a for a in self.acct.list_accounts(include_inactive=True)}
@@ -119,15 +120,15 @@ class SalesService:
                 rows = [r for r in rows if r.get("customer_group_id") == int(group_id)]
             if q:
                 rows = [r for r in rows if q in r["customer_code"].lower() or q in r["customer_name"].lower() or q in r["phone"].lower()]
-            bal_map: Dict[int, float] = {}
+            bal_map = {}
             for inv in self.store.sales_invoices:  # type: ignore
                 if inv["status"] == "POSTED" and inv["payment_type"] == "CREDIT":
                     cid = int(inv["customer_id"])
-                    bal_map[cid] = round(bal_map.get(cid, 0.0) + float(inv["net_total_base"]) - float(inv["paid_amount_base"]), 4)
+                    bal_map[cid] = bal_map.get(cid, 0) + decimal_value(inv["net_total_base"]) - decimal_value(inv["paid_amount_base"])
             for sr in getattr(self.store, "sales_returns", []):
                 if sr.get("status") == "POSTED" and sr.get("refund_type") == "CREDIT_NOTE":
                     cid = int(sr["customer_id"])
-                    bal_map[cid] = round(bal_map.get(cid, 0.0) - float(sr.get("net_total_base") or 0.0), 4)
+                    bal_map[cid] = bal_map.get(cid, 0) - decimal_value(sr["net_total_base"])
         else:
             sql_store: SqlServerDataStore = self.store  # type: ignore
             bal_map = {}
@@ -151,7 +152,7 @@ class SalesService:
                         {
                             "customer_id": int(r[0]), "customer_code": str(r[1]), "customer_name": str(r[2]),
                             "phone": str(r[3] or ""), "email": str(r[4] or ""), "address": str(r[5] or ""),
-                            "tax_no": str(r[6] or ""), "credit_limit_base": float(r[7]), "account_id": int(r[8]),
+                            "tax_no": str(r[6] or ""), "credit_limit_base": decimal_value(r[7]), "account_id": int(r[8]),
                             "is_active": bool(r[9]),
                             "customer_group_id": int(r[10]) if r[10] is not None else None,
                         }
@@ -172,27 +173,38 @@ class SalesService:
                         {
                             "customer_id": int(r[0]), "customer_code": str(r[1]), "customer_name": str(r[2]),
                             "phone": str(r[3] or ""), "email": str(r[4] or ""), "address": str(r[5] or ""),
-                            "tax_no": str(r[6] or ""), "credit_limit_base": float(r[7]), "account_id": int(r[8]),
+                            "tax_no": str(r[6] or ""), "credit_limit_base": decimal_value(r[7]), "account_id": int(r[8]),
                             "is_active": bool(r[9]), "customer_group_id": None,
                         }
                         for r in cur.fetchall()
                     ]
                 cur.execute(
                     """
-                    SELECT CustomerId, ISNULL(SUM(NetTotalBase - PaidAmountBase), 0)
-                    FROM dbo.SalesInvoices
-                    WHERE Status = N'POSTED' AND PaymentType = N'CREDIT'
+                    SELECT CustomerId, SUM(AmountBase)
+                    FROM (
+                        SELECT CustomerId, NetTotalBase - PaidAmountBase AS AmountBase
+                        FROM dbo.SalesInvoices
+                        WHERE Status = N'POSTED' AND PaymentType = N'CREDIT'
+                        UNION ALL
+                        SELECT CustomerId, -NetTotalBase
+                        FROM dbo.SalesReturns
+                        WHERE Status = N'POSTED' AND RefundType = N'CREDIT_NOTE'
+                    ) Movements
                     GROUP BY CustomerId;
                     """
                 )
                 for br in cur.fetchall():
-                    bal_map[int(br[0])] = round(float(br[1]), 4)
+                    bal_map[int(br[0])] = decimal_value(br[1])
 
         for r in rows:
             acc = accts.get(r["account_id"], {})
             r["account_code"] = acc.get("account_code", "")
             r["account_name"] = acc.get("account_name", "")
-            r["receivable_balance_base"] = bal_map.get(r["customer_id"], 0.0)
+            r["receivable_balance_base"] = bal_map.get(r["customer_id"], decimal_value(0))
+            r["credit_limit_base"] = decimal_value(r["credit_limit_base"])
+            if not _exact_financial:
+                r["receivable_balance_base"] = float(r["receivable_balance_base"])
+                r["credit_limit_base"] = float(r["credit_limit_base"])
             gid = r.get("customer_group_id")
             grp = cg_map.get(int(gid)) if gid else None
             r["customer_group_id"] = int(gid) if gid else None
@@ -532,7 +544,7 @@ class SalesService:
         inv_date = validate_iso_date(data.get("invoice_date"), "تاريخ الفاتورة")
         due_date = validate_iso_date(data.get("due_date"), "تاريخ الاستحقاق") if data.get("due_date") else inv_date
         cus_id = int(data.get("customer_id") or 0)
-        cuss = {c["customer_id"]: c for c in self.list_customers(include_inactive=False)}
+        cuss = {c["customer_id"]: c for c in self.list_customers(include_inactive=False, _exact_financial=True)}
         cus = cuss.get(cus_id)
         if not cus:
             raise ValueError("يجب اختيار عميل نشط.")
@@ -716,9 +728,9 @@ class SalesService:
             raise ValueError("صافي فاتورة المبيعات يجب أن يكون أكبر من صفر.")
 
         # Credit Limit Guard
-        if pay_type == "CREDIT" and float(cus["credit_limit_base"]) > 0:
-            projected = round(float(cus["receivable_balance_base"]) + net_b, 4)
-            if projected > float(cus["credit_limit_base"]):
+        if pay_type == "CREDIT" and decimal_value(cus["credit_limit_base"]) > 0:
+            projected = decimal_value(cus["receivable_balance_base"]) + decimal_value(net_b)
+            if projected > decimal_value(cus["credit_limit_base"]):
                 raise ValueError(
                     f"تجاوز حد الائتمان للعميل ({cus['customer_name']}): الرصيد المتوقع ({projected:,.2f}) يتجاوز الحد المسموح ({cus['credit_limit_base']:,.2f})."
                 )
