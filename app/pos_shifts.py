@@ -224,3 +224,75 @@ def preview_close(store,shift_id,owner):
         result=cash_reconciliation(row["opening_count"],row["opening_gl"],gl,"0")
         return {"expected_cash":str(result["expected"]),"ledger_delta":str(result["ledger_delta"]),
                 "currency_id":row["currency_id"],"scope":"POSTED_GL_ACCOUNT_DELTA"}
+
+
+def shift_report(store,shift_id,owner):
+    """Separate immutable close evidence from today's document status.
+    This report does not infer which historical cash movements occurred in a shift.
+    """
+    sid,owner=_uuid(shift_id),int(owner)
+    with transaction(store) as unit:
+        row=_read(unit,sid,owner)
+        if not row:
+            raise KeyError("الوردية غير موجودة.")
+        if isinstance(unit,dict):
+            links=unit.get("pos_shift_invoices",{})
+            invoices=[i for i in store.sales_invoices if links.get(i["invoice_id"],{}).get("shift_id")==sid]
+            facts=[(i["invoice_id"],i["payment_type"],i["status"],i["net_total_base"]) for i in invoices]
+            payments=unit.get("pos_invoice_payments",{})
+            totals={}
+            for i in invoices:
+                if i["status"]!="POSTED":
+                    continue
+                iid=i["invoice_id"]
+                legs=payments.get(iid,[]) if i["payment_type"]=="MIXED" else [{"method":i["payment_type"],"amount_base":i["net_total_base"]}]
+                for leg in legs:
+                    method=leg["method"]
+                    totals[method]=totals.get(method,Decimal(0))+decimal_value(leg["amount_base"])
+            posted=sum(1 for i in invoices if i["status"]=="POSTED")
+            cancelled=sum(1 for i in invoices if i["status"]=="CANCELLED")
+        else:
+            cur=unit.cursor()
+            cur.execute("""SELECT I.Status,COUNT_BIG(*) FROM dbo.PosShiftInvoices S
+                 JOIN dbo.SalesInvoices I ON I.InvoiceId=S.InvoiceId
+                 WHERE S.ShiftId=? GROUP BY I.Status""",(sid,))
+            counts=dict(cur.fetchall())
+            finish_sql_cursor(cur)
+            posted=int(counts.get("POSTED",0));cancelled=int(counts.get("CANCELLED",0))
+            cur=unit.cursor()
+            cur.execute("""WITH Amounts AS (
+                 SELECT P.Method,P.AmountBase FROM dbo.PosShiftInvoices S
+                 JOIN dbo.SalesInvoices I ON I.InvoiceId=S.InvoiceId
+                 JOIN dbo.PosInvoicePayments P ON P.InvoiceId=I.InvoiceId
+                 WHERE S.ShiftId=? AND I.Status=N'POSTED' AND I.PaymentType=N'MIXED'
+                 UNION ALL SELECT I.PaymentType,I.NetTotalBase FROM dbo.PosShiftInvoices S
+                 JOIN dbo.SalesInvoices I ON I.InvoiceId=S.InvoiceId
+                 WHERE S.ShiftId=? AND I.Status=N'POSTED' AND I.PaymentType<>N'MIXED')
+                 SELECT Method,SUM(AmountBase) FROM Amounts GROUP BY Method""",(sid,sid))
+            totals=dict(cur.fetchall())
+            finish_sql_cursor(cur)
+        cash=decimal_value(totals.get("CASH",0))
+        bank=decimal_value(totals.get("BANK",0))
+        credit=decimal_value(totals.get("CREDIT",0))
+        return {"shift":_public(sid,row),"posted_count":posted,"cancelled_count":cancelled,
+                "cash_sales_gross":str(cash),"bank_sales_gross":str(bank),"credit_sales_gross":str(credit),
+                "gross_posted_sales":str(cash+bank+credit),
+                "scope":"CURRENT_STATUS_ORIGINAL_TENDER_BEFORE_RETURNS",
+                "cash_close_scope":"IMMUTABLE_RECORDED_GL_DELTA" if row["status"]=="CLOSED" else "NOT_CLOSED",
+                "bank_authorization":"NOT_VERIFIED"}
+
+
+def list_shifts(store,owner):
+    """Recent own shifts only; explicit 100 row limit, no PII of other cashiers."""
+    owner=int(owner)
+    with transaction(store) as unit:
+        if isinstance(unit,dict):
+            rows=[(sid,r) for sid,r in unit.get("pos_shifts",{}).items() if r["owner_id"]==owner]
+            rows.sort(key=lambda r:str(r[1]["opened_at"]),reverse=True)
+            return [_public(sid,r) for sid,r in rows[:100]]
+        cur=unit.cursor()
+        cur.execute("SELECT TOP(100) CONVERT(VARCHAR(36),ShiftId),"+SQL_FIELDS+
+                    " FROM dbo.PosShifts WHERE OwnerId=? ORDER BY OpenedAt DESC,ShiftId",(owner,))
+        rows=cur.fetchall()
+        finish_sql_cursor(cur)
+        return [_public(str(r[0]).lower(),dict(zip(FIELDS,r[1:]))) for r in rows]
