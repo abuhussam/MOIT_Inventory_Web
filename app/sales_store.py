@@ -550,6 +550,8 @@ class SalesService:
     # ---------------- SALES INVOICES & POS ----------------
     @financial_operation
     def create_sales_invoice(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
+        from .pos_drafts import guard_invoice_request
+        guard_invoice_request(self.store,data.get("request_id"),actor_id)
         inv_date = validate_iso_date(data.get("invoice_date"), "تاريخ الفاتورة")
         due_date = validate_iso_date(data.get("due_date"), "تاريخ الاستحقاق") if data.get("due_date") else inv_date
         cus_id = int(data.get("customer_id") or 0)
