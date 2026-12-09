@@ -162,8 +162,23 @@ class BackupRestoreService:
         }
 
     def get_policy_health(self):
-        return policy_health(self.backup_dir, self.settings.sql.database,
-                             BackupPolicy.load(BASE_DIR / "backup-policy.local.json"))
+        health = policy_health(self.backup_dir, self.settings.sql.database,
+                               BackupPolicy.load(BASE_DIR / "backup-policy.local.json"))
+        from .backup_policy_cli import state_path
+        try:
+            target = state_path(self)
+            if target.is_file():
+                if target.stat().st_size > 4096 or target.is_symlink():
+                    raise ValueError("Invalid schedule state")
+                state = json.loads(target.read_text(encoding="utf-8"))
+                if state.get("status") not in ("STARTED", "SUCCESS", "FAILED"):
+                    raise ValueError("Invalid schedule state")
+                health["last_scheduled_attempt"] = state
+                if state["status"] in ("STARTED", "FAILED"):
+                    health["warnings"].append("SCHEDULE_INCOMPLETE_OR_FAILED")
+        except (OSError, ValueError, TypeError, AttributeError):
+            health["warnings"].append("SCHEDULE_STATE_UNAVAILABLE")
+        return health
 
     def create_backup(self, actor_id: int) -> Dict[str, Any]:
         if self.is_demo:
