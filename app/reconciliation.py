@@ -151,6 +151,41 @@ REVIEW = {
     "sales_vat_snapshot_missing": "SELECT COUNT_BIG(*) FROM dbo.SalesInvoiceLines WHERE VatSnapshotRecorded=0 OR VatSnapshotRecorded IS NULL",
 }
 
+# Document-level credit posting coverage, not a full party balance assertion.
+# The invoice has no historical party-account snapshot. A mismatch against
+# today's party account requires review, not an inferred historical mapping.
+for prefix,party,source,side,other in (
+    ("Sales","Customer","SALES_INV","Debit","Credit"),
+    ("Purchase","Supplier","PURCHASE_INV","Credit","Debit"),
+):
+    key = prefix.lower()
+    CHECKS[key+"_credit_journal_document"] = f"""
+      SELECT COUNT_BIG(*) FROM dbo.{prefix}Invoices I
+      LEFT JOIN dbo.JournalHeaders J ON J.JournalId=I.JournalId
+      WHERE I.Status=N'POSTED' AND I.PaymentType=N'CREDIT' AND (
+        J.JournalId IS NULL OR J.Status<>N'POSTED' OR J.SourceModule<>N'{source}'
+        OR J.BranchId<>I.BranchId OR J.JournalDate<>I.InvoiceDate
+        OR NOT EXISTS (SELECT 1 FROM dbo.JournalLines L WHERE L.JournalId=J.JournalId
+          AND L.CurrencyId=I.CurrencyId AND L.ExchangeRate=I.ExchangeRate
+          AND L.{side}Foreign=I.NetTotalForeign AND L.{side}Base=I.NetTotalBase
+          AND L.{other}Foreign=0 AND L.{other}Base=0)
+      )
+    """
+    REVIEW[key+"_credit_current_party_account_unconfirmed"] = f"""
+      SELECT COUNT_BIG(*) FROM dbo.{prefix}Invoices I
+      JOIN dbo.{party}s P ON P.{party}Id=I.{party}Id
+      WHERE I.Status=N'POSTED' AND I.PaymentType=N'CREDIT'
+        AND NOT EXISTS (SELECT 1 FROM dbo.JournalLines L WHERE L.JournalId=I.JournalId
+          AND L.AccountId=P.AccountId AND L.CurrencyId=I.CurrencyId AND L.ExchangeRate=I.ExchangeRate
+          AND L.{side}Foreign=I.NetTotalForeign AND L.{side}Base=I.NetTotalBase
+          AND L.{other}Foreign=0 AND L.{other}Base=0)
+    """
+    REVIEW[key+"_shared_party_account"] = f"""
+      SELECT COUNT_BIG(*) FROM (
+        SELECT AccountId FROM dbo.{party}s GROUP BY AccountId HAVING COUNT_BIG(*)>1
+      ) Shared
+    """
+
 # PaidAmountBase may contain historical payments without an allocation trail.
 # Do not erase that residual or assume a date; expose it for documentary review.
 for prefix,kind,note in (("Sales","SALES","CREDIT_NOTE"),("Purchase","PURCHASE","DEBIT_NOTE")):
