@@ -213,6 +213,8 @@ class BackupRestoreService:
             cur = conn.cursor()
             cur.execute(f"SELECT ScriptName, ScriptChecksum FROM [{db}].dbo.SchemaMigrations ORDER BY ScriptName;")
             ledger = [[str(row[0]), str(row[1]) if row[1] is not None else None] for row in cur.fetchall()]
+            while cur.nextset():
+                pass
             cur.execute(
                 f"BACKUP DATABASE [{db}] TO DISK = ? WITH COPY_ONLY, CHECKSUM, INIT, STATS = 10;",
                 (str(target),),
@@ -245,6 +247,9 @@ class BackupRestoreService:
                       "schema_migrations_observed_before_backup":len(ledger),
                       "schema_ledger_sha256_observed_before_backup":hashlib.sha256(
                           json.dumps(ledger,separators=(",",":"),ensure_ascii=False).encode("utf-8")).hexdigest()}
+            while cur.nextset():
+                pass
+            cur.close()
         finally:
             conn.close()
         manifest = write_backup_manifest(target, self.settings.sql.database, source)
@@ -300,9 +305,13 @@ class BackupRestoreService:
             # before touching the destination database or disconnecting users.
             cur.execute("SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128));")
             destination_major = int(str(cur.fetchone()[0]).split(".")[0])
+            while cur.nextset():
+                pass
             cur.execute("RESTORE HEADERONLY FROM DISK = ?;", (str(p),))
             cols = [c[0] for c in cur.description]
             headers = [dict(zip(cols, row)) for row in cur.fetchall()]
+            while cur.nextset():
+                pass
             if len(headers) != 1:
                 raise ValueError("يجب أن يحتوي الملف على نسخة كاملة واحدة.")
             header = headers[0]
@@ -312,7 +321,10 @@ class BackupRestoreService:
                     or not 1 <= int(header.get("SoftwareVersionMajor") or 0) <= destination_major):
                 raise ValueError("النسخة غير مطابقة لقاعدة البيانات أو غير صالحة للاستعادة الآمنة.")
             cur.execute("RESTORE FILELISTONLY FROM DISK = ? WITH FILE = 1;", (str(p),))
-            if not cur.fetchall():
+            files = cur.fetchall()
+            while cur.nextset():
+                pass
+            if not files:
                 raise ValueError("لا توجد ملفات بيانات صالحة في النسخة.")
             cur.execute("RESTORE VERIFYONLY FROM DISK = ? WITH FILE = 1, CHECKSUM;", (str(p),))
             while cur.nextset():
