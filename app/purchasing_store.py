@@ -114,15 +114,15 @@ class PurchasingService:
             if q:
                 rows = [r for r in rows if q in r["supplier_code"].lower() or q in r["supplier_name"].lower() or q in r["phone"].lower()]
             # Compute live unpaid credit balance from posted purchase invoices
-            bal_map: Dict[int, float] = {}
+            bal_map = {}
             for inv in self.store.purchase_invoices:  # type: ignore
                 if inv["status"] == "POSTED" and inv["payment_type"] == "CREDIT":
                     sid = int(inv["supplier_id"])
-                    bal_map[sid] = round(bal_map.get(sid, 0.0) + float(inv["net_total_base"]) - float(inv["paid_amount_base"]), 4)
+                    bal_map[sid] = bal_map.get(sid, 0) + decimal_value(inv["net_total_base"]) - decimal_value(inv["paid_amount_base"])
             for pr in getattr(self.store, "purchase_returns", []):
                 if pr.get("status") == "POSTED" and pr.get("refund_type") == "DEBIT_NOTE":
                     sid = int(pr["supplier_id"])
-                    bal_map[sid] = round(bal_map.get(sid, 0.0) - float(pr.get("net_total_base") or 0.0), 4)
+                    bal_map[sid] = bal_map.get(sid, 0) - decimal_value(pr["net_total_base"])
         else:
             sql_store: SqlServerDataStore = self.store  # type: ignore
             bal_map = {}
@@ -173,20 +173,27 @@ class PurchasingService:
                     ]
                 cur.execute(
                     """
-                    SELECT SupplierId, ISNULL(SUM(NetTotalBase - PaidAmountBase), 0)
-                    FROM dbo.PurchaseInvoices
-                    WHERE Status = N'POSTED' AND PaymentType = N'CREDIT'
+                    SELECT SupplierId, SUM(AmountBase)
+                    FROM (
+                        SELECT SupplierId, NetTotalBase - PaidAmountBase AS AmountBase
+                        FROM dbo.PurchaseInvoices
+                        WHERE Status = N'POSTED' AND PaymentType = N'CREDIT'
+                        UNION ALL
+                        SELECT SupplierId, -NetTotalBase
+                        FROM dbo.PurchaseReturns
+                        WHERE Status = N'POSTED' AND RefundType = N'DEBIT_NOTE'
+                    ) Movements
                     GROUP BY SupplierId;
                     """
                 )
                 for br in cur.fetchall():
-                    bal_map[int(br[0])] = round(float(br[1]), 4)
+                    bal_map[int(br[0])] = decimal_value(br[1])
 
         for r in rows:
             acc = accts.get(r["account_id"], {})
             r["account_code"] = acc.get("account_code", "")
             r["account_name"] = acc.get("account_name", "")
-            r["payable_balance_base"] = bal_map.get(r["supplier_id"], 0.0)
+            r["payable_balance_base"] = float(bal_map.get(r["supplier_id"], 0))
             gid = r.get("supplier_group_id")
             grp = sg_map.get(int(gid)) if gid else None
             r["supplier_group_id"] = int(gid) if gid else None
