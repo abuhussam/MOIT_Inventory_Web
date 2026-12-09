@@ -899,17 +899,41 @@
 
   async function renderQuickPOS(item, container, ctx) {
     const { apiFetch, escapeHtml, actorId } = ctx;
-    const [cusRes, stRes, itRes, unRes] = await Promise.all([
+    const [cusRes, stRes, itRes, unRes, pilotRes] = await Promise.all([
       apiFetch('/api/sales/customers'),
       apiFetch('/api/master/stores'),
       apiFetch('/api/master/items?page=1&page_size=40&include_inactive=false'),
       apiFetch('/api/master/units'),
+      apiFetch('/api/sales/pos/workspace').catch(()=>({enabled:false})),
     ]);
     const cuss = cusRes.items || [];
     const stores = (stRes.items || []).filter((s) => s.is_leaf && s.is_active);
     let itemsList = itRes.items || [];
     const defaultUnitId = (unRes.items && unRes.items[0]) ? unRes.items[0].unit_id : 1;
     let cart = [];
+    let pilot = pilotRes || {enabled:false};
+    let activeDraft = null, pendingClaim = null, pendingReview = null, pendingHold = null;
+    let pilotBusy = false;
+    let openId = window.newPostingId(), closeId = window.newPostingId();
+    const pilotRoot = '/api/sales/pos/shifts';
+    const shiftPath = () => pilotRoot+'/'+encodeURIComponent(pilot.shift.shift_id);
+    const postJson = (url,body) => apiFetch(url,{method:'POST',body:JSON.stringify(body)});
+    async function refreshPilot() {
+      const next=await apiFetch('/api/sales/pos/workspace');
+      if (!next.enabled) throw Error('توقف مسار الورديات التجريبي.');
+      pilot=next;
+    }
+    function invoiceBody(payType) {
+      return {request_id:requestId,invoice_date:todayIso(),
+        customer_id:Number(container.querySelector('#posCus').value),
+        store_id:Number(container.querySelector('#posStore').value),
+        payment_type:payType,is_pos:true,notes:'نقطة البيع السريعة (POS)',
+        lines:cart.map(c=>({item_id:c.item_id,unit_id:c.unit_id,quantity:c.qty,unit_price_foreign:c.price}))};
+    }
+    function pilotConfirmed() {
+      activeDraft=null; pendingClaim=null; pendingReview=null; pendingHold=null;
+      if (pilot.enabled) void refreshPilot().then(()=>{if(isCurrent()&&!paying)renderPos();}).catch(()=>{});
+    }
     let confirmedPosInvoiceId = null;
     let filterText = '';
     let scanCompleted = 0;
@@ -979,6 +1003,7 @@
       cart = [];
       scanCompleted = scanFailed = 0;
       lastFailedCode = '';
+      if (typeof pilotConfirmed === 'function') pilotConfirmed();
       toast(`تم إصدار فاتورة البيع السريع ${inv.invoice_no} بنجاح.`, 'success');
       return true;
     }
@@ -997,7 +1022,7 @@
       }
     }
     const scanQueue = createPosScanQueue(async event => {
-      if (!isCurrent() || paying || outcomeUnknown) throw Error('انتهت جلسة الإدخال الحالية.');
+      if (!isCurrent() || paying || outcomeUnknown || pilotBusy || activeDraft || pendingHold || (pilot.enabled&&!pilot.shift)) throw Error('انتهت جلسة الإدخال الحالية.');
       const exact = event.item || (await apiFetch(`/api/sales/pos-item/${encodeURIComponent(event.code)}`)).item;
       if (!isCurrent()) throw Error('انتهت جلسة الإدخال الحالية.');
       if (!await addItem(exact, true, isCurrent)) throw Error('توقفت جلسة الإدخال.');
@@ -1022,6 +1047,34 @@
       lastFailedCode = event.code || event.item?.item_code || '';
       if (isCurrent()) toast((event.code ? event.code + ': ' : '') + arErr(err,'تعذر إضافة الصنف.'),'error');
     });
+    function pilotPanel() {
+      if (!pilot.enabled) return '';
+      if (!pilot.shift) return `<div class="panel section-card" style="margin-bottom:14px;">
+        <h3>وردية الكاشير — مسار تجريبي (نقد / العملة الأساسية)</h3>
+        <div class="form-grid-2">
+        <div class="field"><label>الفرع / المخزن / الصندوق</label><select id="posShiftScope" class="select">${pilot.scopes.map((s,i)=>`<option value="${i}">${escapeHtml(s.branch_name+' / '+s.store_name+' / '+s.box_name+' ('+s.currency_code+')')}</option>`).join('')}</select></div>
+        <div class="field"><label>اسم جهاز الكاشير</label><input id="posDeviceLabel" class="input" maxlength="80" value="POS"></div>
+        <div class="field"><label>النقد الافتتاحي المعدود</label><input id="posOpeningCount" class="input mono" inputmode="decimal" placeholder="0.0000"></div>
+        </div><button type="button" id="posOpenShift" class="btn btn-primary">فتح وردية</button></div>`;
+      const shift=pilot.shift,scope=pilot.scopes.find(s=>s.branch_id===shift.branch_id&&s.store_id===shift.store_id&&s.cash_box_id===shift.cash_box_id);
+      return `<div class="panel section-card" style="margin-bottom:14px;">
+        <h3>وردية مفتوحة — ${escapeHtml(scope?.box_name || String(shift.cash_box_id))}</h3>
+        <p>المخزن: ${escapeHtml(scope?.store_name || String(shift.store_id))} | افتتاحي: ${escapeHtml(String(shift.opening_count))} | الجهاز: ${escapeHtml(shift.device_label)}</p>
+        <div class="toolbar"><button type="button" id="posHoldDraft" class="btn">${pendingHold?'إعادة التحقق من تعليق السلة':'تعليق الفاتورة'}</button>
+        <button type="button" id="posRefreshDrafts" class="btn">تحديث المعلقات</button>
+        ${activeDraft?`<button type="button" id="posReleaseDraft" class="btn">إعادة تعليق المستأنفة</button>`:''}</div>
+        ${activeDraft?'<p role="status">مسودة مستأنفة حصرياً — المكونات محفوظة ولا تعدل في هذا المسار. يمكنك إعادتها للتعليق أو إلغاءها أو ترحيلها نقداً.</p>':''}
+        ${pendingReview?`<div><strong>تغيرت بيانات المسودة؛ راجع القيم قبل الاستئناف:</strong><pre style="max-height:220px;overflow:auto;white-space:pre-wrap;">${escapeHtml(JSON.stringify({previous:pendingReview.previous,current:pendingReview.current},null,2))}</pre><button type="button" id="posAcceptReview" class="btn btn-primary">أوافق على المراجعة مع إبقاء سعر المسودة</button><button type="button" id="posCancelReview" class="btn">إلغاء المراجعة</button></div>`:''}
+        <div class="table-wrap"><table><thead><tr><th>معرف المسودة</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody>
+        ${pilot.drafts.map((d,i)=>`<tr><td class="mono">${escapeHtml(d.draft_id.slice(0,8))}</td><td>${d.status==='CLAIMED'?'مستأنفة':'معلقة'}</td><td>
+        ${d.status==='SUSPENDED'?`<button type="button" class="btn btn-sm pos-claim" data-idx="${i}">استئناف</button>`:''}
+        ${d.status==='CLAIMED'&&pilot.can_recover&&activeDraft?.draft_id!==d.draft_id?`<button type="button" class="btn btn-sm pos-recover" data-idx="${i}">استرداد الحجز</button>`:''}
+        ${d.status==='SUSPENDED'||activeDraft?.draft_id===d.draft_id?`<button type="button" class="btn btn-sm btn-danger pos-discard" data-idx="${i}">إلغاء</button>`:''}
+        </td></tr>`).join('')||'<tr><td colspan="3">لا توجد مسودات معلقة</td></tr>'}</tbody></table></div>
+        <div class="field"><label>سبب الإلغاء أو استرداد الحجز / فرق الإغلاق (إن وجد)</label><input id="posActionReason" class="input" maxlength="400"></div>
+        <div class="toolbar"><button type="button" id="posPreviewClose" class="btn">معاينة النقد المتوقع</button><input id="posCountedCash" class="input mono" inputmode="decimal" placeholder="النقد المعدود"><button type="button" id="posCloseShift" class="btn">إغلاق الوردية</button></div>
+        <p id="posExpectedCash" role="status"></p></div>`;
+    }
     let unbindPosShortcuts = null;
     function renderPos() {
       container.dataset.posDirty = (cart.length || scanQueue.pending()) ? '1' : '0';
@@ -1034,6 +1087,7 @@
       const subtotal = cart.reduce((acc, c) => acc + c.qty * c.price, 0);
 
       container.innerHTML = `
+        ${pilotPanel()}
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:16px;">
           <div class="panel section-card">
             ${window.ErpInputPro ? window.ErpInputPro.kbdBarHtml([{ key: 'F2', label: 'تركيز الباركود' }, { key: 'Enter', label: 'إضافة فورية للسلة' }]) : ''}
@@ -1085,6 +1139,11 @@
 
       if (prevStore) container.querySelector('#posStore').value = prevStore;
       if (prevCustomer) container.querySelector('#posCus').value = prevCustomer;
+      if (pilot.enabled && pilot.shift) {
+        container.querySelector('#posStore').value=String(pilot.shift.store_id);
+        container.querySelector('#posStore').disabled=true;
+      }
+      if (activeDraft) container.querySelector('#posCus').value=String(activeDraft.payload.customer_id);
       const posSearchEl = container.querySelector('#posSearch');
       let timer;
       posSearchEl.addEventListener('input', () => {
@@ -1107,7 +1166,7 @@
       posSearchEl.addEventListener('keydown', async (e) => {
         if (e.key !== 'Enter' || e.isComposing) return;
         e.preventDefault();
-        if (paying || outcomeUnknown || e.repeat) return;
+        if (paying || outcomeUnknown || e.repeat || pilotBusy || activeDraft || pendingHold || (pilot.enabled&&!pilot.shift)) return;
         clearTimeout(timer);
         ++searchSequence;
         const q = posSearchEl.value.trim();
@@ -1132,7 +1191,7 @@
         card.addEventListener('click', async () => {
           const it = itemsList.find((x) => x.item_id === Number(card.dataset.id));
           if (!it) return;
-          if (paying || outcomeUnknown || (!scanQueue.pending() && !validateCart())) return;
+          if (paying || outcomeUnknown || pilotBusy || activeDraft || pendingHold || (pilot.enabled&&!pilot.shift) || (!scanQueue.pending() && !validateCart())) return;
           if (!scanQueue.enqueue({item:it})) toast('طابور المسح ممتلئ — أعد المحاولة.','error');
         });
       });
@@ -1204,7 +1263,7 @@
         });
       }
       container.querySelector('#posClear').addEventListener('click', async () => {
-        if (paying || outcomeUnknown || scanQueue.pending() || !cart.length || typeof window.openGlassConfirmModal !== 'function') return;
+        if (paying || outcomeUnknown || pilotBusy || activeDraft || pendingHold || scanQueue.pending() || !cart.length || typeof window.openGlassConfirmModal !== 'function') return;
         const version = renderVersion;
         if (await window.openGlassConfirmModal('هل تريد تفريغ سلة البيع غير المحفوظة؟', 'تفريغ السلة') !== true) return;
         if (paying || outcomeUnknown || scanQueue.pending() || !isCurrent() || version !== renderVersion) return;
@@ -1220,7 +1279,7 @@
         container.querySelectorAll('#posPayCash, #posPayBank, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
       }
       const checkout = async (payType) => {
-        if (paying || outcomeUnknown) return;
+        if (paying || outcomeUnknown || pilotBusy || pendingHold || (pilot.enabled&&(!pilot.shift||payType!=='CASH'))) return;
         if (scanQueue.pending()) { toast('انتظر اكتمال المسحات قبل الدفع.','error'); return; }
         if (!pendingStorageReady) { toast('تعذر تأمين سجل طلب البيع؛ لا يمكن بدء الدفع.', 'error'); return; }
         if (!cart.length) { toast('السلة فارغة — أضف صنفاً أولاً.', 'error'); return; }
@@ -1229,18 +1288,8 @@
           paying = true;
           container.querySelectorAll('#posPayCash, #posPayBank, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
           rememberPending();
-          const resp = await apiFetch('/api/sales/invoices', {
-            method: 'POST',
-            body: JSON.stringify({
-              request_id: requestId, invoice_date: todayIso(),
-              customer_id: Number(document.getElementById('posCus').value),
-              store_id: Number(document.getElementById('posStore').value),
-              payment_type: payType,
-              is_pos: true,
-              notes: 'نقطة البيع السريعة (POS)',
-              lines: cart.map((c) => ({ item_id: c.item_id, unit_id: c.unit_id, quantity: c.qty, unit_price_foreign: c.price })),
-            }),
-          });
+          const resp = activeDraft ? await postJson(shiftPath()+'/drafts/'+encodeURIComponent(activeDraft.draft_id)+'/post',{claim_id:activeDraft.claim_id})
+            : await postJson(pilot.enabled?shiftPath()+'/sales':'/api/sales/invoices',invoiceBody(payType));
           if (!applyConfirmedInvoice(resp.invoice)) throw new Error('نتيجة الحفظ غير مؤكدة.');
         } catch (err) {
           if (!err.httpStatus || err.httpStatus >= 500 || err.httpStatus === 409) {
@@ -1259,8 +1308,96 @@
       const pb = document.getElementById('posPayBank');
       if (pc) pc.addEventListener('click', () => checkout('CASH'));
       if (pb) pb.addEventListener('click', () => checkout('BANK'));
+      if (pilot.enabled) bindPilot(validateCart);
     }
 
+    function bindPilot(validateCart) {
+      const q=id=>container.querySelector('#'+id);
+      const block=()=>paying||outcomeUnknown||pilotBusy||scanQueue.pending();
+      const lock=()=>container.querySelectorAll('#posPayCash,#posPayBank,#posClear,#posSearch,#posCus,#posStore,.pos-item-card,.pos-c-qty,.pos-c-pr,.pos-c-rm').forEach(el=>el.disabled=true);
+      const run=async fn=>{
+        if(block())return;
+        pilotBusy=true;
+        lock();
+        container.querySelectorAll('#posOpenShift,#posHoldDraft,#posRefreshDrafts,#posReleaseDraft,#posAcceptReview,#posCancelReview,#posPreviewClose,#posCloseShift,.pos-claim,.pos-discard,.pos-recover').forEach(b=>b.disabled=true);
+        try {await fn();} catch(err){toast(arErr(err,'تعذر تنفيذ إجراء الوردية.'),'error');}
+        finally{pilotBusy=false;if(isCurrent())renderPos();}
+      };
+      const bind=(id,fn)=>q(id)?.addEventListener('click',()=>void run(fn));
+      const reason=()=>q('posActionReason')?.value.trim()||'';
+      const clearCart=()=>{cart=[];activeDraft=null;pendingClaim=null;pendingReview=null;pendingHold=null;requestId=window.newPostingId();scanCompleted=scanFailed=0;lastFailedCode='';};
+      if(!pilot.shift) {
+        lock();
+        bind('posOpenShift',async()=>{
+          if(cart.length||pendingHold||activeDraft)throw Error('فرّغ السلة أولاً.');
+          const scope=pilot.scopes[Number(q('posShiftScope').value)];
+          if(!scope)throw Error('لا يوجد نطاق صندوق صالح.');
+          await postJson(pilotRoot,{shift_id:openId,branch_id:scope.branch_id,store_id:scope.store_id,cash_box_id:scope.cash_box_id,opening_count:q('posOpeningCount').value.trim(),device_label:q('posDeviceLabel').value.trim()});
+          openId=window.newPostingId();await refreshPilot();
+        });
+        if(block()&&q('posOpenShift'))q('posOpenShift').disabled=true;
+        return;
+      }
+      if(q('posPayBank'))q('posPayBank').disabled=true;
+      if(activeDraft||pendingHold||pendingReview||outcomeUnknown) {
+        lock();
+        if(activeDraft&&!outcomeUnknown&&!pendingHold&&!pendingReview&&q('posPayCash'))q('posPayCash').disabled=false;
+      }
+      bind('posRefreshDrafts',async()=>{
+        await refreshPilot();
+        if(pendingHold&&pilot.drafts.some(d=>d.draft_id===pendingHold.request_id)){clearCart();toast('تم تأكيد حفظ المسودة.','success');}
+      });
+      bind('posHoldDraft',async()=>{
+        if(activeDraft||pendingReview)throw Error('أعد تعليق المسودة المستأنفة أولاً.');
+        if(!pendingHold){if(!cart.length||!validateCart())return;pendingHold=invoiceBody('CASH');}
+        const result=await postJson(shiftPath()+'/drafts',pendingHold);
+        if(result.draft?.status!=='SUSPENDED'||result.draft.draft_id!==pendingHold.request_id)throw Error('نتيجة تعليق الفاتورة غير مؤكدة.');
+        clearCart();await refreshPilot();toast('تم تعليق الفاتورة دون ترحيل.','success');
+      });
+      async function resume(d,digest) {
+        if(cart.length||activeDraft||pendingHold)throw Error('يجب أن تكون السلة فارغة قبل الاستئناف.');
+        if(!pendingClaim||pendingClaim.draft_id!==d.draft_id)pendingClaim={draft_id:d.draft_id,claim_id:window.newPostingId()};
+        const claimId=pendingClaim.claim_id;
+        const r=await postJson(shiftPath()+'/drafts/'+encodeURIComponent(d.draft_id)+'/claim',{claim_id:claimId,revision:d.revision,accepted_digest:digest||null});
+        if(r.draft.status==='CHANGED'){pendingReview={...r.draft,original:d};return;}
+        if(r.draft.status!=='CLAIMED'||!r.draft.payload)throw Error('الاستئناف غير مؤكد.');
+        activeDraft={...r.draft,claim_id:claimId};
+        pendingReview=null;requestId=d.draft_id;
+        cart=r.draft.payload.lines.map(ln=>({item_id:ln.item_id,unit_id:ln.unit_id,item_name:itemsList.find(x=>x.item_id===ln.item_id)?.item_name||('#'+ln.item_id),unit_name:String(ln.unit_id),qty:Number(ln.quantity),price:Number(ln.unit_price_foreign)}));
+        await refreshPilot();
+      }
+      container.querySelectorAll('.pos-claim').forEach(b=>b.onclick=()=>void run(()=>resume(pilot.drafts[Number(b.dataset.idx)])));
+      bind('posAcceptReview',()=>resume(pendingReview.original,pendingReview.current_digest));
+      bind('posCancelReview',async()=>{pendingReview=null;pendingClaim=null;});
+      bind('posReleaseDraft',async()=>{
+        if(!activeDraft)return;
+        await postJson(shiftPath()+'/drafts/'+encodeURIComponent(activeDraft.draft_id)+'/release',{claim_id:activeDraft.claim_id});
+        clearCart();await refreshPilot();
+      });
+      container.querySelectorAll('.pos-discard,.pos-recover').forEach(b=>b.onclick=()=>void run(async()=>{
+        if(pendingHold||pendingReview)throw Error('أكمل التحقق من المسودة الحالية أولاً.');
+        const d=pilot.drafts[Number(b.dataset.idx)],recover=b.classList.contains('pos-recover'),why=reason();
+        if(!why)throw Error('السبب مطلوب.');
+        if(typeof window.openGlassConfirmModal!=='function'||!await window.openGlassConfirmModal(recover?'استرداد الحجز وإبطال رمز الجهاز السابق؟':'إلغاء هذه المسودة دون ترحيل؟'))return;
+        await postJson(shiftPath()+'/drafts/'+encodeURIComponent(d.draft_id)+(recover?'/recover':'/discard'),{revision:d.revision,reason:why,claim_id:activeDraft?.draft_id===d.draft_id?activeDraft.claim_id:null});
+        if(activeDraft?.draft_id===d.draft_id)clearCart();
+        pendingClaim=null;await refreshPilot();
+      }));
+      q('posPreviewClose')?.addEventListener('click',async()=>{
+        if(block())return;
+        const btn=q('posPreviewClose');btn.disabled=true;
+        try{const r=await apiFetch(shiftPath()+'/close-preview');if(btn.isConnected)q('posExpectedCash').textContent='النقد المتوقع حسب الأستاذ: '+r.expected_cash;}
+        catch(err){toast(arErr(err,'تعذرت المعاينة.'),'error');}finally{btn.disabled=false;}
+      });
+      bind('posCloseShift',async()=>{
+        if(cart.length||activeDraft||pendingHold||pendingReview)throw Error('أكمل السلة والمسودات أولاً.');
+        const counted=q('posCountedCash').value.trim(),why=reason();
+        if(typeof window.openGlassConfirmModal!=='function'||!await window.openGlassConfirmModal('إغلاق الوردية وتثبيت النقد المعدود؟'))return;
+        const r=await postJson(shiftPath()+'/close',{request_id:closeId,counted,reason:why});
+        toast('أغلقت الوردية؛ الفرق: '+r.shift.difference,'success');closeId=window.newPostingId();await refreshPilot();
+      });
+      if(outcomeUnknown||pilotBusy||scanQueue.pending())container.querySelectorAll('#posHoldDraft,#posRefreshDrafts,#posReleaseDraft,#posAcceptReview,#posCancelReview,#posPreviewClose,#posCloseShift,.pos-claim,.pos-discard,.pos-recover').forEach(b=>b.disabled=true);
+    }
     renderPos();
   }
 
