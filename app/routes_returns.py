@@ -100,7 +100,11 @@ def build_returns_router(
     ):
         enforce_permission(session.permissions, "PartialReturns", "view")
         try:
-            return returns_svc.get_sales_return_eligibility(invoice_id)
+            import os
+            result=returns_svc.get_sales_return_eligibility(invoice_id)
+            result["distributed_enabled"]=(os.environ.get("MOIT_POS_MIXED_PILOT","0")=="1" and
+                os.environ.get("MOIT_POS_WORKSPACE_PILOT","0")=="1" and result["payment_type"]=="MIXED")
+            return result
         except Exception as exc:
             raise _map_err(exc)
 
