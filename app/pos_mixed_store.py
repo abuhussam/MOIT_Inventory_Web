@@ -101,6 +101,29 @@ def evidence(store,invoice_id):
         return [{"method":r[0],"target_id":int(r[1]),"account_id":int(r[2]),"amount_base":str(r[3]),"amount_foreign":str(r[3])} for r in rows]
 
 
+def receipt_evidence(store,invoice_id):
+    """Return recorded tender evidence; missing is unknown, never zero."""
+    from .db import DemoDataStore
+    if isinstance(store,DemoDataStore):
+        row=getattr(store,"pos_shift_invoices",{}).get(invoice_id)
+        if not row:
+            return None
+        shift=getattr(store,"pos_shifts",{}).get(row["shift_id"],{})
+        return {"shift_id":row["shift_id"],"cash_received":row["cash_received"],
+                "cash_change":row["cash_change"],"device_label":shift.get("device_label")}
+    with store._connect() as conn:
+        cur=conn.cursor()
+        cur.execute("""SELECT CONVERT(VARCHAR(36),L.ShiftId),L.CashReceived,L.CashChange,S.DeviceLabel
+                       FROM dbo.PosShiftInvoices L JOIN dbo.PosShifts S ON S.ShiftId=L.ShiftId
+                       WHERE L.InvoiceId=?""",(invoice_id,))
+        row=cur.fetchone()
+        finish_sql_cursor(cur)
+        if not row:
+            return None
+        return {"shift_id":str(row[0]).lower(),"cash_received":str(row[1]) if row[1] is not None else None,
+                "cash_change":str(row[2]) if row[2] is not None else None,"device_label":str(row[3])}
+
+
 def initial_paid(invoice):
     return decimal_value(invoice.get("initial_paid_base") or 0)
 
