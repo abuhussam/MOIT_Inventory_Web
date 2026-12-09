@@ -40,9 +40,11 @@ def _scope(store,unit,branch,location,box):
         if not any(s["store_id"]==location and s["is_active"] for s in store.stores) or any(s.get("parent_store_id")==location for s in store.stores):
             raise ValueError("المخزن ليس مخزناً طرفياً نشطاً.")
         account= int(cash["account_id"]); currency=int(cash["currency_id"])
+        if not any(c["currency_id"]==currency and c.get("is_active",True) for c in store.currencies):
+            raise ValueError("عملة الصندوق غير نشطة.")
         if sum(b["account_id"]==account for b in store.cash_boxes)!=1 or any(b["account_id"]==account for b in store.bank_accounts):
             raise ValueError("حساب الصندوق مشترك؛ لا يمكن إجراء مطابقة مستقلة.")
-        if not any(a["account_id"]==account and a["is_active"] and a["is_posting"] for a in store.accounts):
+        if not any(a["account_id"]==account and a["is_active"] and a["is_posting"] for a in store.chart_of_accounts):
             raise ValueError("حساب الصندوق غير صالح.")
         return account,currency
     cur=unit.cursor()
