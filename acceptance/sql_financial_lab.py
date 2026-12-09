@@ -266,6 +266,11 @@ def run(server, evidence=None):
     backup_seconds=perf_counter()-backup_start
     target=backup_service.backup_dir/backup['file_name']
     require(backup['verified'] and target.is_file() and target.stat().st_size>0,'populated physical backup')
+    from app.backup_store import verify_backup_manifest, backup_digest
+    verify_backup_manifest(target,cfg.sql.database)
+    require(backup["sha256"]==backup_digest(target),"actual populated backup SHA-256")
+    require(backup["restore_tested"] is False,"VERIFYONLY not misrepresented as restore proof")
+
     mutation=dict(purchase,request_id=str(uuid4()),lines=[dict(purchase['lines'][0],quantity=1)])
     svc.create_purchase_invoice(mutation,1)
     require(snapshot()!=before_restore,'post-backup mutation exists')
@@ -289,7 +294,7 @@ def run(server, evidence=None):
         require(c.get(f'/api/ops/attachments/{attachment_id}').content==attachment_bytes,'exact attachment after restore')
         require(c.get('/api/fin-reports/trial-balance',params={'date_from':today,'date_to':today}).status_code==200,'financial report after restore')
     result={'status':'PASS','backup_seconds':round(backup_seconds,3),'restore_seconds':round(restore_seconds,3),
-            'backup_bytes':target.stat().st_size,'table_digests':before_restore,'checkdb_errors':0,
+            'backup_bytes':target.stat().st_size,'backup_sha256':backup['sha256'],'table_digests':before_restore,'checkdb_errors':0,
             'scope':'isolated populated synthetic lab, full backup; no PITR or production RPO/RTO certification'}
     print('PASS populated financial restore',json.dumps(result),flush=True)
     if evidence:
