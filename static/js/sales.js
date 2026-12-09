@@ -919,6 +919,7 @@
     const rememberDraftTicket=t=>{sessionStorage.setItem(draftTicketKey,JSON.stringify(t));};
     const readDraftTicket=()=>{try {const t=JSON.parse(sessionStorage.getItem(draftTicketKey)||'null');return t&&pilot.shift&&t.shift_id===pilot.shift.shift_id?t:null;}catch(_){return null;}};
     const clearDraftTicket=()=>sessionStorage.removeItem(draftTicketKey);
+    const unresolvedDraftTicket=()=>!!readDraftTicket()&&!activeDraft;
     let shiftHistory = null, selectedShiftReport = null;
     let mixedQuote = null;
     const mixedEnabled = () => !!pilot.shift && (pilot.payment_methods || []).includes('MIXED');
@@ -1333,7 +1334,7 @@
         container.querySelectorAll('#posPayCash, #posPayBank, #posPayMixed, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
       }
       const checkout = async (payType, mixedBody=null) => {
-        if (paying || outcomeUnknown || pilotBusy || pendingHold || draftEditing || draftEditUncertain || (mixedQuote && payType!=='MIXED') || (pilot.enabled&&(!pilot.shift||(payType!=='CASH'&&!(payType==='MIXED'&&mixedEnabled()&&mixedBody&&!activeDraft))))) return;
+        if (paying || outcomeUnknown || pilotBusy || pendingHold || draftEditing || draftEditUncertain || unresolvedDraftTicket() || (mixedQuote && payType!=='MIXED') || (pilot.enabled&&(!pilot.shift||(payType!=='CASH'&&!(payType==='MIXED'&&mixedEnabled()&&mixedBody&&!activeDraft))))) return;
         if (scanQueue.pending()) { toast('انتظر اكتمال المسحات قبل الدفع.','error'); return; }
         if (!pendingStorageReady) { toast('تعذر تأمين سجل طلب البيع؛ لا يمكن بدء الدفع.', 'error'); return; }
         if (!cart.length) { toast('السلة فارغة — أضف صنفاً أولاً.', 'error'); return; }
@@ -1368,7 +1369,7 @@
       if (pilot.enabled) bindPilot(validateCart);
       const mixBtn=container.querySelector('#posPayMixed');
       if(mixBtn) {
-        mixBtn.disabled=!!(mixedQuote||paying||outcomeUnknown||pilotBusy||pendingHold||pendingReview||scanQueue.pending());
+        mixBtn.disabled=!!(mixedQuote||paying||outcomeUnknown||pilotBusy||pendingHold||pendingReview||scanQueue.pending()||unresolvedDraftTicket());
         mixBtn.onclick=async()=>{
           if(mixBtn.disabled||!cart.length||!validateCart())return;
           pilotBusy=true;
@@ -1462,7 +1463,7 @@
         return;
       }
       if(q('posPayBank'))q('posPayBank').disabled=true;
-      if(activeDraft||pendingHold||pendingReview||outcomeUnknown||draftEditUncertain) {
+      if(activeDraft||pendingHold||pendingReview||outcomeUnknown||draftEditUncertain||unresolvedDraftTicket()) {
         lock();
         if(activeDraft&&!outcomeUnknown&&!pendingHold&&!pendingReview&&!draftEditing&&!draftEditUncertain&&q('posPayCash'))q('posPayCash').disabled=false;
       }
@@ -1472,7 +1473,8 @@
       });
       bind('posHoldDraft',async()=>{
         if(activeDraft||pendingReview)throw Error('أعد تعليق المسودة المستأنفة أولاً.');
-        if(!pendingHold){if(!cart.length||!validateCart())return;pendingHold=invoiceBody('CASH');}
+        if(!pendingHold){if(unresolvedDraftTicket())throw Error('تحقق من المسودة المحفوظة أولاً.');if(!cart.length||!validateCart())return;pendingHold=invoiceBody('CASH');}
+        rememberDraftTicket({shift_id:pilot.shift.shift_id,draft_id:pendingHold.request_id,claim_id:null});
         const result=await postJson(shiftPath()+'/drafts',pendingHold);
         if(result.draft?.status!=='SUSPENDED'||result.draft.draft_id!==pendingHold.request_id)throw Error('نتيجة تعليق الفاتورة غير مؤكدة.');
         clearCart();await refreshPilot();toast('تم تعليق الفاتورة دون ترحيل.','success');
@@ -1501,7 +1503,7 @@
       });
       bind('posRecoverDraftTicket',async()=>{
         const ticket=readDraftTicket();
-        if(!ticket||(!activeDraft&&cart.length)||pendingHold||pendingReview)throw Error('أكمل السلة الحالية أولاً.');
+        if(!ticket||(!activeDraft&&cart.length&&pendingHold?.request_id!==ticket.draft_id)||pendingReview)throw Error('أكمل السلة الحالية أولاً.');
         const path=shiftPath()+'/drafts/'+encodeURIComponent(ticket.draft_id)+'/status';
         let r=await postJson(path,{claim_id:ticket.claim_id});
         if(!r.draft?.payload&&ticket.previous_claim_id)r=await postJson(path,{claim_id:ticket.previous_claim_id});
@@ -1515,6 +1517,8 @@
       });
       async function resume(d,digest) {
         if(cart.length||activeDraft||pendingHold)throw Error('يجب أن تكون السلة فارغة قبل الاستئناف.');
+        const savedTicket=readDraftTicket();
+        if(savedTicket&&savedTicket.draft_id!==d.draft_id)throw Error('تحقق من الحجز السابق أولاً.');
         if(!pendingClaim||pendingClaim.draft_id!==d.draft_id)pendingClaim={draft_id:d.draft_id,claim_id:window.newPostingId()};
         const claimId=pendingClaim.claim_id;
         rememberDraftTicket({shift_id:pilot.shift.shift_id,draft_id:d.draft_id,claim_id:claimId});
@@ -1526,7 +1530,7 @@
       }
       container.querySelectorAll('.pos-claim').forEach(b=>b.onclick=()=>void run(()=>resume(pilot.drafts[Number(b.dataset.idx)])));
       bind('posAcceptReview',()=>resume(pendingReview.original,pendingReview.current_digest));
-      bind('posCancelReview',async()=>{pendingReview=null;pendingClaim=null;});
+      bind('posCancelReview',async()=>{pendingReview=null;pendingClaim=null;clearDraftTicket();});
       bind('posReleaseDraft',async()=>{
         if(!activeDraft||draftEditing||draftEditUncertain)return;
         await postJson(shiftPath()+'/drafts/'+encodeURIComponent(activeDraft.draft_id)+'/release',{claim_id:activeDraft.claim_id});
@@ -1556,6 +1560,7 @@
         const closedPath=shiftPath(); await refreshPilot();
         selectedShiftReport=await apiFetch(closedPath+'/report');shiftHistory=(await apiFetch(pilotRoot)).items||[];
       });
+      if(unresolvedDraftTicket()&&!pendingHold&&!pendingReview)container.querySelectorAll('#posHoldDraft,#posReleaseDraft,#posCloseShift,.pos-claim,.pos-discard,.pos-recover,#posPayCash,#posPayMixed').forEach(b=>b.disabled=true);
       if(draftEditing||draftEditUncertain)container.querySelectorAll('#posHoldDraft,#posReleaseDraft,#posCloseShift,.pos-claim,.pos-discard,.pos-recover,#posPayCash,#posPayMixed').forEach(b=>b.disabled=true);
       if(outcomeUnknown||pilotBusy||scanQueue.pending())container.querySelectorAll('#posHoldDraft,#posRefreshDrafts,#posReleaseDraft,#posAcceptReview,#posCancelReview,#posPreviewClose,#posCloseShift,.pos-claim,.pos-discard,.pos-recover').forEach(b=>b.disabled=true);
     }
