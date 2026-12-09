@@ -250,7 +250,8 @@ def run(server, evidence=None):
         # Compare ordered complete rows of the critical tables for this small fixture.
         # Do not include audit rows: backup/restore intentionally append audit events.
         tables=('PurchaseInvoices','PurchaseInvoiceLines','Transactions','TransactionLines',
-                'JournalHeaders','JournalLines','ItemCosts','StockBalances','PostingRequests','TransactionAttachments')
+                'JournalHeaders','JournalLines','ItemCosts','StockBalances','PostingRequests','TransactionAttachments',
+                'SalesInvoices','SalesInvoiceLines','PosUnitBarcodes','PosDrafts','PosShifts','PosInvoicePayments','PosShiftInvoices')
         result={}
         with state.store._connect() as db:
             cur=db.cursor()
