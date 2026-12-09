@@ -203,8 +203,8 @@ class SalesService:
             r["receivable_balance_base"] = bal_map.get(r["customer_id"], decimal_value(0))
             r["credit_limit_base"] = decimal_value(r["credit_limit_base"])
             if not _exact_financial:
-                r["receivable_balance_base"] = float(r["receivable_balance_base"])
-                r["credit_limit_base"] = float(r["credit_limit_base"])
+                r["receivable_balance_base"] = legacy_input_number(r["receivable_balance_base"])
+                r["credit_limit_base"] = legacy_exact_number(r["credit_limit_base"])
             gid = r.get("customer_group_id")
             grp = cg_map.get(int(gid)) if gid else None
             r["customer_group_id"] = int(gid) if gid else None
@@ -223,7 +223,9 @@ class SalesService:
         email = str(data.get("email") or "").strip()[:120]
         address = str(data.get("address") or "").strip()[:250]
         tax_no = str(data.get("tax_no") or "").strip()[:80]
-        climit = float(validate_finite_number(data.get("credit_limit_base", 0) or 0, "حد الائتمان", min_val=0) or 0.0)
+        climit = quant(decimal_value(data.get("credit_limit_base", 0)))
+        if decimal_value(data.get("credit_limit_base", 0)) < 0:
+            raise ValueError("حد الائتمان لا يمكن أن يكون سالباً.")
         settings = self.gl.get_settings()
         cg_id = int(data["customer_group_id"]) if data.get("customer_group_id") else None
         cg_map = self._get_customer_groups_map()
@@ -233,8 +235,8 @@ class SalesService:
                 raise ValueError("مجموعة العملاء المحددة غير موجودة.")
             grp = cg_map[cg_id]
             grp_acc_id = grp.get("parent_receivable_account_id")
-            if climit == 0.0 and float(grp.get("default_credit_limit") or 0.0) > 0:
-                climit = float(grp["default_credit_limit"])
+            if climit == 0 and decimal_value(grp.get("default_credit_limit") or 0) > 0:
+                climit = quant(grp["default_credit_limit"])
         # 3-Tier Auto-Inheritance: Explicit Account -> Customer Group Receivable Account -> System Control (1104)
         acc_id = int(data.get("account_id") or grp_acc_id or settings.get("CUSTOMERS_CONTROL") or 0)
         if not acc_id:
@@ -250,7 +252,7 @@ class SalesService:
             s.customers.append({  # type: ignore
                 "customer_id": new_id, "customer_code": code, "customer_name": name,
                 "phone": phone, "email": email, "address": address, "tax_no": tax_no,
-                "credit_limit_base": round(climit, 4), "account_id": acc_id,
+                "credit_limit_base": legacy_exact_number(climit), "account_id": acc_id,
                 "customer_group_id": cg_id, "is_active": True,
                 "created_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             })
@@ -302,8 +304,10 @@ class SalesService:
         if "customer_name" in changes and not changes["customer_name"]:
             raise ValueError("اسم العميل إلزامي.")
         if "credit_limit_base" in data:
-            changes["credit_limit_base"] = round(float(validate_finite_number(
-                data["credit_limit_base"], "حد الائتمان", min_val=0) or 0.0), 4)
+            limit = decimal_value(data["credit_limit_base"])
+            if limit < 0:
+                raise ValueError("حد الائتمان لا يمكن أن يكون سالباً.")
+            changes["credit_limit_base"] = quant(limit)
         if "is_active" in data:
             changes["is_active"] = bool(data["is_active"])
         cg_provided = "customer_group_id" in data
