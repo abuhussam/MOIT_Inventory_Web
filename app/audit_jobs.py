@@ -73,9 +73,10 @@ class AuditJobs:
     def claim(self, target, lease_seconds=900):
         if not CLONE_NAME.fullmatch(target) or not 1 <= lease_seconds <= 86400:
             raise ValueError("Invalid job target or lease.")
-        now = self.clock()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            # Sample time only after acquiring the write lock; lock waits consume lease time.
+            now = self.clock()
             db.execute("""UPDATE jobs SET state='FAILED',token=NULL,lease_until=NULL,result=?
                           WHERE target=? AND state='RUNNING' AND lease_until<=? AND attempts>=?""",
                        (json.dumps({"status":"FAILED","reason":"lease expired; attempts exhausted"}),target,now,MAX_ATTEMPTS))
@@ -91,9 +92,10 @@ class AuditJobs:
 
     def finish(self, job_id, token, result, *, failed=False):
         # Fencing prevents expired or superseded workers from publishing results.
-        now = self.clock()
         encoded = json.dumps(result,ensure_ascii=False,allow_nan=False)
         with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            now = self.clock()
             cur = db.execute("""UPDATE jobs SET
                 state=CASE WHEN ?=0 THEN 'DONE' WHEN attempts>=? THEN 'FAILED' ELSE 'QUEUED' END,
                 result=?,token=NULL,lease_until=NULL
@@ -110,7 +112,9 @@ class AuditJobs:
             result = audit(target)
         except Exception as exc:
             # Do not persist credentials, SQL errors, or personal records.
-            self.finish(job_id,token,{"status":"FAILED","error_type":type(exc).__name__},failed=True)
+            published = self.finish(job_id,token,{"status":"FAILED","error_type":type(exc).__name__},failed=True)
         else:
-            self.finish(job_id,token,result)
+            published = self.finish(job_id,token,result)
+        if not published:
+            raise RuntimeError("Audit job lease expired or superseded; result not published.")
         return self.get(job_id)
