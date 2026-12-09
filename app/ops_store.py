@@ -1484,7 +1484,10 @@ class OperationsService:
             raise ValueError("يرجى إدخال أو مسح كود الصنف.")
         norm_upper = norm.upper()
         if self.is_demo:
-            it = next((i for i in self.store.items if str(i.get("item_code", "")).strip().upper() == norm_upper), None)  # type: ignore
+            matches = [i for i in self.store.items if str(i.get("item_code", "")).strip().upper() == norm_upper]  # type: ignore
+            if len(matches) > 1:
+                raise ValueError("كود الصنف غير فريد؛ يرجى تصحيح دليل الأصناف قبل استخدامه.")
+            it = matches[0] if matches else None
             if not it:
                 raise KeyError(f"لم يتم العثور على صنف بالكود: {norm}")
             if not it.get("is_active", True):
@@ -1518,14 +1521,17 @@ class OperationsService:
             cur = conn.cursor()
             cur.execute(
                 """
-                SELECT TOP 1 I.ItemId, I.ItemCode, I.ItemName, I.UnitId, ISNULL(U.UnitName, N''), I.IsActive
+                SELECT TOP (2) I.ItemId, I.ItemCode, I.ItemName, I.UnitId, ISNULL(U.UnitName, N''), I.IsActive
                 FROM dbo.Items I
                 LEFT JOIN dbo.Units U ON U.UnitId = I.UnitId
                 WHERE UPPER(LTRIM(RTRIM(I.ItemCode))) = UPPER(?)
                 """,
                 (norm,),
             )
-            r = cur.fetchone()
+            matches = cur.fetchall()
+            if len(matches) > 1:
+                raise ValueError("كود الصنف غير فريد؛ يرجى تصحيح دليل الأصناف قبل استخدامه.")
+            r = matches[0] if matches else None
             if not r:
                 raise KeyError(f"لم يتم العثور على صنف بالكود: {norm}")
             if not bool(r[5]):
