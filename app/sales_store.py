@@ -226,6 +226,7 @@ class SalesService:
         climit = quant(decimal_value(data.get("credit_limit_base", 0)))
         if decimal_value(data.get("credit_limit_base", 0)) < 0:
             raise ValueError("حد الائتمان لا يمكن أن يكون سالباً.")
+        legacy_exact_number(climit)
         settings = self.gl.get_settings()
         cg_id = int(data["customer_group_id"]) if data.get("customer_group_id") else None
         cg_map = self._get_customer_groups_map()
@@ -237,6 +238,7 @@ class SalesService:
             grp_acc_id = grp.get("parent_receivable_account_id")
             if climit == 0 and decimal_value(grp.get("default_credit_limit") or 0) > 0:
                 climit = quant(grp["default_credit_limit"])
+        legacy_exact_number(climit)
         # 3-Tier Auto-Inheritance: Explicit Account -> Customer Group Receivable Account -> System Control (1104)
         acc_id = int(data.get("account_id") or grp_acc_id or settings.get("CUSTOMERS_CONTROL") or 0)
         if not acc_id:
@@ -308,6 +310,9 @@ class SalesService:
             if limit < 0:
                 raise ValueError("حد الائتمان لا يمكن أن يكون سالباً.")
             changes["credit_limit_base"] = quant(limit)
+            legacy_exact_number(changes["credit_limit_base"])
+            if self.is_demo:
+                changes["credit_limit_base"] = legacy_exact_number(changes["credit_limit_base"])
         if "is_active" in data:
             changes["is_active"] = bool(data["is_active"])
         cg_provided = "customer_group_id" in data
