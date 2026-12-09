@@ -491,6 +491,28 @@ CHECKS["mixed_payment_shift_scope"] = """
       OR EXISTS(SELECT 1 FROM dbo.PosInvoicePayments P WHERE P.InvoiceId=I.InvoiceId AND P.Method=N'CASH'
                 AND (P.TargetId<>S.CashBoxId OR P.AccountId<>S.AccountId))
 """
+CHECKS["mixed_payment_negative_remaining_credit"] = """
+    SELECT COUNT_BIG(*) FROM dbo.SalesInvoices I
+    WHERE I.PaymentType=N'MIXED' AND I.Status=N'POSTED'
+      AND I.NetTotalBase-I.PaidAmountBase<COALESCE((
+        SELECT SUM(R.NetTotalBase) FROM dbo.SalesReturns R
+        WHERE R.OriginalInvoiceId=I.InvoiceId AND R.Status=N'POSTED' AND R.RefundType=N'CREDIT_NOTE'),0)
+"""
+CHECKS["mixed_refund_original_tender_cap"] = """
+    WITH Refunds AS (
+      SELECT R.OriginalInvoiceId InvoiceId,
+        CASE R.RefundType WHEN N'CREDIT_NOTE' THEN N'CREDIT' ELSE R.RefundType END Method,
+        CASE R.RefundType WHEN N'CREDIT_NOTE' THEN R.CustomerId WHEN N'CASH' THEN R.CashBoxId ELSE R.BankAccountId END TargetId,
+        SUM(R.NetTotalBase) Total
+      FROM dbo.SalesReturns R JOIN dbo.SalesInvoices I ON I.InvoiceId=R.OriginalInvoiceId
+      WHERE I.PaymentType=N'MIXED' AND R.Status=N'POSTED'
+      GROUP BY R.OriginalInvoiceId,R.RefundType,
+        CASE R.RefundType WHEN N'CREDIT_NOTE' THEN R.CustomerId WHEN N'CASH' THEN R.CashBoxId ELSE R.BankAccountId END
+    )
+    SELECT COUNT_BIG(*) FROM Refunds R LEFT JOIN dbo.PosInvoicePayments P
+      ON P.InvoiceId=R.InvoiceId AND P.Method=R.Method AND P.TargetId=R.TargetId
+    WHERE P.InvoiceId IS NULL OR R.Total>P.AmountBase
+"""
 REVIEW["mixed_credit_current_account_unconfirmed"] = """
     SELECT COUNT_BIG(*) FROM dbo.PosInvoicePayments P JOIN dbo.SalesInvoices I ON I.InvoiceId=P.InvoiceId
     JOIN dbo.Customers C ON C.CustomerId=I.CustomerId
