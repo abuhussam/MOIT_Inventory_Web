@@ -199,3 +199,28 @@ def close_shift(store,shift_id,owner,request_id,counted,reason="",*,can_close_di
             row=_read(unit,sid,owner)
         store.write_audit_log("PosShifts",None,"EDIT","إغلاق وردية وتسجيل الفرق دون قيد تسوية",owner,conn=unit)
         return _public(sid,row)
+
+def current_shift(store,owner):
+    owner=int(owner)
+    with transaction(store) as unit:
+        if isinstance(unit,dict):
+            match=next(((sid,r) for sid,r in unit.get("pos_shifts",{}).items()
+                        if r["owner_id"]==owner and r["status"]=="OPEN"),None)
+            return _public(*match) if match else None
+        cur=unit.cursor()
+        cur.execute("SELECT CONVERT(VARCHAR(36),ShiftId) FROM dbo.PosShifts WHERE OwnerId=? AND Status=N'OPEN'",(owner,))
+        row=cur.fetchone()
+        finish_sql_cursor(cur)
+        if not row:
+            return None
+        sid=str(row[0]).lower()
+        return _public(sid,_read(unit,sid,owner))
+
+
+def preview_close(store,shift_id,owner):
+    with transaction(store) as unit:
+        row=require_open(store,unit,shift_id,owner)
+        gl=_balance(store,unit,row["account_id"],row["branch_id"],row["currency_id"])
+        result=cash_reconciliation(row["opening_count"],row["opening_gl"],gl,"0")
+        return {"expected_cash":str(result["expected"]),"ledger_delta":str(result["ledger_delta"]),
+                "currency_id":row["currency_id"],"scope":"POSTED_GL_ACCOUNT_DELTA"}
