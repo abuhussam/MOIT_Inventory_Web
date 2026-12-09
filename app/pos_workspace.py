@@ -161,6 +161,20 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
         except Exception as exc:
             raise map_error(exc)
 
+    @router.post("/pos/shifts/{sid}/quote")
+    def quote(sid:str,body:InvoicePayload,session=Depends(get_session)):
+        auth(session)
+        try:
+            with transaction(store) as unit:
+                shift=require_open(store,unit,sid,session.user_id)
+                data=scoped_payload(body,shift)
+                if len(data["lines"])>100:
+                    raise ValueError("الحد الأقصى 100 سطر في المعاينة.")
+                result=snapshot(data)
+                return {"quote":result,"posting":False,"bank_authorization":"NOT_VERIFIED"}
+        except Exception as exc:
+            raise map_error(exc)
+
     @router.post("/pos/shifts/{sid}/sales")
     def post_sale(sid:str,body:InvoicePayload,session=Depends(get_session)):
         auth(session)
