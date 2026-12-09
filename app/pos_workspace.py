@@ -13,6 +13,7 @@ from .pos_shifts import open_shift, current_shift, require_open, close_shift, pr
 from .pos_drafts import (suspend,claim,release,discard,recover_claim,post_claimed,
                          list_shift_drafts,assert_draft_scope)
 from .pos_draft_snapshot import live_snapshot
+from .pos_mixed_store import sale_scope
 
 
 def enabled():
@@ -69,14 +70,17 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
     def scoped_payload(body,shift):
         if shift["currency_id"]!=base_currency():
             raise ValueError("المسار التجريبي يدعم العملة الأساسية فقط.")
-        data=body.model_dump()
-        if data["payment_type"]!="CASH":
-            raise ValueError("المسار التجريبي الحالي يدعم النقد فقط.")
+        data=body.model_dump(exclude={"payments","cash_received"} if body.payments is None and body.cash_received is None else set())
+        if data["payment_type"] not in ("CASH","MIXED"):
+            raise ValueError("المسار التجريبي يدعم النقد والدفع المختلط.")
         for key in ("branch_id","store_id","cash_box_id","currency_id"):
             value=data.get(key)
             if value is not None and int(value)!=int(shift[key]):
                 raise ValueError("بيانات الفاتورة لا تطابق الوردية.")
             data[key]=int(shift[key])
+        if data["payment_type"]=="MIXED":
+            data["cash_box_id"]=None
+            data["bank_account_id"]=None
         if not data.get("request_id"):
             raise ValueError("معرف الطلب مطلوب.")
         data["is_pos"]=True
@@ -147,7 +151,8 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
             with transaction(store) as unit:
                 shift=require_open(store,unit,sid,session.user_id)
                 data=scoped_payload(body,shift)
-                return {"ok":True,"invoice":sales.create_sales_invoice(data,session.user_id)}
+                with sale_scope(sid,shift):
+                    return {"ok":True,"invoice":sales.create_sales_invoice(data,session.user_id)}
         except Exception as exc:
             raise map_error(exc)
 
@@ -158,6 +163,8 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
             with transaction(store) as unit:
                 shift=require_open(store,unit,sid,session.user_id)
                 data=scoped_payload(body,shift)
+                if data["payment_type"]!="CASH":
+                    raise ValueError("تعليق الدفع المختلط غير متاح بعد؛ علّق السلة النقدية أولاً.")
                 return {"draft":suspend(store,data["request_id"],session.user_id,shift["branch_id"],
                                        data,snapshot,shift_id=sid)}
         except Exception as exc:
@@ -212,8 +219,9 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
         try:
             with transaction(store) as unit:
                 shift=scoped_draft(unit,sid,did,session.user_id)
-                posted=post_claimed(store,did,session.user_id,shift["branch_id"],body.claim_id,
-                                    snapshot,sales.create_sales_invoice)
+                with sale_scope(sid,shift):
+                    posted=post_claimed(store,did,session.user_id,shift["branch_id"],body.claim_id,
+                                        snapshot,sales.create_sales_invoice)
                 return {"ok":True,"draft":posted,"invoice":sales.get_sales_invoice(posted["invoice_id"])}
         except Exception as exc:
             raise map_error(exc)
