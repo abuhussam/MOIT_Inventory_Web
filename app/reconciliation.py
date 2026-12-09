@@ -97,6 +97,54 @@ CHECKS["voucher_journal_link"] = """
     WHERE J.JournalId IS NULL OR (V.Status=N'POSTED' AND J.Status<>N'POSTED')
        OR (V.Status=N'CANCELLED' AND (R.JournalId IS NULL OR R.Status<>N'POSTED'))
 """
+# Treasury documents have persisted branch, rate and amount snapshots.
+# Account mappings may change, so historical current-account mismatches are
+# reviewed separately rather than interpreted as confirmed corruption.
+CHECKS["voucher_treasury_amount"] = """
+    SELECT COUNT_BIG(*) FROM dbo.TreasuryVouchers V
+    LEFT JOIN dbo.JournalHeaders J ON J.JournalId=V.JournalId
+    WHERE V.Status=N'POSTED' AND (
+      J.JournalId IS NULL OR J.Status<>N'POSTED'
+      OR J.BranchId<>V.BranchId OR J.JournalDate<>V.VoucherDate
+      OR J.SourceModule<>CASE V.VoucherType WHEN N'RECEIPT' THEN N'TREASURY_RV' ELSE N'TREASURY_PV' END
+      OR NOT EXISTS (SELECT 1 FROM dbo.JournalLines L WHERE L.JournalId=J.JournalId
+        AND L.AccountId<>V.CounterAccountId AND L.CurrencyId=V.CurrencyId AND L.ExchangeRate=V.ExchangeRate
+        AND ((V.VoucherType=N'RECEIPT' AND L.DebitBase=V.AmountBase AND L.DebitForeign=V.AmountForeign AND L.CreditBase=0 AND L.CreditForeign=0)
+          OR (V.VoucherType=N'PAYMENT' AND L.CreditBase=V.AmountBase AND L.CreditForeign=V.AmountForeign AND L.DebitBase=0 AND L.DebitForeign=0)))
+    )
+"""
+CHECKS["cheque_voucher_snapshot"] = """
+    SELECT COUNT_BIG(*) FROM dbo.Cheques C
+    JOIN dbo.TreasuryVouchers V ON V.VoucherId=C.VoucherId
+    WHERE V.PaymentMethod<>N'CHEQUE' OR C.BranchId<>V.BranchId
+      OR C.CurrencyId<>V.CurrencyId OR C.ExchangeRate<>V.ExchangeRate
+      OR C.AmountForeign<>V.AmountForeign OR C.AmountBase<>V.AmountBase
+      OR C.CounterAccountId<>V.CounterAccountId OR C.IssueDate<>V.VoucherDate
+      OR C.ChequeType<>CASE V.VoucherType WHEN N'RECEIPT' THEN N'INCOMING' ELSE N'OUTGOING' END
+      OR (V.Status=N'CANCELLED' AND C.Status<>N'CANCELLED')
+"""
+CHECKS["cheque_clearing_journal"] = """
+    SELECT COUNT_BIG(*) FROM dbo.Cheques C
+    LEFT JOIN dbo.JournalHeaders J ON J.JournalId=C.ClearingJournalId
+    WHERE C.Status IN (N'CLEARED',N'BOUNCED') AND (
+      J.JournalId IS NULL OR J.Status<>N'POSTED' OR J.BranchId<>C.BranchId
+      OR J.SourceRefId IS NULL OR J.SourceRefId<>C.ChequeId
+      OR J.SourceModule<>CASE C.Status WHEN N'CLEARED' THEN N'CHEQUE_CLEAR' ELSE N'CHEQUE_BOUNCE' END
+      OR J.TotalDebitBase<>C.AmountBase OR J.TotalCreditBase<>C.AmountBase
+      OR NOT EXISTS (SELECT 1 FROM dbo.JournalLines L WHERE L.JournalId=J.JournalId
+        AND L.CurrencyId=C.CurrencyId AND L.ExchangeRate=C.ExchangeRate
+        AND L.DebitBase=C.AmountBase AND L.DebitForeign=C.AmountForeign AND L.CreditBase=0)
+      OR NOT EXISTS (SELECT 1 FROM dbo.JournalLines L WHERE L.JournalId=J.JournalId
+        AND L.CurrencyId=C.CurrencyId AND L.ExchangeRate=C.ExchangeRate
+        AND L.CreditBase=C.AmountBase AND L.CreditForeign=C.AmountForeign AND L.DebitBase=0)
+    )
+"""
+CHECKS["cheque_duplicate_voucher"] = """
+    SELECT COUNT_BIG(*) FROM (
+      SELECT VoucherId FROM dbo.Cheques WHERE VoucherId IS NOT NULL
+      GROUP BY VoucherId HAVING COUNT_BIG(*)>1
+    ) D
+"""
 CHECKS["settlement_voucher_consistency"] = """
     SELECT COUNT_BIG(*) FROM dbo.InvoiceSettlementAllocations A
     LEFT JOIN dbo.TreasuryVouchers V ON V.VoucherId=A.VoucherId
@@ -305,6 +353,59 @@ CHECKS["asset_orphan_source_journal"] = """
       OR (J.SourceModule=N'ASSET_DISPOSAL' AND NOT EXISTS
         (SELECT 1 FROM dbo.FixedAssets A WHERE A.DisposalJournalId=J.JournalId))
     )
+"""
+
+# Current account coverage is not independent bank statement or cash-count proof.
+REVIEW["treasury_current_account_unconfirmed"] = """
+    WITH Docs AS (
+      SELECT V.*,CASE V.PaymentMethod WHEN N'CASH' THEN B.AccountId
+        WHEN N'BANK' THEN K.AccountId ELSE S.AccountId END CurrentAccount
+      FROM dbo.TreasuryVouchers V
+      LEFT JOIN dbo.CashBoxes B ON B.CashBoxId=V.CashBoxId
+      LEFT JOIN dbo.BankAccounts K ON K.BankAccountId=V.BankAccountId
+      LEFT JOIN dbo.AccountingSettings S ON S.SettingKey=CASE V.VoucherType
+        WHEN N'RECEIPT' THEN N'PDC_RECEIVABLE' ELSE N'PDC_PAYABLE' END
+      WHERE V.Status=N'POSTED'
+    )
+    SELECT COUNT_BIG(*) FROM Docs V WHERE V.CurrentAccount IS NULL OR NOT EXISTS (
+      SELECT 1 FROM dbo.JournalLines L WHERE L.JournalId=V.JournalId
+        AND L.AccountId=V.CurrentAccount AND L.CurrencyId=V.CurrencyId AND L.ExchangeRate=V.ExchangeRate
+        AND ((V.VoucherType=N'RECEIPT' AND L.DebitBase=V.AmountBase AND L.DebitForeign=V.AmountForeign AND L.CreditBase=0)
+          OR (V.VoucherType=N'PAYMENT' AND L.CreditBase=V.AmountBase AND L.CreditForeign=V.AmountForeign AND L.DebitBase=0))
+    )
+"""
+REVIEW["cheque_pending_control_balance_residual"] = """
+    WITH Accounts AS (
+      SELECT SettingKey,AccountId FROM dbo.AccountingSettings
+      WHERE SettingKey IN (N'PDC_RECEIVABLE',N'PDC_PAYABLE')
+    ), Movements AS (
+      SELECT A.AccountId,C.BranchId,C.CurrencyId,
+        CASE C.ChequeType WHEN N'INCOMING' THEN C.AmountBase ELSE -C.AmountBase END Amount
+      FROM dbo.Cheques C JOIN Accounts A ON A.SettingKey=CASE C.ChequeType
+        WHEN N'INCOMING' THEN N'PDC_RECEIVABLE' ELSE N'PDC_PAYABLE' END
+      WHERE C.Status=N'PENDING'
+      UNION ALL
+      SELECT L.AccountId,J.BranchId,L.CurrencyId,L.CreditBase-L.DebitBase
+      FROM dbo.JournalLines L JOIN dbo.JournalHeaders J ON J.JournalId=L.JournalId
+      WHERE J.Status IN (N'POSTED',N'REVERSED')
+        AND EXISTS (SELECT 1 FROM Accounts A WHERE A.AccountId=L.AccountId)
+    )
+    SELECT COUNT_BIG(*) FROM (
+      SELECT AccountId,BranchId,CurrencyId FROM Movements
+      GROUP BY AccountId,BranchId,CurrencyId HAVING SUM(Amount)<>0
+    ) Residual
+"""
+REVIEW["stock_cost_quantity_residual"] = """
+    WITH Quantity AS (
+      SELECT ItemId,SUM(Quantity) Qty FROM dbo.StockBalances GROUP BY ItemId
+    )
+    SELECT COUNT_BIG(*) FROM Quantity Q FULL OUTER JOIN dbo.ItemCosts C ON C.ItemId=Q.ItemId
+    WHERE COALESCE(Q.Qty,0)<>COALESCE(C.TotalQtyOnHand,0)
+"""
+REVIEW["stock_cost_missing_or_invalid_value"] = """
+    SELECT COUNT_BIG(*) FROM dbo.ItemCosts
+    WHERE CarryingValueBase IS NULL OR CarryingValueBase<0 OR TotalQtyOnHand<0
+      OR (TotalQtyOnHand=0 AND CarryingValueBase<>0)
 """
 
 # PaidAmountBase may contain historical payments without an allocation trail.
