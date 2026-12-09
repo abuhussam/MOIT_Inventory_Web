@@ -68,6 +68,7 @@ MIGRATIONS = (
     "030_PosUnitBarcodes.sql",
     "031_PosDrafts.sql",
     "032_PosShifts.sql",
+    "033_PosDraftDiscard.sql",
 )
 
 
