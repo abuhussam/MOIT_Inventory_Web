@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import hashlib
 import os
+import shutil
 from uuid import uuid4
 import logging
 from threading import Lock
@@ -31,7 +32,7 @@ def backup_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def write_backup_manifest(path: Path, database: str) -> Dict[str, Any]:
+def write_backup_manifest(path: Path, database: str, source: Dict[str, Any] | None = None) -> Dict[str, Any]:
     if not path.is_file() or path.stat().st_size <= 0:
         raise RuntimeError("لم يتم العثور على ملف نسخة احتياطية صالح في مجلد الخادم.")
     manifest = {
@@ -40,6 +41,8 @@ def write_backup_manifest(path: Path, database: str) -> Dict[str, Any]:
         "verified_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "verification": "SQL_CHECKSUM_VERIFYONLY", "restore_tested": False,
     }
+    if source is not None:
+        manifest["source"] = source
     sidecar = path.with_suffix(".bak.manifest.json")
     temp = sidecar.with_name(sidecar.name + "." + uuid4().hex + ".tmp")
     try:
@@ -196,6 +199,9 @@ class BackupRestoreService:
             self.store.write_audit_log("BackupRestore", None, "BACKUP", f"إنشاء نسخة احتياطية تجريبية: {fname}", actor_id)
             return rec
 
+        policy = BackupPolicy.load(BASE_DIR / "backup-policy.local.json")
+        if shutil.disk_usage(self.backup_dir).free < policy.min_free_bytes:
+            raise RuntimeError("المساحة الحرة أقل من الحد الآمن المحدد للنسخ الاحتياطي.")
         db = self.settings.sql.database.replace("]", "]]")
         fname = f"{self.settings.sql.database}_{ts}.bak"
         target = self.backup_dir / fname
@@ -205,6 +211,8 @@ class BackupRestoreService:
         conn = sql_store._connect_maintenance()
         try:
             cur = conn.cursor()
+            cur.execute(f"SELECT ScriptName, ScriptChecksum FROM [{db}].dbo.SchemaMigrations ORDER BY ScriptName;")
+            ledger = [[str(row[0]), str(row[1]) if row[1] is not None else None] for row in cur.fetchall()]
             cur.execute(
                 f"BACKUP DATABASE [{db}] TO DISK = ? WITH COPY_ONLY, CHECKSUM, INIT, STATS = 10;",
                 (str(target),),
@@ -214,9 +222,32 @@ class BackupRestoreService:
             cur.execute("RESTORE VERIFYONLY FROM DISK = ? WITH CHECKSUM;", (str(target),))
             while cur.nextset():
                 pass
+            cur.execute("RESTORE HEADERONLY FROM DISK = ?;", (str(target),))
+            cols = [col[0] for col in cur.description]
+            headers = [dict(zip(cols,row)) for row in cur.fetchall()]
+            if len(headers) != 1:
+                raise RuntimeError("Unexpected backup set count")
+            header = headers[0]
+            if (str(header.get("DatabaseName", "")).casefold() != self.settings.sql.database.casefold()
+                    or header.get("BackupType") != 1 or header.get("Position") != 1
+                    or not header.get("HasBackupChecksums") or not header.get("IsCopyOnly")
+                    or header.get("IsDamaged")):
+                raise RuntimeError("Backup media identity/type/checksum verification failed")
+            source = {"backup_type":"FULL_COPY_ONLY", "organization":self.settings.org_name,
+                      "engine_major":header.get("SoftwareVersionMajor"),
+                      "engine_minor":header.get("SoftwareVersionMinor"),
+                      "engine_build":header.get("SoftwareVersionBuild"),
+                      "compatibility_level":header.get("CompatibilityLevel"),
+                      "backup_set_guid":str(header["BackupSetGUID"]) if header.get("BackupSetGUID") else None,
+                      "database_creation_date":str(header["DatabaseCreationDate"]) if header.get("DatabaseCreationDate") else None,
+                      "backup_started_at_sql":str(header["BackupStartDate"]) if header.get("BackupStartDate") else None,
+                      "backup_finished_at_sql":str(header["BackupFinishDate"]) if header.get("BackupFinishDate") else None,
+                      "schema_migrations_observed_before_backup":len(ledger),
+                      "schema_ledger_sha256_observed_before_backup":hashlib.sha256(
+                          json.dumps(ledger,separators=(",",":"),ensure_ascii=False).encode("utf-8")).hexdigest()}
         finally:
             conn.close()
-        manifest = write_backup_manifest(target, self.settings.sql.database)
+        manifest = write_backup_manifest(target, self.settings.sql.database, source)
         self.store.write_audit_log("BackupRestore", None, "BACKUP", f"إنشاء وتحقق نسخة SQL Server: {fname}", actor_id)
         return {
             "file_name": fname,
