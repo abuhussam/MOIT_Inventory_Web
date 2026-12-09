@@ -354,6 +354,54 @@ class BusinessCycle:
             claimed=self.post(dpath+'/claim',claim_id=cid,revision=held['revision'])['draft']
             self.ev.equal('shift draft claimed',claimed['status'],'CLAIMED')
             self.call('POST',dpath+'/claim',status=409,json={'claim_id':str(uuid4()),'revision':held['revision']})
+            # Two independently authenticated HTTP sessions compete to edit
+            # the same claimed revision. The losing claim must never post.
+            from fastapi.testclient import TestClient
+            from concurrent.futures import ThreadPoolExecutor
+            from threading import Barrier
+            line=dict(item_id=self.i1,unit_id=self.unit,quantity='4.000',unit_price_foreign='150.0000')
+            edit_payloads=[dict(claim_id=cid,next_claim_id=str(uuid4()),revision=claimed['revision'],lines=[line]) for _ in range(2)]
+            gate=Barrier(2,timeout=15)
+            with TestClient(self.app) as peer:
+                self.call('POST','/api/auth/login',client=peer,json={'username':'admin','password':password})
+                def attempt(args):
+                    client,payload=args
+                    gate.wait()
+                    result=client.post(dpath+'/edit',json=payload)
+                    return result.status_code,result.json()
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    replies=list(pool.map(attempt,[(self.client,edit_payloads[0]),(peer,edit_payloads[1])]))
+            self.ev.equal('concurrent edit one success one conflict',sorted(x[0] for x in replies),[200,409])
+            winner=next(i for i,r in enumerate(replies) if r[0]==200)
+            edited=replies[winner][1]['draft']
+            self.ev.equal('edit increments revision',edited['revision'],claimed['revision']+1)
+            self.ev.amount('edit quantity saved',edited['payload']['lines'][0]['quantity'],4)
+            self.ev.equal('edit replay same revision',self.post(dpath+'/edit',**edit_payloads[winner])['draft'],edited)
+            self.ev.equal('old claim does not disclose payload','payload' in self.post(dpath+'/status',claim_id=cid)['draft'],False)
+            self.ev.equal('new claim recovers persisted draft',self.post(dpath+'/status',claim_id=edited['claim_id'])['draft'],edited)
+            self.call('POST',dpath+'/post',status=409,json={'claim_id':cid})
+            self.check('concurrent draft edit no financial effect')
+            # Least-privilege account can use own POS workflow but not edit,
+            # export or read a different owner's draft.
+            limited_pw=secrets.token_urlsafe(24)
+            limited_id=self.item('/api/master/users',username='uat_pos_limited',full_name='UAT limited cashier',password=limited_pw,is_active=True)['user_id']
+            permissions=self.get(f'/api/master/users/{limited_id}/permissions')['items']
+            for p in permissions:
+                if p['screen_name'] in ('QuickPOS','SalesInvoices'):p.update(can_view=True,can_add=True,can_edit=False)
+                if p['screen_name']=='AuditLog':p.update(can_view=True,can_print=False)
+            self.call('PUT',f'/api/master/users/{limited_id}/permissions',json={'permissions':permissions})
+            with TestClient(self.app) as limited:
+                self.call('POST','/api/auth/login',client=limited,json={'username':'uat_pos_limited','password':limited_pw})
+                self.call('POST',dpath+'/edit',client=limited,status=403,json=edit_payloads[winner])
+                self.call('POST',dpath+'/status',client=limited,status=409,json={'claim_id':edited['claim_id']})
+                self.call('GET','/api/audit/financial-integrity/export',client=limited,status=403)
+                self.call('GET','/api/sales/pos-search',client=limited,status=403)
+            self.check('limited POS requests leave all GL unchanged')
+            restore_edit=dict(claim_id=edited['claim_id'],next_claim_id=str(uuid4()),revision=edited['revision'],lines=[dict(line,quantity='5.000')])
+            edited=self.post(dpath+'/edit',**restore_edit)['draft']
+            cid=edited['claim_id']
+            self.ev.amount('draft edit final quantity',edited['payload']['lines'][0]['quantity'],5)
+            self.check('draft final edit no financial effect')
             posted=self.post(dpath+'/post',claim_id=cid)['invoice']
             self.ev.equal('draft post retry same invoice',self.post(dpath+'/post',claim_id=cid)['invoice']['invoice_id'],posted['invoice_id'])
             self.invoice('sales',body,'cash POS',[(cash,750),(rev,-750),(cogs,550),(inv,-550)],750,550,posted=posted)
