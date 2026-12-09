@@ -64,7 +64,11 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
                 raise map_error(exc)
     def snapshot(payload):
         return live_snapshot(sales,payload)
+    def base_currency():
+        return next(c["currency_id"] for c in sales.acct.list_currencies() if c["is_base"])
     def scoped_payload(body,shift):
+        if shift["currency_id"]!=base_currency():
+            raise ValueError("المسار التجريبي يدعم العملة الأساسية فقط.")
         data=body.model_dump()
         if data["payment_type"]!="CASH":
             raise ValueError("المسار التجريبي الحالي يدعم النقد فقط.")
@@ -92,7 +96,7 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
         try:
             branches=[b for b in sales.acct.list_branches() if b["is_active"]]
             stores=[s for s in sales.master.list_stores(include_inactive=False) if s.get("is_leaf")]
-            boxes=sales.treasury.list_cash_boxes(include_inactive=False)
+            boxes=[b for b in sales.treasury.list_cash_boxes(include_inactive=False) if b["currency_id"]==base_currency()]
             scopes=[{"branch_id":b["branch_id"],"branch_name":b["branch_name"],
                      "store_id":s["store_id"],"store_name":s["store_name"],"cash_box_id":box["cash_box_id"],
                      "box_name":box["box_name"],"currency_id":box["currency_id"],"currency_code":box.get("currency_code","")}
@@ -110,8 +114,12 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
     def start(body:OpenShiftBody,session=Depends(get_session)):
         auth(session)
         try:
-            return {"shift":open_shift(store,body.shift_id,session.user_id,body.branch_id,body.store_id,
-                  body.cash_box_id,body.opening_count,dt.date.today().isoformat(),body.device_label)}
+            with transaction(store) as unit:
+                opened=open_shift(store,body.shift_id,session.user_id,body.branch_id,body.store_id,
+                      body.cash_box_id,body.opening_count,dt.date.today().isoformat(),body.device_label)
+                if opened["currency_id"]!=base_currency():
+                    raise ValueError("المسار التجريبي يدعم العملة الأساسية فقط.")
+                return {"shift":opened}
         except Exception as exc:
             raise map_error(exc)
 
