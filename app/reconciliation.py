@@ -402,6 +402,24 @@ REVIEW["stock_cost_quantity_residual"] = """
     SELECT COUNT_BIG(*) FROM Quantity Q FULL OUTER JOIN dbo.ItemCosts C ON C.ItemId=Q.ItemId
     WHERE COALESCE(Q.Qty,0)<>COALESCE(C.TotalQtyOnHand,0)
 """
+# WAC register is item-global; it cannot reconstruct historical per-store
+# account mappings. Compare global value to the current inventory account set,
+# and mark a residual for review rather than manufacture an allocation.
+REVIEW["stock_carrying_value_control_residual"] = """
+    WITH Accounts AS (
+      SELECT AccountId FROM dbo.AccountingSettings WHERE SettingKey=N'INVENTORY_ASSET'
+      UNION SELECT InventoryAccountID FROM dbo.ItemAccountingGroups WHERE InventoryAccountID IS NOT NULL
+      UNION SELECT InventoryAccountID FROM dbo.StoreGroups WHERE InventoryAccountID IS NOT NULL
+    ), Movements AS (
+      SELECT CarryingValueBase Amount FROM dbo.ItemCosts WHERE CarryingValueBase IS NOT NULL
+      UNION ALL
+      SELECT L.CreditBase-L.DebitBase
+      FROM dbo.JournalLines L JOIN dbo.JournalHeaders J ON J.JournalId=L.JournalId
+      WHERE J.Status IN (N'POSTED',N'REVERSED')
+        AND EXISTS (SELECT 1 FROM Accounts A WHERE A.AccountId=L.AccountId)
+    )
+    SELECT COUNT_BIG(*) FROM (SELECT SUM(Amount) Total FROM Movements) T WHERE Total<>0
+"""
 REVIEW["stock_cost_missing_or_invalid_value"] = """
     SELECT COUNT_BIG(*) FROM dbo.ItemCosts
     WHERE CarryingValueBase IS NULL OR CarryingValueBase<0 OR TotalQtyOnHand<0
