@@ -951,7 +951,7 @@
     async function addItem(it, deferRender = false, stillCurrent = () => true) {
       if (paying || outcomeUnknown) return;
       if (container.querySelector('.pos-c-qty:invalid, .pos-c-pr:invalid')) throw Error('صحح المدخلات الحالية أولاً.');
-      const uid = it.default_unit_id || it.unit_id || it.base_unit_id || defaultUnitId;
+      const uid = it.barcode_unit_id || it.default_unit_id || it.unit_id || it.base_unit_id || defaultUnitId;
       const price = await apiFetch(`/api/sales/prices/resolve?item_id=${it.item_id}&unit_id=${uid}`);
       if (price.source === 'MANUAL' || price.sale_price_base == null || !Number.isFinite(Number(price.sale_price_base))) {
         throw new Error('السعر غير متوفر. أدخل سعر الصنف في شاشة التسعير أولاً.');
