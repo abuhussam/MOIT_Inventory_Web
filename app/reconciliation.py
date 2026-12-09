@@ -299,7 +299,7 @@ for prefix,party,note,sign in (
         SELECT P.AccountId,I.BranchId,I.CurrencyId,
           CAST(({sign})*(I.NetTotalBase-I.PaidAmountBase) AS DECIMAL(20,4)) Amount
         FROM dbo.{prefix}Invoices I JOIN dbo.{party}s P ON P.{party}Id=I.{party}Id
-        WHERE I.Status=N'POSTED' AND I.PaymentType=N'CREDIT'
+        WHERE I.Status=N'POSTED' AND I.PaymentType IN (N'CREDIT'${",N\'MIXED\'" if prefix=="Sales" else ""})
         UNION ALL
         SELECT P.AccountId,R.BranchId,R.CurrencyId,
           CAST(-({sign})*R.NetTotalBase AS DECIMAL(20,4))
@@ -444,6 +444,57 @@ for prefix,kind,note in (("Sales","SALES","CREDIT_NOTE"),("Purchase","PURCHASE",
       WHERE I.Status=N'POSTED' AND I.PaymentType=N'CREDIT' AND I.NetTotalBase-I.PaidAmountBase<COALESCE(R.Total,0)
     """
 
+
+# MIXED is base-currency only; the original tender evidence is immutable.
+CHECKS["mixed_payment_totals"] = """
+    WITH P AS (
+        SELECT InvoiceId,COUNT(DISTINCT Method) Methods,SUM(AmountBase) Total,
+               SUM(CASE WHEN Method<>N'CREDIT' THEN AmountBase ELSE 0 END) InitiallyPaid
+        FROM dbo.PosInvoicePayments GROUP BY InvoiceId
+    )
+    SELECT COUNT_BIG(*) FROM dbo.SalesInvoices I
+    LEFT JOIN P ON P.InvoiceId=I.InvoiceId
+    LEFT JOIN dbo.PosShiftInvoices S ON S.InvoiceId=I.InvoiceId
+    WHERE (I.PaymentType=N'MIXED' AND (P.InvoiceId IS NULL OR P.Methods<2
+        OR I.InitialPaidBase IS NULL OR I.InitialPaidBase<>P.InitiallyPaid
+        OR I.NetTotalBase<>P.Total OR S.InvoiceId IS NULL
+        OR S.CashReceived IS NULL OR S.CashChange IS NULL
+        OR S.CashReceived-S.CashChange<>COALESCE((SELECT SUM(AmountBase) FROM dbo.PosInvoicePayments X
+                                               WHERE X.InvoiceId=I.InvoiceId AND X.Method=N'CASH'),0)))
+      OR (I.PaymentType<>N'MIXED' AND P.InvoiceId IS NOT NULL)
+"""
+CHECKS["mixed_payment_journal_lines"] = """
+    SELECT COUNT_BIG(*) FROM dbo.PosInvoicePayments P JOIN dbo.SalesInvoices I ON I.InvoiceId=P.InvoiceId
+    WHERE NOT EXISTS(SELECT 1 FROM dbo.JournalLines L WHERE L.JournalId=I.JournalId
+      AND L.AccountId=P.AccountId AND L.CurrencyId=I.CurrencyId AND L.ExchangeRate=1
+      AND L.DebitBase=P.AmountBase AND L.DebitForeign=P.AmountBase
+      AND L.CreditBase=0 AND L.CreditForeign=0)
+"""
+CHECKS["mixed_payment_settlement_balance"] = """
+    WITH Movements AS (
+      SELECT InvoiceId,CAST(PaidAmountBase-InitialPaidBase AS DECIMAL(20,4)) Amount
+      FROM dbo.SalesInvoices WHERE PaymentType=N'MIXED' AND Status=N'POSTED'
+      UNION ALL
+      SELECT A.InvoiceId,-CAST(A.AllocatedBaseAtInvoice AS DECIMAL(20,4))
+      FROM dbo.InvoiceSettlementAllocations A JOIN dbo.SalesInvoices I ON I.InvoiceId=A.InvoiceId
+      WHERE A.InvoiceType=N'SALES' AND A.IsReversed=0 AND I.PaymentType=N'MIXED' AND I.Status=N'POSTED'
+    )
+    SELECT COUNT_BIG(*) FROM (SELECT InvoiceId FROM Movements GROUP BY InvoiceId HAVING SUM(Amount)<>0) R
+"""
+CHECKS["mixed_payment_shift_scope"] = """
+    SELECT COUNT_BIG(*) FROM dbo.PosShiftInvoices L
+    JOIN dbo.PosShifts S ON S.ShiftId=L.ShiftId
+    JOIN dbo.SalesInvoices I ON I.InvoiceId=L.InvoiceId
+    WHERE I.BranchId<>S.BranchId OR I.StoreId<>S.StoreId OR I.CurrencyId<>S.CurrencyId OR I.CreatedBy<>S.OwnerId
+      OR (I.PaymentType=N'CASH' AND (I.CashBoxId IS NULL OR I.CashBoxId<>S.CashBoxId))
+      OR EXISTS(SELECT 1 FROM dbo.PosInvoicePayments P WHERE P.InvoiceId=I.InvoiceId AND P.Method=N'CASH'
+                AND (P.TargetId<>S.CashBoxId OR P.AccountId<>S.AccountId))
+"""
+REVIEW["mixed_credit_current_account_unconfirmed"] = """
+    SELECT COUNT_BIG(*) FROM dbo.PosInvoicePayments P JOIN dbo.SalesInvoices I ON I.InvoiceId=P.InvoiceId
+    JOIN dbo.Customers C ON C.CustomerId=I.CustomerId
+    WHERE P.Method=N'CREDIT' AND I.Status=N'POSTED' AND (P.TargetId<>I.CustomerId OR P.AccountId<>C.AccountId)
+"""
 
 def audit_cursor(cur):
     """Counts only; no row-level personal data persisted in audit job results.
