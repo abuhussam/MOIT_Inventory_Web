@@ -546,6 +546,32 @@ class BusinessCycle:
                     query=query.replace('dbo.'+original,replacement)
                 self.ev.equal(prefix+' credit journal rejects amount/currency/missing link',
                               self.query(fixture+query)[0][0],3)
+            # Independent typed account/branch fixture: exact large amount plus
+            # 0.0001 residual; disposed register row contributes nothing.
+            fixture = """
+                WITH TestAssets AS (
+                    SELECT AssetAccountId,AccumDeprAccountId,BranchId,Status,
+                           CAST(Cost AS DECIMAL(18,4)) AcquisitionCostBase,
+                           CAST(0 AS DECIMAL(18,4)) AccumulatedDeprBase
+                    FROM (VALUES (1,2,1,N'ACTIVE',10000000000000.0001),
+                                 (1,2,2,N'DISPOSED',100.0000))
+                         V(AssetAccountId,AccumDeprAccountId,BranchId,Status,Cost)
+                ), TestSettings AS (
+                    SELECT 1 AccountId,N'FIXED_ASSETS_COST' SettingKey
+                ), TestLines AS (
+                    SELECT 1 JournalId,1 AccountId,
+                           CAST(10000000000000.0000 AS DECIMAL(18,4)) DebitBase,
+                           CAST(0 AS DECIMAL(18,4)) CreditBase
+                ), TestHeaders AS (
+                    SELECT 1 JournalId,1 BranchId,N'POSTED' Status
+                ),
+            """
+            query=REVIEW['asset_current_control_balance_residual'].replace('WITH Accounts AS','Accounts AS',1)
+            for original,replacement in (('FixedAssets','TestAssets'),('AccountingSettings','TestSettings'),
+                                         ('JournalHeaders','TestHeaders'),('JournalLines','TestLines')):
+                query=query.replace('dbo.'+original,replacement)
+            self.ev.equal('asset GL residual retains 0.0001 and excludes disposed asset',
+                          self.query(fixture+query)[0][0],1)
             with self.store._connect() as connection:
                 audit=audit_cursor(connection.cursor())
             self.ev.data['independent_reconciliation']=audit
