@@ -11,7 +11,7 @@ from .permissions import enforce_permission, has_permission
 from .posting_transaction import transaction
 from .pos_shifts import open_shift, current_shift, require_open, close_shift, preview_close, list_shifts, shift_report
 from .pos_drafts import (suspend,claim,release,discard,recover_claim,post_claimed,
-                         list_shift_drafts,assert_draft_scope)
+                         list_shift_drafts,assert_draft_scope,edit_claimed,draft_status)
 from .pos_draft_snapshot import live_snapshot
 from .pos_mixed_store import sale_scope
 
@@ -43,6 +43,24 @@ class ClaimBody(BaseModel):
 
 class ClaimKey(BaseModel):
     claim_id: str = Field(max_length=36)
+
+
+class DraftStatusBody(BaseModel):
+    claim_id: str | None = Field(default=None,max_length=36)
+
+
+class DraftEditLine(BaseModel):
+    item_id:int = Field(gt=0)
+    unit_id:int = Field(gt=0)
+    quantity:str = Field(max_length=32)
+    unit_price_foreign:str = Field(max_length=32)
+
+
+class DraftEditBody(BaseModel):
+    claim_id:str = Field(max_length=36)
+    next_claim_id:str = Field(max_length=36)
+    revision:int = Field(ge=1)
+    lines:list[DraftEditLine] = Field(min_length=1,max_length=100)
 
 
 class DiscardBody(BaseModel):
@@ -114,6 +132,7 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
             banks=[{"bank_account_id":b["bank_account_id"],"bank_name":b["bank_name"]} for b in sales.treasury.list_bank_accounts(include_inactive=False) if shift and b["branch_id"]==shift["branch_id"] and b["currency_id"]==shift["currency_id"]] if mixed_enabled else []
             return {"enabled":True,"pilot":True,"payment_methods":["CASH","MIXED"] if mixed_enabled else ["CASH"],"scopes":scopes,"banks":banks,
                     "shift":shift,"drafts":drafts,
+                    "can_edit_draft":has_permission(session.permissions,"QuickPOS","edit") and has_permission(session.permissions,"SalesInvoices","edit"),
                     "can_recover":has_permission(session.permissions,"QuickPOS","edit")}
         except Exception as exc:
             raise map_error(exc)
@@ -210,6 +229,53 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
                 shift=scoped_draft(unit,sid,did,session.user_id)
                 return {"draft":claim(store,did,session.user_id,shift["branch_id"],body.claim_id,
                                       body.revision,snapshot,body.accepted_digest)}
+        except Exception as exc:
+            raise map_error(exc)
+
+    @router.post("/pos/shifts/{sid}/drafts/{did}/status")
+    def inspect_draft(sid:str,did:str,body:DraftStatusBody,session=Depends(get_session)):
+        auth(session)
+        try:
+            with transaction(store) as unit:
+                shift=scoped_draft(unit,sid,did,session.user_id)
+                return {"draft":draft_status(store,did,session.user_id,shift["branch_id"],sid,body.claim_id)}
+        except Exception as exc:
+            raise map_error(exc)
+
+    @router.post("/pos/shifts/{sid}/drafts/{did}/edit")
+    def edit(sid:str,did:str,body:DraftEditBody,session=Depends(get_session)):
+        auth(session)
+        enforce_permission(session.permissions,"QuickPOS","edit")
+        enforce_permission(session.permissions,"SalesInvoices","edit")
+        try:
+            import json
+            from .amounts import exact_stock_input, invoice_unit_price
+            with transaction(store) as unit:
+                shift=scoped_draft(unit,sid,did,session.user_id)
+                row=assert_draft_scope(store,unit,did,session.user_id,shift["branch_id"],sid)
+                original=json.loads(row["payload"])
+                # Preserve line tax policy; only edit existing quantities/prices
+                # (or remove lines). New lines require a new draft in this pilot.
+                before={(x["item_id"],x["unit_id"]):x for x in original["lines"]}
+                if len(before)!=len(original["lines"]):
+                    raise ValueError("المسودة تتضمن سطوراً مكررة؛ أعد إنشاءها للمراجعة.")
+                lines=[]
+                seen=set()
+                for x in body.lines:
+                    key=(x.item_id,x.unit_id)
+                    if key not in before or key in seen:
+                        raise ValueError("لا يمكن إضافة أصناف جديدة أو مكررة في هذا المسار.")
+                    seen.add(key)
+                    qty=exact_stock_input(x.quantity,nonnegative=True)
+                    price=invoice_unit_price(x.unit_price_foreign)
+                    if qty<=0:
+                        raise ValueError("الكمية يجب أن تكون موجبة.")
+                    lines.append({**before[key],"quantity":qty,"unit_price_foreign":price})
+                payload={**original,"lines":lines}
+                if payload["invoice_date"]!=dt.date.today().isoformat():
+                    raise ValueError("تاريخ المسودة سابق؛ يلزم المراجعة قبل إعادة إنشائها.")
+                return {"draft":edit_claimed(store,did,session.user_id,shift["branch_id"],sid,
+                        body.claim_id,body.next_claim_id,body.revision,payload,snapshot)}
         except Exception as exc:
             raise map_error(exc)
 
