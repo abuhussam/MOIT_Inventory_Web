@@ -213,16 +213,16 @@ class BackupRestoreService:
             cur = conn.cursor()
             cur.execute(f"SELECT ScriptName, ScriptChecksum FROM [{db}].dbo.SchemaMigrations ORDER BY ScriptName;")
             ledger = [[str(row[0]), str(row[1]) if row[1] is not None else None] for row in cur.fetchall()]
-            while cur.nextset():
+            while cur.nextset() is True:
                 pass
             cur.execute(
                 f"BACKUP DATABASE [{db}] TO DISK = ? WITH COPY_ONLY, CHECKSUM, INIT, STATS = 10;",
                 (str(target),),
             )
-            while cur.nextset():
+            while cur.nextset() is True:
                 pass
             cur.execute("RESTORE VERIFYONLY FROM DISK = ? WITH CHECKSUM;", (str(target),))
-            while cur.nextset():
+            while cur.nextset() is True:
                 pass
             cur.execute("RESTORE HEADERONLY FROM DISK = ?;", (str(target),))
             cols = [col[0] for col in cur.description]
@@ -247,7 +247,7 @@ class BackupRestoreService:
                       "schema_migrations_observed_before_backup":len(ledger),
                       "schema_ledger_sha256_observed_before_backup":hashlib.sha256(
                           json.dumps(ledger,separators=(",",":"),ensure_ascii=False).encode("utf-8")).hexdigest()}
-            while cur.nextset():
+            while cur.nextset() is True:
                 pass
             cur.close()
         finally:
@@ -305,12 +305,12 @@ class BackupRestoreService:
             # before touching the destination database or disconnecting users.
             cur.execute("SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128));")
             destination_major = int(str(cur.fetchone()[0]).split(".")[0])
-            while cur.nextset():
+            while cur.nextset() is True:
                 pass
             cur.execute("RESTORE HEADERONLY FROM DISK = ?;", (str(p),))
             cols = [c[0] for c in cur.description]
             headers = [dict(zip(cols, row)) for row in cur.fetchall()]
-            while cur.nextset():
+            while cur.nextset() is True:
                 pass
             if len(headers) != 1:
                 raise ValueError("يجب أن يحتوي الملف على نسخة كاملة واحدة.")
@@ -322,17 +322,17 @@ class BackupRestoreService:
                 raise ValueError("النسخة غير مطابقة لقاعدة البيانات أو غير صالحة للاستعادة الآمنة.")
             cur.execute("RESTORE FILELISTONLY FROM DISK = ? WITH FILE = 1;", (str(p),))
             files = cur.fetchall()
-            while cur.nextset():
+            while cur.nextset() is True:
                 pass
             if not files:
                 raise ValueError("لا توجد ملفات بيانات صالحة في النسخة.")
             cur.execute("RESTORE VERIFYONLY FROM DISK = ? WITH FILE = 1, CHECKSUM;", (str(p),))
-            while cur.nextset():
+            while cur.nextset() is True:
                 pass
             cur.execute(f"ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;")
             try:
                 cur.execute(f"RESTORE DATABASE [{db}] FROM DISK = ? WITH FILE = 1, REPLACE, CHECKSUM, RECOVERY;", (str(p),))
-                while cur.nextset():
+                while cur.nextset() is True:
                     pass
             finally:
                 try:
