@@ -52,7 +52,10 @@ def _read(unit, draft_id, owner, branch):
 
 def _save(unit,draft_id,row,insert=False):
     if isinstance(unit,dict):
-        unit.setdefault("pos_drafts",{})[draft_id]=dict(row)
+        drafts=unit.setdefault("pos_drafts",{})
+        if insert and draft_id in drafts:
+            raise PostingConflict("معرف المسودة مستخدم مسبقاً.")
+        drafts[draft_id]=dict(row)
         return
     cur=unit.cursor()
     if insert:
