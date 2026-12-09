@@ -157,8 +157,8 @@ class BusinessCycle:
         b.update(extra)
         return b
 
-    def invoice(self,kind,body,name,entries,total,cogs=None):
-        out=self.post('/api/'+kind+'/invoices',**body)['invoice']
+    def invoice(self,kind,body,name,entries,total,cogs=None,*,posted=None):
+        out=posted if posted is not None else self.post('/api/'+kind+'/invoices',**body)['invoice']
         self.ev.amount(name+' invoice amount',out['net_total_base'],total)
         if cogs is not None:self.ev.amount(name+' invoice cost',out['total_cogs_base'],cogs)
         self.check(name,entries)
@@ -328,7 +328,45 @@ class BusinessCycle:
             record=next(r for r in self.get(endpoint)['items'] if r[party+'_id']==party_id)
             self.ev.amount(party+' list net balance agrees with aging',record[balance],expected)
         self.reports('core')
-        self.invoice('sales',self.invoice_body('sales',self.i1,5,150,'CASH',is_pos=True),'cash POS',[(cash,750),(rev,-750),(cogs,550),(inv,-550)],750,550)
+        # Existing cash POS accounting checks are preserved, now also exercising
+        # the opt-in shift/draft HTTP path on the same independently valued sale.
+        import os
+        from unittest.mock import patch
+        self.policies(mod_pos=True)
+        with patch.dict(os.environ,{"MOIT_POS_WORKSPACE_PILOT":"1"}):
+            sid=str(uuid4()); did=str(uuid4()); cid=str(uuid4())
+            opening=str(self.expected[cash])
+            scope=dict(shift_id=sid,branch_id=self.branch,store_id=self.s1,
+                       cash_box_id=self.box['cash_box_id'],opening_count=opening,device_label='UAT POS')
+            path='/api/sales/pos/shifts'; spath=path+'/'+sid
+            opened=self.post(path,**scope)['shift']
+            self.ev.equal('shift opened',opened['status'],'OPEN')
+            self.ev.equal('shift open replay',self.post(path,**scope)['shift'],opened)
+            self.call('POST',path,status=409,json=dict(scope,shift_id=str(uuid4())))
+            body=self.invoice_body('sales',self.i1,5,150,'CASH',is_pos=True,request_id=did)
+            held=self.post(spath+'/drafts',**body)['draft']
+            self.ev.equal('shift draft suspended',held['status'],'SUSPENDED')
+            self.check('shift and held draft do not post')
+            self.call('POST','/api/sales/invoices',status=409,json=dict(body,is_pos=False))
+            close_request=dict(request_id=str(uuid4()),counted=opening,reason='')
+            self.call('POST',spath+'/close',status=409,json=close_request)
+            dpath=spath+'/drafts/'+did
+            claimed=self.post(dpath+'/claim',claim_id=cid,revision=held['revision'])['draft']
+            self.ev.equal('shift draft claimed',claimed['status'],'CLAIMED')
+            self.call('POST',dpath+'/claim',status=409,json={'claim_id':str(uuid4()),'revision':held['revision']})
+            posted=self.post(dpath+'/post',claim_id=cid)['invoice']
+            self.ev.equal('draft post retry same invoice',self.post(dpath+'/post',claim_id=cid)['invoice']['invoice_id'],posted['invoice_id'])
+            self.invoice('sales',body,'cash POS',[(cash,750),(rev,-750),(cogs,550),(inv,-550)],750,550,posted=posted)
+            self.ev.amount('shift exact expected cash',self.get(spath+'/close-preview')['expected_cash'],self.expected[cash])
+            counted=str(self.expected[cash]-dec('0.0001'))
+            self.call('POST',spath+'/close',status=400,json=dict(close_request,counted=counted))
+            closing=dict(close_request,counted=counted,reason='UAT explicitly counted shortage')
+            closed=self.post(spath+'/close',**closing)['shift']
+            self.ev.amount('shift exact shortage',closed['difference'],'-0.0001')
+            self.ev.equal('shift close replay',self.post(spath+'/close',**closing)['shift'],closed)
+            self.call('POST',spath+'/sales',status=409,json=dict(body,request_id=str(uuid4())))
+            self.check('shift closing preserves ledger without automatic adjustment')
+
         self.stock(self.i1,{self.s1:165,self.s2:0},18150,110)
         tables=('SalesInvoices','SalesInvoiceLines','Transactions','JournalHeaders','JournalLines','ItemCosts','PostingRequests','AuditLog')
         before=[self.query('SELECT COUNT(*) FROM dbo.'+t)[0][0] for t in tables] if self.sql else None
