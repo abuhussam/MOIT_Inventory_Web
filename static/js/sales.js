@@ -915,6 +915,8 @@
     let activeDraft = null, pendingClaim = null, pendingReview = null, pendingHold = null;
     let pilotBusy = false;
     let shiftHistory = null, selectedShiftReport = null;
+    let mixedQuote = null;
+    const mixedEnabled = () => !!pilot.shift && (pilot.payment_methods || []).includes('MIXED');
     let openId = window.newPostingId(), closeId = window.newPostingId();
     const pilotRoot = '/api/sales/pos/shifts';
     const shiftPath = () => pilotRoot+'/'+encodeURIComponent(pilot.shift.shift_id);
@@ -932,7 +934,7 @@
         lines:cart.map(c=>({item_id:c.item_id,unit_id:c.unit_id,quantity:c.qty,unit_price_foreign:c.price}))};
     }
     function pilotConfirmed() {
-      activeDraft=null; pendingClaim=null; pendingReview=null; pendingHold=null;
+      activeDraft=null; pendingClaim=null; pendingReview=null; pendingHold=null; mixedQuote=null;
       if (pilot.enabled) void refreshPilot().then(()=>{if(isCurrent()&&!paying)renderPos();}).catch(()=>{});
     }
     let confirmedPosInvoiceId = null;
@@ -1033,7 +1035,7 @@
       container.dataset.posDirty = (cart.length || count) ? '1' : '0';
       const status = container.querySelector('#posScanStatus');
       if (status) status.textContent = 'معلقة: ' + count + ' | مضافة: ' + scanCompleted + ' | مرفوضة: ' + scanFailed + (lastFailedCode ? ' | آخر رفض: ' + lastFailedCode : '');
-      container.querySelectorAll('#posPayCash, #posPayBank, #posClear, #posStore, #posCus, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => {
+      container.querySelectorAll('#posPayCash, #posPayBank, #posPayMixed, #posClear, #posStore, #posCus, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => {
         el.disabled = !!count || paying || outcomeUnknown;
       });
       if (!count) {
@@ -1048,6 +1050,23 @@
       lastFailedCode = event.code || event.item?.item_code || '';
       if (isCurrent()) toast((event.code ? event.code + ': ' : '') + arErr(err,'تعذر إضافة الصنف.'),'error');
     });
+    function mixedPanel() {
+      if (!mixedQuote) return '';
+      return `<div class="panel section-card" style="margin-bottom:12px;">
+        <h4>توزيع الدفع — العملة الأساسية</h4>
+        <p>صافي الفاتورة من الخادم: <strong class="mono">${escapeHtml(mixedQuote.quote.net_base)}</strong> | الضريبة: ${escapeHtml(mixedQuote.quote.vat_foreign)}</p>
+        <div class="form-grid-2">
+          <div class="field"><label>النقد المخصص</label><input id="posMixCash" class="input mono" inputmode="decimal" value="0"></div>
+          <div class="field"><label>البنك المخصص</label><input id="posMixBank" class="input mono" inputmode="decimal" value="0"></div>
+          <div class="field"><label>الحساب البنكي</label><select id="posMixBankId" class="select"><option value="">اختر</option>${(pilot.banks||[]).map(b=>`<option value="${b.bank_account_id}">${escapeHtml(b.bank_name)}</option>`).join('')}</select></div>
+          <div class="field"><label>النقد المستلم</label><input id="posMixReceived" class="input mono" inputmode="decimal" value="0"></div>
+        </div>
+        <p id="posMixResult" role="status"></p>
+        <p>المبلغ المتبقي يُسجل آجلًا على العميل المختار. التحصيل البنكي يحتاج تحققًا خارج النظام؛ التسجيل لا يثبت وصول التحويل.</p>
+        <button type="button" id="posMixConfirm" class="btn btn-primary" disabled>تأكيد وترحيل</button>
+        <button type="button" id="posMixCancel" class="btn">إلغاء توزيع الدفع</button>
+      </div>`;
+    }
     function shiftReportPanel() {
       const report=selectedShiftReport;
       return `<div class="panel section-card" style="margin-bottom:14px;">
@@ -1103,6 +1122,7 @@
       container.innerHTML = `
         ${pilotPanel()}
         ${pilot.enabled?shiftReportPanel():''}
+        ${mixedPanel()}
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:16px;">
           <div class="panel section-card">
             ${window.ErpInputPro ? window.ErpInputPro.kbdBarHtml([{ key: 'F2', label: 'تركيز الباركود' }, { key: 'Enter', label: 'إضافة فورية للسلة' }]) : ''}
@@ -1146,6 +1166,7 @@
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               ${item.can_add ? '<button type="button" id="posPayCash" class="btn btn-primary" style="flex:1;">💵 بيع نقدي فوري</button><button type="button" id="posPayBank" class="btn" style="flex:1;">🏦 بيع بنكي</button>' : ''}
+              ${item.can_add && mixedEnabled() && !activeDraft ? '<button type="button" id="posPayMixed" class="btn">دفع مختلط</button>' : ''}
               ${item.can_print ? '<button type="button" id="posPrint80Btn" class="btn" title="طباعة إيصال كاشير حراري 80mm">🧾 إيصال 80mm</button>' : ''}
               <button type="button" id="posClear" class="btn btn-danger">تفريغ</button>
             </div>
@@ -1169,7 +1190,7 @@
         timer = setTimeout(async () => {
           try {
             const rows = await lookup(filterText);
-            if (seq !== searchSequence || view !== renderVersion || !posSearchEl.isConnected || scanQueue.pending()) return;
+            if (seq !== searchSequence || view !== renderVersion || !posSearchEl.isConnected || scanQueue.pending() || pilotBusy || mixedQuote || paying || outcomeUnknown) return;
             if (container.querySelector('.pos-c-qty:invalid, .pos-c-pr:invalid')) return;
             itemsList = rows;
             const focused = document.activeElement === posSearchEl;
@@ -1291,27 +1312,29 @@
         statusBtn.textContent = 'التحقق من نتيجة البيع — لا تعِد الدفع';
         statusBtn.addEventListener('click', reconcilePos);
         container.querySelector('#posClear').parentElement.appendChild(statusBtn);
-        container.querySelectorAll('#posPayCash, #posPayBank, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
+        container.querySelectorAll('#posPayCash, #posPayBank, #posPayMixed, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
       }
-      const checkout = async (payType) => {
-        if (paying || outcomeUnknown || pilotBusy || pendingHold || (pilot.enabled&&(!pilot.shift||payType!=='CASH'))) return;
+      const checkout = async (payType, mixedBody=null) => {
+        if (paying || outcomeUnknown || pilotBusy || pendingHold || (mixedQuote && payType!=='MIXED') || (pilot.enabled&&(!pilot.shift||(payType!=='CASH'&&!(payType==='MIXED'&&mixedEnabled()&&mixedBody&&!activeDraft))))) return;
         if (scanQueue.pending()) { toast('انتظر اكتمال المسحات قبل الدفع.','error'); return; }
         if (!pendingStorageReady) { toast('تعذر تأمين سجل طلب البيع؛ لا يمكن بدء الدفع.', 'error'); return; }
         if (!cart.length) { toast('السلة فارغة — أضف صنفاً أولاً.', 'error'); return; }
         if (!validateCart()) return;
         try {
           paying = true;
-          container.querySelectorAll('#posPayCash, #posPayBank, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
+          container.querySelectorAll('#posPayCash, #posPayBank, #posPayMixed, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
           rememberPending();
           const resp = activeDraft ? await postJson(shiftPath()+'/drafts/'+encodeURIComponent(activeDraft.draft_id)+'/post',{claim_id:activeDraft.claim_id})
-            : await postJson(pilot.enabled?shiftPath()+'/sales':'/api/sales/invoices',invoiceBody(payType));
+            : await postJson(pilot.enabled?shiftPath()+'/sales':'/api/sales/invoices',mixedBody || invoiceBody(payType));
           if (!applyConfirmedInvoice(resp.invoice)) throw new Error('نتيجة الحفظ غير مؤكدة.');
         } catch (err) {
           if (!err.httpStatus || err.httpStatus >= 500 || err.httpStatus === 409) {
             outcomeUnknown = true;
+            mixedQuote=null;
             toast('نتيجة البيع غير مؤكدة — تحقق من الطلب قبل أي إعادة للدفع.', 'error');
           } else {
             clearPending();
+            if(payType==='MIXED')mixedQuote=null;
             toast(arErr(err, 'تعذّر إتمام البيع.'), 'error');
           }
         } finally {
@@ -1324,12 +1347,69 @@
       if (pc) pc.addEventListener('click', () => checkout('CASH'));
       if (pb) pb.addEventListener('click', () => checkout('BANK'));
       if (pilot.enabled) bindPilot(validateCart);
+      const mixBtn=container.querySelector('#posPayMixed');
+      if(mixBtn) {
+        mixBtn.disabled=!!(mixedQuote||paying||outcomeUnknown||pilotBusy||pendingHold||pendingReview||scanQueue.pending());
+        mixBtn.onclick=async()=>{
+          if(mixBtn.disabled||!cart.length||!validateCart())return;
+          pilotBusy=true;
+          const body=invoiceBody('MIXED');
+          const version=renderVersion;
+          container.querySelectorAll('button,input,select').forEach(el=>el.disabled=true);
+          try {
+            const r=await postJson(shiftPath()+'/quote',body);
+            if(!isCurrent()||version!==renderVersion)return;
+            if(!r.quote||r.posting!==false||r.quote.stock.some(x=>!x.sufficient))throw Error('المخزون غير كافٍ أو المعاينة غير مؤكدة.');
+            mixedQuote={body,quote:r.quote};
+          } catch(err){toast(arErr(err,'تعذرت معاينة الدفع.'),'error');}
+          finally{pilotBusy=false;if(isCurrent())renderPos();}
+        };
+      }
+      if(mixedQuote) {
+        // Freeze cart and every competing action while quoting. Only the
+        // allocation fields below are enabled. Never persist financial data.
+        container.querySelectorAll('button,input,select').forEach(el=>el.disabled=true);
+        const q=id=>container.querySelector('#'+id);
+        const ids=['posMixCash','posMixBank','posMixBankId','posMixReceived'];
+        if(!outcomeUnknown&&!paying) {
+          ids.forEach(id=>q(id).disabled=false);
+          q('posMixCancel').disabled=false;
+          q('posMixCancel').onclick=()=>{mixedQuote=null;renderPos();};
+        }
+        const scaled=v=>{
+          const s=String(v).trim();
+          if(!/^\\d{1,14}(?:\\.\\d{1,4})?$/.test(s))throw Error('أدخل مبلغاً بدقة أربع منازل عشرية.');
+          const [a,b='']=s.split('.');
+          return BigInt(a)*10000n+BigInt(b.padEnd(4,'0'));
+        };
+        const decimal=v=>String(v/10000n)+'.'+String(v%10000n).padStart(4,'0');
+        function allocation(){
+          const total=scaled(mixedQuote.quote.net_base),cash=scaled(q('posMixCash').value),bank=scaled(q('posMixBank').value),received=scaled(q('posMixReceived').value);
+          const credit=total-cash-bank;
+          if(credit<0n||received<cash||(cash===0n&&received!==0n))throw Error('المبالغ تتجاوز الصافي أو النقد المستلم غير صحيح.');
+          const bankId=Number(q('posMixBankId').value);
+          if(bank>0n&&!(pilot.banks||[]).some(b=>b.bank_account_id===bankId))throw Error('حدد حساب البنك.');
+          const rows=[];
+          if(cash>0n)rows.push({method:'CASH',target_id:pilot.shift.cash_box_id,amount:decimal(cash)});
+          if(bank>0n)rows.push({method:'BANK',target_id:bankId,amount:decimal(bank)});
+          if(credit>0n)rows.push({method:'CREDIT',target_id:mixedQuote.body.customer_id,amount:decimal(credit)});
+          if(rows.length<2)throw Error('يلزم تخصيص طريقتين مختلفتين على الأقل.');
+          return {body:{...mixedQuote.body,payments:rows,cash_received:decimal(received)},credit:decimal(credit),change:decimal(received-cash)};
+        }
+        function update(){
+          try{const a=allocation();q('posMixResult').textContent='الآجل: '+a.credit+' | الباقي للعميل: '+a.change;q('posMixConfirm').disabled=paying||outcomeUnknown;}
+          catch(err){q('posMixResult').textContent=err.message;q('posMixConfirm').disabled=true;}
+        }
+        ids.forEach(id=>q(id).addEventListener('input',update));
+        q('posMixConfirm').onclick=()=>{if(!q('posMixConfirm').disabled)void checkout('MIXED',allocation().body);};
+        update();
+      }
     }
 
     function bindPilot(validateCart) {
       const q=id=>container.querySelector('#'+id);
       const block=()=>paying||outcomeUnknown||pilotBusy||scanQueue.pending();
-      const lock=()=>container.querySelectorAll('#posPayCash,#posPayBank,#posClear,#posSearch,#posCus,#posStore,.pos-item-card,.pos-c-qty,.pos-c-pr,.pos-c-rm').forEach(el=>el.disabled=true);
+      const lock=()=>container.querySelectorAll('#posPayCash,#posPayBank,#posPayMixed,#posClear,#posSearch,#posCus,#posStore,.pos-item-card,.pos-c-qty,.pos-c-pr,.pos-c-rm').forEach(el=>el.disabled=true);
       const run=async fn=>{
         if(block())return;
         pilotBusy=true;
