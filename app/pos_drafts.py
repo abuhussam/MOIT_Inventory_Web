@@ -6,8 +6,13 @@ and use the existing financial posting transaction for final checkout.
 import hashlib
 import json
 from uuid import UUID
+from contextvars import ContextVar
+from .posting_transaction import committed_request
 
 from .posting_transaction import transaction, finish_sql_cursor, PostingConflict
+
+
+_posting_draft = ContextVar('posting_draft',default=None)
 
 
 def _uuid(value):
@@ -36,17 +41,19 @@ def _read(unit, draft_id, owner, branch):
         return None
     cur=unit.cursor()
     cur.execute("""SELECT OwnerId,BranchId,StoreId,Status,CONVERT(VARCHAR(36),ClaimId),
-                         Revision,PayloadJson,SnapshotJson,InvoiceId
+                         Revision,PayloadJson,SnapshotJson,InvoiceId,CONVERT(VARCHAR(36),ShiftId)
                    FROM dbo.PosDrafts WITH(UPDLOCK,HOLDLOCK)
                    WHERE DraftId=? AND OwnerId=? AND BranchId=?""",(draft_id,owner,branch))
     row=cur.fetchone()
     finish_sql_cursor(cur)
     if not row:
         return None
-    keys=("owner_id","branch_id","store_id","status","claim_id","revision","payload","snapshot","invoice_id")
+    keys=("owner_id","branch_id","store_id","status","claim_id","revision","payload","snapshot","invoice_id","shift_id")
     out=dict(zip(keys,row))
     if out["claim_id"]:
         out["claim_id"]=str(out["claim_id"]).lower()
+    if out["shift_id"]:
+        out["shift_id"]=str(out["shift_id"]).lower()
     return out
 
 
@@ -59,10 +66,10 @@ def _save(unit,draft_id,row,insert=False):
         return
     cur=unit.cursor()
     if insert:
-        cur.execute("""INSERT dbo.PosDrafts(DraftId,OwnerId,BranchId,StoreId,Status,ClaimId,Revision,PayloadJson,SnapshotJson,InvoiceId)
-                        VALUES(?,?,?,?,?,?,?,?,?,?)""",
+        cur.execute("""INSERT dbo.PosDrafts(DraftId,OwnerId,BranchId,StoreId,Status,ClaimId,Revision,PayloadJson,SnapshotJson,InvoiceId,ShiftId)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                     (draft_id,row["owner_id"],row["branch_id"],row["store_id"],row["status"],row["claim_id"],
-                     row["revision"],row["payload"],row["snapshot"],row["invoice_id"]))
+                     row["revision"],row["payload"],row["snapshot"],row["invoice_id"],row.get("shift_id")))
     else:
         cur.execute("""UPDATE dbo.PosDrafts SET Status=?,ClaimId=?,Revision=?,SnapshotJson=?,InvoiceId=?,UpdatedAt=SYSUTCDATETIME()
                         WHERE DraftId=? AND OwnerId=? AND BranchId=?""",
@@ -76,10 +83,38 @@ def _save(unit,draft_id,row,insert=False):
 
 def _public(draft_id,row):
     return {"draft_id":draft_id,"status":row["status"],"revision":row["revision"],
-            "invoice_id":row["invoice_id"]}
+            "invoice_id":row["invoice_id"],"shift_id":row.get("shift_id")}
 
 
-def suspend(store,draft_id,owner,branch,payload,snapshot_provider):
+def _require_bound_shift(store,unit,row,payload=None):
+    if not row.get("shift_id"):
+        return
+    from .pos_shifts import require_open
+    shift=require_open(store,unit,row["shift_id"],row["owner_id"])
+    data=payload or json.loads(row["payload"])
+    if (shift["branch_id"]!=row["branch_id"] or shift["store_id"]!=row["store_id"]
+            or int(data.get("currency_id") or 0)!=shift["currency_id"]
+            or (data.get("payment_type")=="CASH" and int(data.get("cash_box_id") or 0)!=shift["cash_box_id"])):
+        raise PostingConflict("المسودة لا تطابق نطاق الوردية.")
+
+
+def guard_invoice_request(store,request_id,actor_id):
+    if not request_id:
+        return
+    sid=_uuid(request_id)
+    with transaction(store) as unit:
+        if isinstance(unit,dict):
+            exists=sid in unit.get("pos_drafts",{})
+        else:
+            cur=unit.cursor()
+            cur.execute("SELECT DraftId FROM dbo.PosDrafts WITH(UPDLOCK,HOLDLOCK) WHERE DraftId=?",(sid,))
+            exists=cur.fetchone()
+            finish_sql_cursor(cur)
+        if exists and _posting_draft.get()!=(sid,int(actor_id)):
+            raise PostingConflict("طلب مرتبط بمسودة؛ استخدم مسار استئنافها المعتمد.")
+
+
+def suspend(store,draft_id,owner,branch,payload,snapshot_provider,*,shift_id=None):
     draft_id,owner,branch=_uuid(draft_id),int(owner),int(branch)
     if owner<=0 or branch<=0 or int(payload.get("branch_id") or 0)!=branch:
         raise ValueError("هوية أو فرع المسودة غير صالح.")
@@ -87,16 +122,20 @@ def suspend(store,draft_id,owner,branch,payload,snapshot_provider):
     lines=payload.get("lines")
     if store_id<=0 or not isinstance(lines,list) or not 1<=len(lines)<=100:
         raise ValueError("المسودة تتطلب مخزناً ومن 1 إلى 100 سطر.")
+    shift_id=_uuid(shift_id) if shift_id else None
     raw=_json({**payload,"request_id":draft_id,"is_pos":True})
     with transaction(store) as unit:
         old=_read(unit,draft_id,owner,branch)
         if old:
-            if old["payload"]!=raw:
+            if old["payload"]!=raw or old.get("shift_id")!=shift_id:
                 raise PostingConflict("معرف المسودة مرتبط ببيانات مختلفة.")
             return _public(draft_id,old)
-        snapshot=_json(snapshot_provider(json.loads(raw)))
+        if committed_request(store,"create_sales_invoice",owner,draft_id) is not None:
+            raise PostingConflict("معرف المسودة مرتبط بطلب مرحل.")
         row={"owner_id":owner,"branch_id":branch,"store_id":store_id,"status":"SUSPENDED",
-             "claim_id":None,"revision":1,"payload":raw,"snapshot":snapshot,"invoice_id":None}
+             "claim_id":None,"revision":1,"payload":raw,"snapshot":None,"invoice_id":None,"shift_id":shift_id}
+        _require_bound_shift(store,unit,row)
+        row["snapshot"]=_json(snapshot_provider(json.loads(raw)))
         _save(unit,draft_id,row,insert=True)
         store.write_audit_log("PosDrafts",None,"ADD","تعليق فاتورة دون ترحيل",owner,conn=unit)
         return _public(draft_id,row)
@@ -109,6 +148,7 @@ def claim(store,draft_id,owner,branch,claim_id,expected_revision,snapshot_provid
         row=_read(unit,draft_id,owner,branch)
         if not row:
             raise KeyError("المسودة غير موجودة في هذا النطاق.")
+        _require_bound_shift(store,unit,row)
         if row["status"]=="CLAIMED" and row["claim_id"]==claim_id:
             return {**_public(draft_id,row),"payload":json.loads(row["payload"])}
         if row["status"]!="SUSPENDED" or row["revision"]!=int(expected_revision):
@@ -131,6 +171,7 @@ def release(store,draft_id,owner,branch,claim_id):
         row=_read(unit,draft_id,owner,branch)
         if not row or row["status"]!="CLAIMED" or row["claim_id"]!=claim_id:
             raise PostingConflict("لا يمكن تحرير هذه المسودة.")
+        _require_bound_shift(store,unit,row)
         row.update(status="SUSPENDED",claim_id=None,revision=row["revision"]+1)
         _save(unit,draft_id,row)
         store.write_audit_log("PosDrafts",None,"EDIT","إعادة تعليق المسودة",owner,conn=unit)
@@ -149,10 +190,15 @@ def post_claimed(store,draft_id,owner,branch,claim_id,snapshot_provider,post_inv
             return _public(draft_id,row)
         if row["status"]!="CLAIMED":
             raise PostingConflict("حالة المسودة لا تسمح بالترحيل.")
+        _require_bound_shift(store,unit,row)
         payload=json.loads(row["payload"])
         if _json(snapshot_provider(payload))!=row["snapshot"]:
             raise PostingConflict("تغيرت بيانات السعر أو الضريبة أو المخزون؛ أعد المراجعة.")
-        invoice=post_invoice(payload,owner)
+        marker=_posting_draft.set((draft_id,owner))
+        try:
+            invoice=post_invoice(payload,owner)
+        finally:
+            _posting_draft.reset(marker)
         if not invoice or invoice.get("status")!="POSTED" or not invoice.get("invoice_id"):
             raise RuntimeError("لم يتأكد ترحيل الفاتورة.")
         row.update(status="POSTED",invoice_id=int(invoice["invoice_id"]),revision=row["revision"]+1)
