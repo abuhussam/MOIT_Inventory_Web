@@ -85,7 +85,7 @@
       </div>
 
       <div class="panel section-card" style="margin-bottom:16px;">
-        <div class="section-head"><div><h3>مركز السلامة المالية</h3><p>نتائج تدقيق نسخة معزولة للقراءة فقط — ليست نتيجة لحظية لقاعدة الإنتاج.</p></div><button type="button" id="integrityLoad" class="btn">عرض آخر نتائج التدقيق</button></div>
+        <div class="section-head"><div><h3>مركز السلامة المالية</h3><p>نتائج تدقيق نسخة معزولة للقراءة فقط — ليست نتيجة لحظية لقاعدة الإنتاج.</p></div><button type="button" id="integrityLoad" class="btn">عرض آخر نتائج التدقيق</button>${item&&item.can_print!==false?'<button type="button" id="integrityExport" class="btn">تصدير أدلة JSON</button>':''}</div>
         <div id="integrityResults" role="status">لم يتم تحميل الأدلة.</div>
       </div>
       <div class="panel section-card">
@@ -146,6 +146,17 @@
     const alive = () => screenRoot.isConnected && container.contains(screenRoot) && container.style.display !== 'none';
     let loadVersion = 0;
     const integrityBtn=container.querySelector('#integrityLoad');
+    const integrityExport=container.querySelector('#integrityExport');
+    if(integrityExport)integrityExport.onclick=async()=>{
+      integrityExport.disabled=true;
+      try{
+        const r=await apiFetch('/api/audit/financial-integrity/export');
+        if(r.format!=='MOIT_FINANCIAL_INTEGRITY_V1'||r.report?.status!=='AVAILABLE')throw Error('لا تتوفر أدلة قابلة للتصدير.');
+        const url=URL.createObjectURL(new Blob([JSON.stringify(r,null,2)],{type:'application/json;charset=utf-8'}));
+        const link=document.createElement('a');link.href=url;link.download='MOIT_Financial_Integrity.json';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      }catch(err){window.showToast?.(err.message||'تعذر تصدير نتائج التدقيق.','error');}
+      finally{integrityExport.disabled=false;}
+    };
     integrityBtn.onclick=async()=>{
       integrityBtn.disabled=true;
       const target=container.querySelector('#integrityResults');
