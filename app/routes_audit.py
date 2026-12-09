@@ -27,6 +27,25 @@ def build_audit_router(svc: AuditService, get_current_session: Callable) -> APIR
         from .audit_center import configured_center
         return configured_center()
 
+    @router.get("/financial-integrity/export")
+    def export_integrity(session=Depends(get_current_session)):
+        import json
+        from datetime import datetime, timezone
+        from .audit_center import configured_center
+        _enforce_audit_view(session.permissions)
+        if not has_permission(session.permissions,"AuditLog","print"):
+            raise HTTPException(status_code=403,detail="ليس لديك صلاحية تصدير نتائج التدقيق.")
+        report=configured_center()
+        if report["status"]!="AVAILABLE" or not report["jobs"]:
+            raise HTTPException(status_code=409,detail="لا توجد أدلة تدقيق قابلة للتصدير.")
+        # The report preserves differences and pending states, not a pass certificate.
+        payload={"format":"MOIT_FINANCIAL_INTEGRITY_V1","exported_at":datetime.now(timezone.utc).isoformat(),
+                 "report":report}
+        return Response(json.dumps(payload,ensure_ascii=False,indent=2,allow_nan=False),
+                        media_type="application/json",
+                        headers={"Content-Disposition":build_content_disposition("attachment","MOIT_Financial_Integrity.json"),
+                                 "Cache-Control":"no-store"})
+
     @router.get("/filters")
     def get_audit_filters(session=Depends(get_current_session)) -> Dict[str, Any]:
         _enforce_audit_view(session.permissions)
