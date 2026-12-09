@@ -101,11 +101,13 @@ for prefix,kind,note in (("Sales","SALES","CREDIT_NOTE"),("Purchase","PURCHASE",
                  WHERE InvoiceType=N'{kind}' AND IsReversed=0 GROUP BY InvoiceId) A ON A.InvoiceId=I.InvoiceId
       WHERE I.Status=N'POSTED' AND I.PaymentType=N'CREDIT' AND I.PaidAmountBase<>COALESCE(A.Paid,0)
     """
+    # Compare remaining original-scale amount directly to SUM (DECIMAL(38,s));
+    # subtracting the aggregate can reduce SQL Server decimal scale and hide 0.0001.
     REVIEW[prefix.lower()+"_negative_open_balance"] = f"""
       SELECT COUNT_BIG(*) FROM dbo.{prefix}Invoices I
       LEFT JOIN (SELECT OriginalInvoiceId,SUM(NetTotalBase) Total FROM dbo.{prefix}Returns
                  WHERE Status=N'POSTED' AND RefundType=N'{note}' GROUP BY OriginalInvoiceId) R ON R.OriginalInvoiceId=I.InvoiceId
-      WHERE I.Status=N'POSTED' AND I.PaymentType=N'CREDIT' AND I.NetTotalBase-I.PaidAmountBase-COALESCE(R.Total,0)<0
+      WHERE I.Status=N'POSTED' AND I.PaymentType=N'CREDIT' AND I.NetTotalBase-I.PaidAmountBase<COALESCE(R.Total,0)
     """
 
 
