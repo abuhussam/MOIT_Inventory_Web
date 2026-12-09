@@ -365,9 +365,15 @@ class BusinessCycle:
             bad=dict(mixed,request_id=str(uuid4()),payments=[dict(mixed['payments'][0],amount='99.9999'),*mixed['payments'][1:]])
             self.call('POST',spath+'/sales',status=400,json=bad)
             self.check('mixed allocation mismatch leaves GL unchanged')
+            quoted=self.post(spath+'/quote',**mixed)
+            self.ev.equal('quote is not posting',quoted['posting'],False)
+            self.ev.amount('mixed quote matches invoice due',quoted['quote']['net_base'],300)
+            self.check('mixed quote no ledger effects')
             mi=self.post(spath+'/sales',**mixed)['invoice']
             self.invoice('sales',mixed,'mixed cash bank credit sale',[(cash,100),(bank,100),(ar,100),(rev,-300),(cogs,220),(inv,-220)],300,220,posted=mi)
             self.ev.amount('mixed initial paid',mi['initial_paid_base'],200)
+            self.ev.amount('mixed receipt exact cash received',mi['pos_receipt']['cash_received'],120)
+            self.ev.amount('mixed receipt exact change',mi['pos_receipt']['cash_change'],20)
             self.ev.amount('mixed paid',mi['paid_amount_base'],200)
             self.ev.equal('mixed retry same invoice',self.post(spath+'/sales',**mixed)['invoice']['invoice_id'],mi['invoice_id'])
             self.check('mixed retry unchanged')
@@ -381,6 +387,30 @@ class BusinessCycle:
                 age=self.get('/api/fin-reports/aging',party_type='CUSTOMERS',as_of_date=self.today)
                 self.ev.amount('mixed aging total',next(r['total'] for r in age['rows'] if r['party_id']==self.cus['customer_id']),age_expected)
             check_mixed_open(100,2600)
+            # First part is valid; second exceeds the original bank tender.
+            # A rejected second part must rollback the first return and its GL/stock.
+            split_path='/api/returns/distributed-sales'
+            split=dict(request_id=str(uuid4()),original_invoice_id=mi['invoice_id'],return_date=self.today,
+                       reason='UAT distributed return',
+                       parts=[dict(refund_type='CASH',cash_box_id=self.box['cash_box_id'],
+                                   lines=[dict(original_line_id=mi['lines'][0]['line_id'],quantity=0.5)]),
+                              dict(refund_type='BANK',bank_account_id=self.bank['bank_account_id'],
+                                   lines=[dict(original_line_id=mi['lines'][0]['line_id'],quantity=1)])])
+            self.call('POST',split_path,status=400,json=split)
+            self.check('distributed second-part failure rolls back first')
+            split['parts'][1]['lines'][0]['quantity']=0.5
+            distributed=self.item(split_path,**split)
+            self.ev.amount('distributed return total',distributed['net_total_base'],150)
+            self.ev.equal('distributed child count',len(distributed['documents']),2)
+            self.check('distributed exact cash/bank return',[(ret,150),(cash,-75),(bank,-75),(inv,110),(cogs,-110)])
+            self.ev.equal('distributed replay',self.item(split_path,**split),distributed)
+            self.check('distributed replay does not duplicate')
+            report=self.get(spath+'/report')
+            self.ev.amount('shift attributed returns',report['attributed_return_total'],150)
+            self.ev.amount('shift attributed net',report['attributed_net_sales'],900)
+            for document in reversed(distributed['documents']):
+                self.post(f"/api/returns/sales/{document['return_id']}/reverse",reversal_date=self.today,reason='reverse UAT distributed return')
+            self.check('distributed reversal exact',[(ret,-150),(cash,75),(bank,75),(inv,-110),(cogs,110)])
             retbody=dict(original_invoice_id=mi['invoice_id'],return_date=self.today,refund_type='CREDIT_NOTE',reason='mixed UAT return',
                          lines=[dict(original_line_id=mi['lines'][0]['line_id'],quantity=1)])
             self.call('POST','/api/returns/sales',status=400,json=retbody)
