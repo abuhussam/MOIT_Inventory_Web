@@ -21,6 +21,12 @@ def _enforce_audit_view(permissions: Dict[str, Dict[str, Any]]) -> None:
 def build_audit_router(svc: AuditService, get_current_session: Callable) -> APIRouter:
     router = APIRouter(prefix="/api/audit", tags=["Audit"])
 
+    @router.get("/financial-integrity")
+    def financial_integrity(session=Depends(get_current_session)):
+        _enforce_audit_view(session.permissions)
+        from .audit_center import configured_center
+        return configured_center()
+
     @router.get("/filters")
     def get_audit_filters(session=Depends(get_current_session)) -> Dict[str, Any]:
         _enforce_audit_view(session.permissions)
