@@ -397,6 +397,12 @@ class PartialReturnsService:
         cash_box_id = int(data["cash_box_id"]) if data.get("cash_box_id") else None
         bank_acc_id = int(data["bank_account_id"]) if data.get("bank_account_id") else None
         credit_refund_acc = self._resolve_refund_account(refund_type, int(cus["account_id"]), cash_box_id, bank_acc_id)
+        if inv["payment_type"]=="MIXED":
+            from .pos_mixed_store import validate_refund
+            target = cus_id if refund_type=="CREDIT_NOTE" else cash_box_id if refund_type=="CASH" else bank_acc_id
+            if not target:
+                raise ValueError("حدد جهة رد المبلغ الأصلية صراحةً.")
+            validate_refund(self.store,inv,refund_type,target,credit_refund_acc,tot_net_b)
 
         reason = str(data.get("reason") or "").strip()[:400]
         br_id = int(inv["branch_id"])
