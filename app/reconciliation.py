@@ -42,6 +42,54 @@ for prefix in ("Sales", "Purchase"):
       LEFT JOIN dbo.Transactions T ON T.TransId=R.StockTransId
       WHERE R.Status=N'POSTED' AND (J.JournalId IS NULL OR T.TransId IS NULL)"""
 
+# Check source/reversal graph in both directions, including reversals of reversals.
+CHECKS["journal_reversal_link"] = """
+    SELECT COUNT_BIG(*) FROM dbo.JournalHeaders J
+    LEFT JOIN dbo.JournalHeaders R ON R.JournalId=J.ReversedByJournalId
+    WHERE (J.Status=N'REVERSED' AND (
+        R.JournalId IS NULL OR R.Status NOT IN (N'POSTED',N'REVERSED')
+        OR R.SourceModule<>N'REVERSAL' OR R.SourceRefId IS NULL
+        OR R.SourceRefId<>J.JournalId OR R.BranchId<>J.BranchId
+        OR R.JournalId=J.JournalId))
+      OR (J.Status<>N'REVERSED' AND J.ReversedByJournalId IS NOT NULL)
+      OR (J.SourceModule=N'REVERSAL' AND J.Status IN (N'POSTED',N'REVERSED')
+        AND NOT EXISTS (SELECT 1 FROM dbo.JournalHeaders O
+          WHERE O.JournalId=J.SourceRefId AND O.Status=N'REVERSED'
+            AND O.ReversedByJournalId=J.JournalId))
+"""
+CHECKS["journal_reversal_exact_lines"] = """
+    WITH Pairs AS (
+      SELECT JournalId,ReversedByJournalId FROM dbo.JournalHeaders
+      WHERE Status=N'REVERSED' AND ReversedByJournalId IS NOT NULL
+    ), Movements AS (
+      SELECT P.JournalId,L.AccountId,L.CostCenterId,L.CurrencyId,L.ExchangeRate,
+             L.DebitForeign,L.CreditForeign,L.DebitBase,L.CreditBase,CAST(1 AS BIGINT) N
+      FROM Pairs P JOIN dbo.JournalLines L ON L.JournalId=P.JournalId
+      UNION ALL
+      SELECT P.JournalId,L.AccountId,L.CostCenterId,L.CurrencyId,L.ExchangeRate,
+             L.CreditForeign,L.DebitForeign,L.CreditBase,L.DebitBase,CAST(-1 AS BIGINT)
+      FROM Pairs P JOIN dbo.JournalLines L ON L.JournalId=P.ReversedByJournalId
+    )
+    SELECT COUNT_BIG(DISTINCT JournalId) FROM (
+      SELECT JournalId FROM Movements
+      GROUP BY JournalId,AccountId,CostCenterId,CurrencyId,ExchangeRate,
+               DebitForeign,CreditForeign,DebitBase,CreditBase
+      HAVING SUM(N)<>0
+    ) Differences
+"""
+for link in ("JournalId","StockTransId"):
+    CHECKS["document_duplicate_"+link.lower()] = f"""
+      WITH Links AS (
+        SELECT {link} FROM dbo.SalesInvoices WHERE {link} IS NOT NULL
+        UNION ALL SELECT {link} FROM dbo.PurchaseInvoices WHERE {link} IS NOT NULL
+        UNION ALL SELECT {link} FROM dbo.SalesReturns WHERE {link} IS NOT NULL
+        UNION ALL SELECT {link} FROM dbo.PurchaseReturns WHERE {link} IS NOT NULL
+      )
+      SELECT COUNT_BIG(*) FROM (
+        SELECT {link} FROM Links GROUP BY {link} HAVING COUNT_BIG(*)>1
+      ) DuplicateLinks
+    """
+
 CHECKS["voucher_journal_link"] = """
     SELECT COUNT_BIG(*) FROM dbo.TreasuryVouchers V
     LEFT JOIN dbo.JournalHeaders J ON V.JournalId=J.JournalId
