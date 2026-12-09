@@ -944,6 +944,7 @@
   function buildPos80Html(opts) {
     const o = opts || {};
     const width = o.paperWidth === 58 ? 58 : 80;
+    const branding = getPrintBranding();
     const invNo = escH(o.invoiceNo || 'POS');
     const dt = escH(o.date || new Date().toISOString().slice(0, 16).replace('T', ' '));
     const items = o.items || [];
@@ -972,6 +973,8 @@
 </head>
 <body>
   <div class="c">
+    <div><strong>${escH(branding.orgName)}</strong></div>
+    ${branding.phone?`<div>${escH(branding.phone)}</div>`:'' }
     <strong style="font-size:13px;">إيصال نقطة البيع السريع (POS)</strong>
     <div>رقم الفاتورة: ${invNo}</div>
     <div>التاريخ: ${dt}</div>
@@ -995,7 +998,7 @@
   ${o.cashReceived!=null?`<div>المستلم نقداً: ${escH(String(o.cashReceived))}</div>`:''}
   ${o.cashChange!=null?`<div>الباقي: ${escH(String(o.cashChange))}</div>`:''}
   ${taf ? `<div style="font-size:10px;margin-bottom:6px;">${escH(taf)}</div>` : ''}
-  <div class="c" style="margin-top:8px;">${qrSvg}<div style="font-size:9.5px;margin-top:3px;">شكراً لتعاملكم معنا</div></div>
+  <div class="c" style="margin-top:8px;">${qrSvg}<div style="font-size:9.5px;margin-top:3px;">${escH(branding.footerNote)}</div></div>
 </body>
 </html>`;
   }
