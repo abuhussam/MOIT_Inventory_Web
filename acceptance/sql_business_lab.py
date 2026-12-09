@@ -459,6 +459,49 @@ class BusinessCycle:
                     'dbo.'+prefix+'Invoices','TestInvoices').replace('dbo.'+prefix+'Returns','TestReturns')
                 self.ev.equal(prefix+' reconciliation detects 0.0001 over-return',
                               self.query(fixture+query)[0][0],1)
+            # Exercise actual production audit SQL with typed, isolated CTEs.
+            # A balanced header alone must not conceal a 0.0001 mismatch.
+            from app.reconciliation import CHECKS
+            fixture = """
+                WITH TestRuns AS (
+                    SELECT RunId, 1 AssetId, JournalId, CAST('2026-01-31' AS DATE) RunDate,
+                           CAST(900.0000 AS DECIMAL(18,4)) DeprAmountBase
+                    FROM (VALUES (1,1),(2,2),(3,3),(4,4)) V(RunId,JournalId)
+                ), TestAssets AS (
+                    SELECT 1 AssetId, 1 BranchId, 20 DeprExpenseAccountId, 21 AccumDeprAccountId
+                ), TestHeaders AS (
+                    SELECT JournalId, BranchId, CAST('2026-01-31' AS DATE) JournalDate,
+                           N'POSTED' Status,N'ASSET_DEPR' SourceModule,
+                           CAST(900.0000 AS DECIMAL(18,4)) TotalDebitBase
+                    FROM (VALUES (1,1),(2,1),(3,2)) V(JournalId,BranchId)
+                ), TestLines AS (
+                    SELECT JournalId,AccountId,CAST(DebitBase AS DECIMAL(18,4)) DebitBase,
+                           CAST(CreditBase AS DECIMAL(18,4)) CreditBase
+                    FROM (VALUES (1,20,900.0000,0),(1,21,0,900.0000),
+                                 (2,20,899.9999,0),(2,21,0,899.9999),
+                                 (3,20,900.0000,0),(3,21,0,900.0000))
+                         V(JournalId,AccountId,DebitBase,CreditBase)
+                )
+            """
+            query=CHECKS['asset_depreciation_posted_amount']
+            for source,target in (('FixedAssetDepreciationRuns','TestRuns'),('FixedAssets','TestAssets'),
+                                  ('JournalHeaders','TestHeaders'),('JournalLines','TestLines')):
+                query=query.replace('dbo.'+source,target)
+            self.ev.equal('asset depreciation reconciliation wrong amount/branch/missing journal',
+                          self.query(fixture+query)[0][0],3)
+            fixture = """
+                WITH TestAssets AS (
+                    SELECT AssetId,CAST(AccumulatedDeprBase AS DECIMAL(18,4)) AccumulatedDeprBase
+                    FROM (VALUES (1,10000000000000.0001),(2,0.0000),(3,0.0001))
+                         V(AssetId,AccumulatedDeprBase)
+                ), TestRuns AS (
+                    SELECT 1 AssetId,CAST(10000000000000.0000 AS DECIMAL(18,4)) DeprAmountBase
+                )
+            """
+            query=REVIEW['asset_depreciation_history_residual'].replace(
+                'dbo.FixedAssetDepreciationRuns','TestRuns').replace('dbo.FixedAssets','TestAssets')
+            self.ev.equal('asset historical residual preserves 0.0001 and missing history',
+                          self.query(fixture+query)[0][0],2)
             with self.store._connect() as connection:
                 audit=audit_cursor(connection.cursor())
             self.ev.data['independent_reconciliation']=audit
