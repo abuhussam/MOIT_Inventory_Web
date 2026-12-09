@@ -263,6 +263,51 @@ class PartialReturnsService:
     # Create Partial / Full Sales Return (Credit Note)
     # ------------------------------------------------------------------
     @financial_operation
+    def create_distributed_sales_return(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
+        """Explicit quantity split into normal return documents, one atomic batch.
+        Every child uses the existing original quantity, VAT, WAC and tender cap
+        validation. No invented allocation or direct ledger writes.
+        """
+        from uuid import UUID, uuid5
+        from .posting_transaction import committed_request, PostingConflict
+        key=UUID(str(data.get("request_id")))
+        inv=self.sales.get_sales_invoice(int(data["original_invoice_id"]))
+        if inv["payment_type"]!="MIXED" or inv["status"]!="POSTED":
+            raise ValueError("التوزيع متاح فقط لمرتجع فاتورة مختلطة مرحلة.")
+        reason=str(data.get("reason") or "").strip()
+        if not reason or len(reason)>250:
+            raise ValueError("سبب المرتجع مطلوب ولا يتجاوز 250 حرفاً.")
+        parts=data.get("parts") or []
+        if not 2<=len(parts)<=10 or sum(len(x.get("lines") or []) for x in parts)>100:
+            raise ValueError("حدد من 2 إلى 10 تخصيصات وبحد أقصى 100 سطر.")
+        methods={p.get("refund_type") for p in parts}
+        if len(methods)<2 or not methods.issubset(SALES_REFUND_TYPES):
+            raise ValueError("يلزم تحديد طريقتين مختلفتين للتسوية على الأقل.")
+        prepared=[]
+        targets=set()
+        for index,p in enumerate(parts):
+            method=p["refund_type"]
+            target=p.get("cash_box_id") if method=="CASH" else p.get("bank_account_id") if method=="BANK" else inv["customer_id"]
+            if not target or (method,target) in targets:
+                raise ValueError("جهة التسوية مفقودة أو مكررة.")
+            targets.add((method,target))
+            child_id=str(uuid5(key,"pos-return-part:"+str(index)))
+            if committed_request(self.store,"create_sales_return",actor_id,child_id) is not None:
+                raise PostingConflict("معرف جزء المرتجع مستخدم؛ يلزم المراجعة.")
+            prepared.append({"request_id":child_id,"original_invoice_id":inv["invoice_id"],
+                "return_date":data.get("return_date"),"refund_type":method,
+                "cash_box_id":target if method=="CASH" else None,
+                "bank_account_id":target if method=="BANK" else None,
+                "reason":reason+" | مجموعة "+str(key)+" / "+str(index+1),
+                "lines":p["lines"]})
+        documents=[]
+        for p in prepared:
+            documents.append(self.create_sales_return(p,actor_id))
+        total=sum((decimal_value(r["net_total_base"]) for r in documents),Decimal(0))
+        return {"batch_id":str(key),"documents":documents,"net_total_base":str(quant(total)),
+                "status":"POSTED","refund_execution":"ACCOUNTING_ONLY"}
+
+    @financial_operation
     def create_sales_return(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
         if self.policies is not None:
             self.policies.assert_module_enabled("mod_returns")
