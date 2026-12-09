@@ -9,7 +9,7 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 from .permissions import enforce_permission, has_permission
 from .posting_transaction import transaction
-from .pos_shifts import open_shift, current_shift, require_open, close_shift, preview_close
+from .pos_shifts import open_shift, current_shift, require_open, close_shift, preview_close, list_shifts, shift_report
 from .pos_drafts import (suspend,claim,release,discard,recover_claim,post_claimed,
                          list_shift_drafts,assert_draft_scope)
 from .pos_draft_snapshot import live_snapshot
@@ -71,6 +71,8 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
         if shift["currency_id"]!=base_currency():
             raise ValueError("المسار التجريبي يدعم العملة الأساسية فقط.")
         data=body.model_dump(exclude={"payments","cash_received"} if body.payments is None and body.cash_received is None else set())
+        if data["payment_type"]=="MIXED" and os.environ.get("MOIT_POS_MIXED_PILOT","0")!="1":
+            raise ValueError("الدفع المختلط غير مفعّل لهذا المختبر.")
         if data["payment_type"] not in ("CASH","MIXED"):
             raise ValueError("المسار التجريبي يدعم النقد والدفع المختلط.")
         for key in ("branch_id","store_id","cash_box_id","currency_id"):
@@ -108,9 +110,24 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
                     for box in boxes if box["branch_id"]==b["branch_id"]]
             shift=current_shift(store,session.user_id)
             drafts=list_shift_drafts(store,shift["shift_id"],session.user_id,shift["branch_id"]) if shift else []
-            return {"enabled":True,"pilot":True,"payment_methods":["CASH"],"scopes":scopes,
+            mixed_enabled=os.environ.get("MOIT_POS_MIXED_PILOT","0")=="1"
+            banks=[{"bank_account_id":b["bank_account_id"],"bank_name":b["bank_name"]} for b in sales.treasury.list_bank_accounts(include_inactive=False) if shift and b["branch_id"]==shift["branch_id"] and b["currency_id"]==shift["currency_id"]] if mixed_enabled else []
+            return {"enabled":True,"pilot":True,"payment_methods":["CASH","MIXED"] if mixed_enabled else ["CASH"],"scopes":scopes,"banks":banks,
                     "shift":shift,"drafts":drafts,
                     "can_recover":has_permission(session.permissions,"QuickPOS","edit")}
+        except Exception as exc:
+            raise map_error(exc)
+
+    @router.get("/pos/shifts")
+    def history(session=Depends(get_session)):
+        auth(session)
+        return {"items":list_shifts(store,session.user_id)}
+
+    @router.get("/pos/shifts/{sid}/report")
+    def report(sid:str,session=Depends(get_session)):
+        auth(session)
+        try:
+            return shift_report(store,sid,session.user_id)
         except Exception as exc:
             raise map_error(exc)
 
@@ -151,6 +168,7 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
             with transaction(store) as unit:
                 shift=require_open(store,unit,sid,session.user_id)
                 data=scoped_payload(body,shift)
+                data["_pos_shift_id"]=sid.lower()
                 with sale_scope(sid,shift):
                     return {"ok":True,"invoice":sales.create_sales_invoice(data,session.user_id)}
         except Exception as exc:
