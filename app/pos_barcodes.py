@@ -2,9 +2,14 @@
 import re
 from threading import RLock
 from .db import DemoDataStore
-from .posting_transaction import finish_sql_cursor
+
 
 _lock = RLock()
+
+
+def _drain(cursor):
+    while cursor.nextset() is True:
+        pass
 
 
 def normalized(code):
@@ -47,7 +52,7 @@ def lookup_unit_barcode(store, code):
                        FROM dbo.PosUnitBarcodes B JOIN dbo.ItemUnits U ON U.ItemUnitId=B.ItemUnitId
                        JOIN dbo.Items I ON I.ItemId=U.ItemId WHERE B.Barcode=?""",(key,key))
             row=cur.fetchone()
-            finish_sql_cursor(cur)
+            _drain(cur)
             if not row:
                 return None
             if row[6]:
@@ -80,19 +85,19 @@ def add_unit_barcode(store, item_unit_id, code, actor_id):
                 cur.execute("""SELECT U.ItemUnitId FROM dbo.ItemUnits U WITH (UPDLOCK,HOLDLOCK)
                              JOIN dbo.Items I ON I.ItemId=U.ItemId WHERE U.ItemUnitId=? AND U.IsActive=1 AND I.IsActive=1""",(uid,))
                 row=cur.fetchone()
-                finish_sql_cursor(cur)
+                _drain(cur)
                 if not row:
                     raise ValueError("اختر وحدة صنف نشطة.")
                 cur.execute("SELECT Barcode FROM dbo.PosUnitBarcodes WITH (UPDLOCK,HOLDLOCK) WHERE Barcode=?",(key,))
                 exists=cur.fetchone()
-                finish_sql_cursor(cur)
+                _drain(cur)
                 cur.execute("SELECT TOP (1) ItemId FROM dbo.Items WITH (UPDLOCK,HOLDLOCK) WHERE UPPER(LTRIM(RTRIM(ItemCode)))=?",(key,))
                 collision=cur.fetchone()
-                finish_sql_cursor(cur)
+                _drain(cur)
                 if exists or collision:
                     raise ValueError("الباركود مستخدم مسبقاً.")
                 cur.execute("INSERT INTO dbo.PosUnitBarcodes(Barcode,ItemUnitId,CreatedBy) VALUES(?,?,?)",(key,uid,actor_id))
-                finish_sql_cursor(cur)
+                _drain(cur)
                 store.write_audit_log("PosUnitBarcodes",uid,"ADD","ربط باركود بوحدة الصنف",actor_id,conn=conn)
                 conn.commit()
             finally:
@@ -129,7 +134,7 @@ def delete_unit_barcode(store, item_unit_id, code, actor_id):
             try:
                 cur.execute("DELETE FROM dbo.PosUnitBarcodes WHERE Barcode=? AND ItemUnitId=?",(key,uid))
                 affected=cur.rowcount
-                finish_sql_cursor(cur)
+                _drain(cur)
                 if affected!=1:
                     raise KeyError("الباركود غير موجود لهذه الوحدة.")
                 store.write_audit_log("PosUnitBarcodes",uid,"DELETE","إلغاء باركود وحدة الصنف",actor_id,conn=conn)
