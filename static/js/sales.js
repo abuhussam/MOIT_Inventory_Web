@@ -1167,7 +1167,7 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               ${item.can_add ? '<button type="button" id="posPayCash" class="btn btn-primary" style="flex:1;">💵 بيع نقدي فوري</button><button type="button" id="posPayBank" class="btn" style="flex:1;">🏦 بيع بنكي</button>' : ''}
               ${item.can_add && mixedEnabled() && !activeDraft ? '<button type="button" id="posPayMixed" class="btn">دفع مختلط</button>' : ''}
-              ${item.can_print ? '<select id="posPaperWidth" class="select" aria-label="عرض ورق الإيصال"><option value="80">80mm</option><option value="58">58mm</option></select><button type="button" id="posPrint80Btn" class="btn" title="طباعة آخر إيصال مؤكد">🧾 إيصال حراري</button>' : ''}
+              ${item.can_print ? '<select id="posPaperWidth" class="select" aria-label="عرض ورق الإيصال"><option value="80">80mm</option><option value="58">58mm</option><option value="A4">A4</option></select><button type="button" id="posPrint80Btn" class="btn" title="طباعة آخر إيصال مؤكد">🧾 إيصال حراري</button>' : ''}
               <button type="button" id="posClear" class="btn btn-danger">تفريغ</button>
             </div>
           </div>
@@ -1288,6 +1288,10 @@
                 !inv.payment_type || !inv.invoice_date || !window.ErpPrintPro) {
               throw new Error('لا تتوفر بيانات فاتورة مرحلة قابلة للطباعة.');
             }
+            if(container.querySelector('#posPaperWidth')?.value==='A4') {
+              window.ErpPrintPro.printSalesInvoice(inv);
+              return;
+            }
             window.ErpPrintPro.printPosReceipt80mm({
               invoiceNo: inv.invoice_no, date: inv.invoice_date,
               customerName: inv.customer_name, paymentLabel: inv.payment_type_ar || inv.payment_type,
@@ -1324,6 +1328,7 @@
         if (!validateCart()) return;
         try {
           paying = true;
+          container.querySelectorAll('#posMixCash,#posMixBank,#posMixBankId,#posMixReceived,#posMixConfirm,#posMixCancel').forEach(el=>el.disabled=true);
           container.querySelectorAll('#posPayCash, #posPayBank, #posPayMixed, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
           rememberPending();
           const resp = activeDraft ? await postJson(shiftPath()+'/drafts/'+encodeURIComponent(activeDraft.draft_id)+'/post',{claim_id:activeDraft.claim_id})
