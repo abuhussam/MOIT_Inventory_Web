@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import hashlib
+import os
+from uuid import uuid4
 import logging
 from threading import Lock
 from pathlib import Path
@@ -16,6 +19,54 @@ from .db_bootstrap import ensure_database_initialized
 from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .permissions import enforce_permission
 from .security import build_content_disposition
+
+
+def backup_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def write_backup_manifest(path: Path, database: str) -> Dict[str, Any]:
+    if not path.is_file() or path.stat().st_size <= 0:
+        raise RuntimeError("لم يتم العثور على ملف نسخة احتياطية صالح في مجلد الخادم.")
+    manifest = {
+        "version": 1, "file_name": path.name, "database": database,
+        "size_bytes": path.stat().st_size, "sha256": backup_digest(path),
+        "verified_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "verification": "SQL_CHECKSUM_VERIFYONLY", "restore_tested": False,
+    }
+    sidecar = path.with_suffix(".bak.manifest.json")
+    temp = sidecar.with_name(sidecar.name + "." + uuid4().hex + ".tmp")
+    try:
+        with temp.open("x", encoding="utf-8") as stream:
+            json.dump(manifest, stream, ensure_ascii=False, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, sidecar)
+    finally:
+        temp.unlink(missing_ok=True)
+    return manifest
+
+
+def verify_backup_manifest(path: Path, database: str) -> None:
+    # Legacy media without a manifest still require SQL HEADERONLY/VERIFYONLY.
+    sidecar = path.with_suffix(".bak.manifest.json")
+    if not sidecar.exists():
+        return
+    try:
+        if sidecar.stat().st_size > 16384 or sidecar.is_symlink():
+            raise ValueError("invalid manifest")
+        data = json.loads(sidecar.read_text(encoding="utf-8"))
+        if (data.get("version") != 1 or data.get("file_name") != path.name
+                or str(data.get("database", "")).casefold() != database.casefold()
+                or data.get("size_bytes") != path.stat().st_size
+                or data.get("sha256") != backup_digest(path)):
+            raise ValueError("manifest mismatch")
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        raise ValueError("بصمة النسخة الاحتياطية غير مطابقة أو ملف التحقق غير صالح.") from exc
 
 
 class BackupActionPayload(BaseModel):
@@ -81,6 +132,8 @@ class BackupRestoreService:
         db = self.settings.sql.database.replace("]", "]]")
         fname = f"{self.settings.sql.database}_{ts}.bak"
         target = self.backup_dir / fname
+        if target.resolve().parent != self.backup_dir.resolve() or target.exists():
+            raise ValueError("مسار النسخة غير آمن أو الملف موجود مسبقًا.")
         sql_store: SqlServerDataStore = self.store  # type: ignore
         conn = sql_store._connect_maintenance()
         try:
@@ -96,10 +149,14 @@ class BackupRestoreService:
                 pass
         finally:
             conn.close()
+        manifest = write_backup_manifest(target, self.settings.sql.database)
         self.store.write_audit_log("BackupRestore", None, "BACKUP", f"إنشاء وتحقق نسخة SQL Server: {fname}", actor_id)
         return {
             "file_name": fname,
-            "size_kb": round(target.stat().st_size / 1024.0, 2) if target.exists() else 0.0,
+            "size_kb": round(manifest["size_bytes"] / 1024.0, 2),
+            "sha256": manifest["sha256"],
+            "verification": manifest["verification"],
+            "restore_tested": False,
             "created_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "verified": True,
         }
@@ -129,6 +186,7 @@ class BackupRestoreService:
         p = (candidate if candidate.is_absolute() else self.backup_dir / candidate).resolve()
         if p.parent != self.backup_dir.resolve() or not p.is_file() or p.suffix.lower() != ".bak":
             raise ValueError("اختر ملف .bak من مجلد النسخ الاحتياطية المعتمد.")
+        verify_backup_manifest(p, self.settings.sql.database)
         sql_store: SqlServerDataStore = self.store  # type: ignore
         conn = sql_store._connect_maintenance()
         try:
@@ -185,7 +243,8 @@ def build_backup_router(backup_svc: BackupRestoreService, get_current_session: C
         try:
             return {"ok": True, "backup": backup_svc.create_backup(session.user_id)}
         except Exception as exc:
-            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
+            logging.getLogger(__name__).error("Backup creation failed (%s)", type(exc).__name__)
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="فشل إنشاء النسخة أو التحقق منها. راجع مسؤول الخادم.") from exc
 
     @router.get("/download-snapshot")
     def api_download_local_snapshot(session=Depends(get_current_session)):
