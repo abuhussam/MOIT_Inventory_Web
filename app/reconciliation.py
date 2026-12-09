@@ -186,6 +186,79 @@ for prefix,party,source,side,other in (
       ) Shared
     """
 
+# Current-account control balance comparison. It is intentionally a review
+# finding: current party mappings, manual/opening entries, unallocated vouchers
+# and FX revaluation can explain a difference. Do not allocate it to a party.
+for prefix,party,note,sign in (
+    ("Sales","Customer","CREDIT_NOTE","1"),
+    ("Purchase","Supplier","DEBIT_NOTE","-1"),
+):
+    REVIEW[prefix.lower()+"_current_control_balance_residual"] = f"""
+      WITH Accounts AS (
+        SELECT AccountId FROM dbo.{party}s
+        UNION
+        SELECT AccountId FROM dbo.AccountingSettings
+        WHERE SettingKey=N'{"CUSTOMERS_CONTROL" if prefix=="Sales" else "SUPPLIERS_CONTROL"}'
+      ), Movements AS (
+        SELECT P.AccountId,I.BranchId,I.CurrencyId,
+          CAST(({sign})*(I.NetTotalBase-I.PaidAmountBase) AS DECIMAL(20,4)) Amount
+        FROM dbo.{prefix}Invoices I JOIN dbo.{party}s P ON P.{party}Id=I.{party}Id
+        WHERE I.Status=N'POSTED' AND I.PaymentType=N'CREDIT'
+        UNION ALL
+        SELECT P.AccountId,R.BranchId,R.CurrencyId,
+          CAST(-({sign})*R.NetTotalBase AS DECIMAL(20,4))
+        FROM dbo.{prefix}Returns R JOIN dbo.{party}s P ON P.{party}Id=R.{party}Id
+        WHERE R.Status=N'POSTED' AND R.RefundType=N'{note}'
+        UNION ALL
+        SELECT L.AccountId,J.BranchId,L.CurrencyId,
+          CAST(L.CreditBase-L.DebitBase AS DECIMAL(20,4))
+        FROM dbo.JournalLines L JOIN dbo.JournalHeaders J ON J.JournalId=L.JournalId
+        JOIN Accounts A ON A.AccountId=L.AccountId
+        WHERE J.Status IN (N'POSTED',N'REVERSED')
+      )
+      SELECT COUNT_BIG(*) FROM (
+        SELECT AccountId,BranchId,CurrencyId FROM Movements
+        GROUP BY AccountId,BranchId,CurrencyId HAVING SUM(Amount)<>0
+      ) Residual
+    """
+
+# Register carrying cost and accumulated depreciation vs ALL posted GL lines,
+# by account and branch. Disposed assets must contribute zero carrying balance.
+# Opening/manual adjustments and unlinked assets remain review findings.
+REVIEW["asset_current_control_balance_residual"] = """
+    WITH Accounts AS (
+        SELECT AssetAccountId AccountId FROM dbo.FixedAssets
+        UNION SELECT AccumDeprAccountId FROM dbo.FixedAssets
+        UNION SELECT AccountId FROM dbo.AccountingSettings
+          WHERE SettingKey IN (N'FIXED_ASSETS_COST',N'ACCUMULATED_DEPRECIATION')
+    ), Movements AS (
+        SELECT AssetAccountId AccountId,BranchId,AcquisitionCostBase Amount
+        FROM dbo.FixedAssets WHERE Status<>N'DISPOSED'
+        UNION ALL SELECT AccumDeprAccountId,BranchId,-AccumulatedDeprBase
+        FROM dbo.FixedAssets WHERE Status<>N'DISPOSED'
+        UNION ALL
+        SELECT L.AccountId,J.BranchId,L.CreditBase-L.DebitBase
+        FROM dbo.JournalLines L JOIN dbo.JournalHeaders J ON J.JournalId=L.JournalId
+        JOIN Accounts A ON A.AccountId=L.AccountId
+        WHERE J.Status IN (N'POSTED',N'REVERSED')
+    )
+    SELECT COUNT_BIG(*) FROM (
+        SELECT AccountId,BranchId FROM Movements GROUP BY AccountId,BranchId
+        HAVING SUM(Amount)<>0
+    ) Residual
+"""
+CHECKS["asset_orphan_source_journal"] = """
+    SELECT COUNT_BIG(*) FROM dbo.JournalHeaders J
+    WHERE J.Status=N'POSTED' AND (
+      (J.SourceModule=N'FIXED_ASSET_ACQ' AND NOT EXISTS
+        (SELECT 1 FROM dbo.FixedAssets A WHERE A.AcquisitionJournalId=J.JournalId))
+      OR (J.SourceModule=N'ASSET_DEPR' AND NOT EXISTS
+        (SELECT 1 FROM dbo.FixedAssetDepreciationRuns D WHERE D.JournalId=J.JournalId))
+      OR (J.SourceModule=N'ASSET_DISPOSAL' AND NOT EXISTS
+        (SELECT 1 FROM dbo.FixedAssets A WHERE A.DisposalJournalId=J.JournalId))
+    )
+"""
+
 # PaidAmountBase may contain historical payments without an allocation trail.
 # Do not erase that residual or assume a date; expose it for documentary review.
 for prefix,kind,note in (("Sales","SALES","CREDIT_NOTE"),("Purchase","PURCHASE","DEBIT_NOTE")):
@@ -222,5 +295,5 @@ def audit_cursor(cur):
             result[name] = {"count": count, "status": severity if count else "PASS"}
     status = "DIFFERENCES" if any(r["status"]=="DIFFERENCE" for r in result.values()) else (
         "REVIEW_REQUIRED" if any(r["status"]=="REVIEW_REQUIRED" for r in result.values()) else "CHECKS_PASSED")
-    return {"status": status, "checks": result, "scope": "ledger, stock, documents, returns, voucher allocations, asset book values and history coverage",
+    return {"status": status, "checks": result, "scope": "ledger, stock, documents, returns, voucher allocations, asset register and current control-account residuals, history coverage",
             "limitations": ["complete opening/movement history required", "not complete party-to-GL, asset-to-GL, bank or external statement certification"]}
