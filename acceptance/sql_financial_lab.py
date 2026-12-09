@@ -454,9 +454,6 @@ def run(server, evidence=None):
 
     # C02: actual bounded POS HTTP lookup against 100,000 synthetic items.
     # Isolated DB only, same server and fixture, exact expected identities.
-    import math
-    from time import perf_counter
-    from statistics import median
     prefix="POSUAT"+uuid4().hex[:8]
     with state.store._connect() as db:
         cur=db.cursor()
