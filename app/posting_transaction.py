@@ -32,7 +32,7 @@ FINANCIAL_FIELDS = frozenset("""
 currencies audit_logs transactions stock_balances journal_headers journal_lines purchase_invoices purchase_invoice_lines
 purchase_landed_costs sales_invoices sales_invoice_lines item_costs treasury_vouchers cheques
 invoice_settlement_allocations fiscal_periods fiscal_years fx_reval_runs fiscal_closing_runs
-posting_requests annual_sessions annual_inventory_sessions
+posting_requests pos_drafts annual_sessions annual_inventory_sessions
 sales_returns sales_return_lines purchase_returns purchase_return_lines
 fixed_assets fixed_asset_depr_runs approval_requests system_policies system_policy_state
 """.split())
