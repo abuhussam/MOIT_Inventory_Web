@@ -289,6 +289,7 @@ for prefix,party,note,sign in (
     ("Sales","Customer","CREDIT_NOTE","1"),
     ("Purchase","Supplier","DEBIT_NOTE","-1"),
 ):
+    payment_types = "N'CREDIT',N'MIXED'" if prefix=="Sales" else "N'CREDIT'"
     REVIEW[prefix.lower()+"_current_control_balance_residual"] = f"""
       WITH Accounts AS (
         SELECT AccountId FROM dbo.{party}s
@@ -299,7 +300,7 @@ for prefix,party,note,sign in (
         SELECT P.AccountId,I.BranchId,I.CurrencyId,
           CAST(({sign})*(I.NetTotalBase-I.PaidAmountBase) AS DECIMAL(20,4)) Amount
         FROM dbo.{prefix}Invoices I JOIN dbo.{party}s P ON P.{party}Id=I.{party}Id
-        WHERE I.Status=N'POSTED' AND I.PaymentType IN (N'CREDIT'${",N\'MIXED\'" if prefix=="Sales" else ""})
+        WHERE I.Status=N'POSTED' AND I.PaymentType IN ({payment_types})
         UNION ALL
         SELECT P.AccountId,R.BranchId,R.CurrencyId,
           CAST(-({sign})*R.NetTotalBase AS DECIMAL(20,4))
