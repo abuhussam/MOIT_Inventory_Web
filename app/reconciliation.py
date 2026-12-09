@@ -77,6 +77,57 @@ CHECKS["asset_disposal_journal_link"] = """
     SELECT COUNT_BIG(*) FROM dbo.FixedAssets A LEFT JOIN dbo.JournalHeaders J ON A.DisposalJournalId=J.JournalId
     WHERE A.Status=N'DISPOSED' AND (J.JournalId IS NULL OR J.Status<>N'POSTED')
 """
+# Check the persisted document snapshots and their explicitly linked journals.
+# Never infer historical account mappings from today's AccountingSettings.
+# Compare individual DECIMAL(18,4) amounts directly to the posted lines;
+# no subtraction of DECIMAL(38,4) aggregates.
+CHECKS["asset_acquisition_posted_amount"] = """
+    SELECT COUNT_BIG(*) FROM dbo.FixedAssets A
+    LEFT JOIN dbo.JournalHeaders J ON J.JournalId=A.AcquisitionJournalId
+    WHERE A.AcquisitionJournalId IS NOT NULL AND (
+        J.JournalId IS NULL OR J.Status<>N'POSTED' OR J.SourceModule<>N'FIXED_ASSET_ACQ'
+        OR J.BranchId<>A.BranchId OR J.JournalDate<>A.PurchaseDate
+        OR J.TotalDebitBase<>A.AcquisitionCostBase
+        OR NOT EXISTS (SELECT 1 FROM dbo.JournalLines L WHERE L.JournalId=J.JournalId
+            AND L.AccountId=A.AssetAccountId AND L.DebitBase=A.AcquisitionCostBase AND L.CreditBase=0)
+    )
+"""
+CHECKS["asset_depreciation_posted_amount"] = """
+    SELECT COUNT_BIG(*) FROM dbo.FixedAssetDepreciationRuns D
+    JOIN dbo.FixedAssets A ON A.AssetId=D.AssetId
+    LEFT JOIN dbo.JournalHeaders J ON J.JournalId=D.JournalId
+    WHERE D.DeprAmountBase<=0 OR J.JournalId IS NULL OR J.Status<>N'POSTED'
+        OR J.SourceModule<>N'ASSET_DEPR' OR J.BranchId<>A.BranchId OR J.JournalDate<>D.RunDate
+        OR J.TotalDebitBase<>D.DeprAmountBase
+        OR NOT EXISTS (SELECT 1 FROM dbo.JournalLines L WHERE L.JournalId=J.JournalId
+            AND L.AccountId=A.DeprExpenseAccountId AND L.DebitBase=D.DeprAmountBase AND L.CreditBase=0)
+        OR NOT EXISTS (SELECT 1 FROM dbo.JournalLines L WHERE L.JournalId=J.JournalId
+            AND L.AccountId=A.AccumDeprAccountId AND L.CreditBase=D.DeprAmountBase AND L.DebitBase=0)
+"""
+CHECKS["asset_disposal_posted_amount"] = """
+    SELECT COUNT_BIG(*) FROM dbo.FixedAssets A
+    LEFT JOIN dbo.JournalHeaders J ON J.JournalId=A.DisposalJournalId
+    WHERE A.Status=N'DISPOSED' AND (
+        J.JournalId IS NULL OR J.Status<>N'POSTED' OR J.SourceModule<>N'ASSET_DISPOSAL'
+        OR J.BranchId<>A.BranchId OR A.DisposalDate IS NULL OR J.JournalDate<>A.DisposalDate
+        OR A.DisposalProceedsBase IS NULL OR A.DisposalProceedsBase<0
+        OR NOT EXISTS (SELECT 1 FROM dbo.JournalLines L WHERE L.JournalId=J.JournalId
+            AND L.AccountId=A.AssetAccountId AND L.CreditBase=A.AcquisitionCostBase AND L.DebitBase=0)
+        OR (A.AccumulatedDeprBase>0 AND NOT EXISTS
+            (SELECT 1 FROM dbo.JournalLines L WHERE L.JournalId=J.JournalId
+             AND L.AccountId=A.AccumDeprAccountId AND L.DebitBase=A.AccumulatedDeprBase AND L.CreditBase=0))
+    )
+"""
+CHECKS["asset_shared_journal_link"] = """
+    SELECT COUNT_BIG(*) FROM (
+        SELECT JournalId FROM (
+            SELECT AcquisitionJournalId AS JournalId FROM dbo.FixedAssets WHERE AcquisitionJournalId IS NOT NULL
+            UNION ALL SELECT JournalId FROM dbo.FixedAssetDepreciationRuns
+            UNION ALL SELECT DisposalJournalId FROM dbo.FixedAssets WHERE DisposalJournalId IS NOT NULL
+        ) Links GROUP BY JournalId HAVING COUNT_BIG(*)>1
+    ) Shared
+"""
+
 for prefix,kind in (("Sales","SALES"),("Purchase","PURCHASE")):
     CHECKS[prefix.lower()+"_allocation_invoice_link"] = f"""
       SELECT COUNT_BIG(*) FROM dbo.InvoiceSettlementAllocations A
@@ -85,6 +136,14 @@ for prefix,kind in (("Sales","SALES"),("Purchase","PURCHASE")):
     """
 
 REVIEW = {
+    # Registration without an acquisition posting is an allowed workflow.
+    # Missing evidence is not a fabricated accounting difference or a PASS for full coverage.
+    "asset_acquisition_link_missing": "SELECT COUNT_BIG(*) FROM dbo.FixedAssets WHERE AcquisitionJournalId IS NULL",
+    "asset_depreciation_history_residual": """
+      SELECT COUNT_BIG(*) FROM dbo.FixedAssets A
+      LEFT JOIN (SELECT AssetId,SUM(DeprAmountBase) Total FROM dbo.FixedAssetDepreciationRuns GROUP BY AssetId) D
+      ON D.AssetId=A.AssetId WHERE A.AccumulatedDeprBase<>COALESCE(D.Total,0)
+    """,
     "purchase_return_cost_snapshot_missing": """
       SELECT COUNT_BIG(*) FROM dbo.PurchaseReturnLines L JOIN dbo.PurchaseReturns R ON R.ReturnId=L.ReturnId
       WHERE R.Status=N'POSTED' AND L.LineInventoryCostBase IS NULL""",
