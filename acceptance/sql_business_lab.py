@@ -437,7 +437,28 @@ class BusinessCycle:
                 WHERE COALESCE(E.Qty,0)<>COALESCE(B.Quantity,0)
             """)
             self.ev.equal('independent all store/item stock movements versus balances',differences,[])
-            from app.reconciliation import audit_cursor
+            from app.reconciliation import audit_cursor, REVIEW
+            # Run the actual audit predicate against isolated, typed SQL fixtures.
+            # One over-return of 0.0001, one exact settlement, one positive balance.
+            for prefix,note in (('Sales','CREDIT_NOTE'),('Purchase','DEBIT_NOTE')):
+                fixture = """
+                    WITH TestInvoices AS (
+                        SELECT InvoiceId,CAST(NetTotalBase AS DECIMAL(18,4)) NetTotalBase,
+                               CAST(PaidAmountBase AS DECIMAL(18,4)) PaidAmountBase,
+                               N'POSTED' Status,N'CREDIT' PaymentType
+                        FROM (VALUES (1,1.0000,0.0000),(2,1.0000,0.0000),(3,1.0001,0.0000))
+                             V(InvoiceId,NetTotalBase,PaidAmountBase)
+                    ), TestReturns AS (
+                        SELECT OriginalInvoiceId,CAST(NetTotalBase AS DECIMAL(18,4)) NetTotalBase,
+                               N'POSTED' Status,N'""" + note + """' RefundType
+                        FROM (VALUES (1,1.0001),(2,1.0000),(3,1.0000))
+                             V(OriginalInvoiceId,NetTotalBase)
+                    )
+                """
+                query=REVIEW[prefix.lower()+'_negative_open_balance'].replace(
+                    'dbo.'+prefix+'Invoices','TestInvoices').replace('dbo.'+prefix+'Returns','TestReturns')
+                self.ev.equal(prefix+' reconciliation detects 0.0001 over-return',
+                              self.query(fixture+query)[0][0],1)
             with self.store._connect() as connection:
                 audit=audit_cursor(connection.cursor())
             self.ev.data['independent_reconciliation']=audit
