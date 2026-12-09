@@ -1,0 +1,211 @@
+"""Opt-in pilot HTTP orchestration for CASH POS shifts and durable drafts.
+
+Default OFF; never enable on production before G1/G2 acceptance. Mixed tender
+calculation exists separately and is deliberately not mapped to legacy CASH.
+"""
+import datetime as dt
+import os
+from fastapi import Depends, HTTPException
+from pydantic import BaseModel, Field
+from .permissions import enforce_permission, has_permission
+from .posting_transaction import transaction
+from .pos_shifts import open_shift, current_shift, require_open, close_shift, preview_close
+from .pos_drafts import (suspend,claim,release,discard,recover_claim,post_claimed,
+                         list_shift_drafts,assert_draft_scope)
+from .pos_draft_snapshot import live_snapshot
+
+
+def enabled():
+    return os.environ.get("MOIT_POS_WORKSPACE_PILOT","0")=="1"
+
+
+class OpenShiftBody(BaseModel):
+    shift_id: str = Field(max_length=36)
+    branch_id: int
+    store_id: int
+    cash_box_id: int
+    opening_count: str = Field(max_length=40)
+    device_label: str = Field(max_length=80)
+
+
+class CloseShiftBody(BaseModel):
+    request_id: str = Field(max_length=36)
+    counted: str = Field(max_length=40)
+    reason: str = Field(default="",max_length=400)
+
+
+class ClaimBody(BaseModel):
+    claim_id: str = Field(max_length=36)
+    revision: int = Field(ge=1)
+    accepted_digest: str | None = Field(default=None,max_length=64)
+
+
+class ClaimKey(BaseModel):
+    claim_id: str = Field(max_length=36)
+
+
+class DiscardBody(BaseModel):
+    revision: int = Field(ge=1)
+    reason: str = Field(min_length=1,max_length=400)
+    claim_id: str | None = Field(default=None,max_length=36)
+
+
+def register_workspace(router,sales,get_session,InvoicePayload,map_error):
+    store=sales.store
+    def auth(session):
+        if not enabled():
+            raise HTTPException(status_code=404,detail="مسار الكاشير التجريبي غير مفعّل.")
+        enforce_permission(session.permissions,"QuickPOS","add")
+        enforce_permission(session.permissions,"SalesInvoices","add")
+        if sales.policies is not None:
+            try:
+                sales.policies.assert_module_enabled("mod_pos")
+            except Exception as exc:
+                raise map_error(exc)
+    def snapshot(payload):
+        return live_snapshot(sales,payload)
+    def scoped_payload(body,shift):
+        data=body.model_dump()
+        if data["payment_type"]!="CASH":
+            raise ValueError("المسار التجريبي الحالي يدعم النقد فقط.")
+        for key in ("branch_id","store_id","cash_box_id","currency_id"):
+            value=data.get(key)
+            if value is not None and int(value)!=int(shift[key]):
+                raise ValueError("بيانات الفاتورة لا تطابق الوردية.")
+            data[key]=int(shift[key])
+        if not data.get("request_id"):
+            raise ValueError("معرف الطلب مطلوب.")
+        data["is_pos"]=True
+        data["invoice_date"]=dt.date.today().isoformat()
+        data["due_date"]=data["invoice_date"]
+        return data
+    def scoped_draft(unit,sid,did,owner):
+        shift=require_open(store,unit,sid,owner)
+        assert_draft_scope(store,unit,did,owner,shift["branch_id"],sid)
+        return shift
+
+    @router.get("/pos/workspace")
+    def workspace(session=Depends(get_session)):
+        if not enabled():
+            return {"enabled":False}
+        auth(session)
+        try:
+            branches=[b for b in sales.acct.list_branches() if b["is_active"]]
+            stores=[s for s in sales.master.list_stores(include_inactive=False) if s.get("is_leaf")]
+            boxes=sales.treasury.list_cash_boxes(include_inactive=False)
+            scopes=[{"branch_id":b["branch_id"],"branch_name":b["branch_name"],
+                     "store_id":s["store_id"],"store_name":s["store_name"],"cash_box_id":box["cash_box_id"],
+                     "box_name":box["box_name"],"currency_id":box["currency_id"],"currency_code":box.get("currency_code","")}
+                    for b in branches for s in stores if s["store_id"] in b["store_ids"]
+                    for box in boxes if box["branch_id"]==b["branch_id"]]
+            shift=current_shift(store,session.user_id)
+            drafts=list_shift_drafts(store,shift["shift_id"],session.user_id,shift["branch_id"]) if shift else []
+            return {"enabled":True,"pilot":True,"payment_methods":["CASH"],"scopes":scopes,
+                    "shift":shift,"drafts":drafts,
+                    "can_recover":has_permission(session.permissions,"QuickPOS","edit")}
+        except Exception as exc:
+            raise map_error(exc)
+
+    @router.post("/pos/shifts")
+    def start(body:OpenShiftBody,session=Depends(get_session)):
+        auth(session)
+        try:
+            return {"shift":open_shift(store,body.shift_id,session.user_id,body.branch_id,body.store_id,
+                  body.cash_box_id,body.opening_count,dt.date.today().isoformat(),body.device_label)}
+        except Exception as exc:
+            raise map_error(exc)
+
+    @router.get("/pos/shifts/{sid}/close-preview")
+    def preview(sid:str,session=Depends(get_session)):
+        auth(session)
+        try:
+            return preview_close(store,sid,session.user_id)
+        except Exception as exc:
+            raise map_error(exc)
+
+    @router.post("/pos/shifts/{sid}/close")
+    def close(sid:str,body:CloseShiftBody,session=Depends(get_session)):
+        auth(session)
+        try:
+            return {"shift":close_shift(store,sid,session.user_id,body.request_id,body.counted,body.reason,
+                    can_close_difference=has_permission(session.permissions,"QuickPOS","edit"))}
+        except Exception as exc:
+            raise map_error(exc)
+
+    @router.post("/pos/shifts/{sid}/sales")
+    def post_sale(sid:str,body:InvoicePayload,session=Depends(get_session)):
+        auth(session)
+        try:
+            with transaction(store) as unit:
+                shift=require_open(store,unit,sid,session.user_id)
+                data=scoped_payload(body,shift)
+                return {"ok":True,"invoice":sales.create_sales_invoice(data,session.user_id)}
+        except Exception as exc:
+            raise map_error(exc)
+
+    @router.post("/pos/shifts/{sid}/drafts")
+    def hold(sid:str,body:InvoicePayload,session=Depends(get_session)):
+        auth(session)
+        try:
+            with transaction(store) as unit:
+                shift=require_open(store,unit,sid,session.user_id)
+                data=scoped_payload(body,shift)
+                return {"draft":suspend(store,data["request_id"],session.user_id,shift["branch_id"],
+                                       data,snapshot,shift_id=sid)}
+        except Exception as exc:
+            raise map_error(exc)
+
+    @router.post("/pos/shifts/{sid}/drafts/{did}/claim")
+    def resume(sid:str,did:str,body:ClaimBody,session=Depends(get_session)):
+        auth(session)
+        try:
+            with transaction(store) as unit:
+                shift=scoped_draft(unit,sid,did,session.user_id)
+                return {"draft":claim(store,did,session.user_id,shift["branch_id"],body.claim_id,
+                                      body.revision,snapshot,body.accepted_digest)}
+        except Exception as exc:
+            raise map_error(exc)
+
+    @router.post("/pos/shifts/{sid}/drafts/{did}/release")
+    def rehold(sid:str,did:str,body:ClaimKey,session=Depends(get_session)):
+        auth(session)
+        try:
+            with transaction(store) as unit:
+                shift=scoped_draft(unit,sid,did,session.user_id)
+                return {"draft":release(store,did,session.user_id,shift["branch_id"],body.claim_id)}
+        except Exception as exc:
+            raise map_error(exc)
+
+    @router.post("/pos/shifts/{sid}/drafts/{did}/discard")
+    def cancel(sid:str,did:str,body:DiscardBody,session=Depends(get_session)):
+        auth(session)
+        try:
+            with transaction(store) as unit:
+                shift=scoped_draft(unit,sid,did,session.user_id)
+                return {"draft":discard(store,did,session.user_id,shift["branch_id"],sid,
+                                       body.revision,body.reason,body.claim_id)}
+        except Exception as exc:
+            raise map_error(exc)
+
+    @router.post("/pos/shifts/{sid}/drafts/{did}/recover")
+    def recover(sid:str,did:str,body:DiscardBody,session=Depends(get_session)):
+        auth(session)
+        enforce_permission(session.permissions,"QuickPOS","edit")
+        try:
+            with transaction(store) as unit:
+                shift=scoped_draft(unit,sid,did,session.user_id)
+                return {"draft":recover_claim(store,did,session.user_id,shift["branch_id"],sid,body.revision,body.reason)}
+        except Exception as exc:
+            raise map_error(exc)
+
+    @router.post("/pos/shifts/{sid}/drafts/{did}/post")
+    def complete(sid:str,did:str,body:ClaimKey,session=Depends(get_session)):
+        auth(session)
+        try:
+            with transaction(store) as unit:
+                shift=scoped_draft(unit,sid,did,session.user_id)
+                posted=post_claimed(store,did,session.user_id,shift["branch_id"],body.claim_id,
+                                    snapshot,sales.create_sales_invoice)
+                return {"ok":True,"draft":posted,"invoice":sales.get_sales_invoice(posted["invoice_id"])}
+        except Exception as exc:
+            raise map_error(exc)
