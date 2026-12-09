@@ -35,6 +35,8 @@ GO
 IF COL_LENGTH(N'dbo.PosDrafts',N'ShiftId') IS NULL
 BEGIN
     ALTER TABLE dbo.PosDrafts ADD ShiftId UNIQUEIDENTIFIER NULL REFERENCES dbo.PosShifts(ShiftId);
-    CREATE INDEX IX_PosDrafts_ShiftStatus ON dbo.PosDrafts(ShiftId,Status);
 END;
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.PosDrafts') AND name=N'IX_PosDrafts_ShiftStatus')
+    CREATE INDEX IX_PosDrafts_ShiftStatus ON dbo.PosDrafts(ShiftId,Status);
 GO
