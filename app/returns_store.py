@@ -203,6 +203,9 @@ class PartialReturnsService:
             "invoice_no": inv["invoice_no"],
             "status": inv["status"],
             "eligible": inv["status"] == "POSTED" and any(x["remaining_quantity"] > 0 for x in lines_out),
+            "payment_type":inv["payment_type"],
+            "payments": [{"method":p["method"],"target_id":p["target_id"],"amount_base":p["amount_base"]} for p in inv.get("payments",[])],
+            "return_date":dt.date.today().isoformat(),
             "lines": lines_out,
         }
 
