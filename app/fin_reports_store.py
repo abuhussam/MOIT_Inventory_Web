@@ -366,7 +366,7 @@ class FinancialReportsService:
             cur = conn.cursor()
             cur.execute(f"""
                 SELECT I.{prefix}Id,P.{prefix}Code,P.{prefix}Name,I.DueDate,I.InvoiceDate,
-                       I.NetTotalBase,I.PaidAmountBase,ISNULL(A.PaidAt,0)+ISNULL(RT.RetAt,0),ISNULL(A.PaidNow,0)
+                       I.NetTotalBase,I.PaidAmountBase,ISNULL(A.PaidAt,0),ISNULL(A.PaidNow,0),ISNULL(RT.RetAt,0)
                 FROM dbo.{table} I JOIN dbo.{parties} P ON P.{prefix}Id=I.{prefix}Id
                 LEFT JOIN dbo.JournalHeaders R ON R.JournalId=I.ReversalJournalId
                 LEFT JOIN (
@@ -388,8 +388,12 @@ class FinancialReportsService:
                 WHERE I.InvoiceDate<=? AND I.PaymentType=N'CREDIT' AND (I.Status=N'POSTED' OR R.JournalDate>?)
             """, (cutoff,cutoff,kind,cutoff,cutoff,note_type,cutoff,cutoff))
             for row in cur:
-                yield dict(zip((party+"_id",party+"_code",party+"_name","due_date","invoice_date",
-                                "net_total_base","paid_amount_base","known_paid","allocated_now"),row))
+                # Adding two SQL SUM(DECIMAL(18,4)) results would reduce scale
+                # from 4 to 3. Keep both aggregates separate until exact Python addition.
+                data = dict(zip((party+"_id",party+"_code",party+"_name","due_date","invoice_date",
+                                 "net_total_base","paid_amount_base","known_paid","allocated_now","returns_at"),row))
+                data["known_paid"] = decimal_value(data["known_paid"]) + decimal_value(data.pop("returns_at"))
+                yield data
 
     def get_aging_report(self, party_type: str = "CUSTOMERS", as_of_date: str = "") -> Dict[str, Any]:
         pt = (party_type or "CUSTOMERS").strip().upper()
