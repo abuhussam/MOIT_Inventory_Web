@@ -11,6 +11,7 @@ from .amounts import legacy_input_number
 
 from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission
+from .pos_barcodes import lookup_unit_barcode
 from .posting_transaction import PostingConflict, committed_request
 from .policies_store import PolicyDisabledError
 from .sales_store import SalesService
@@ -156,7 +157,7 @@ def build_sales_router(
     def lookup_pos_item(code: str, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "SalesInvoices", "view")
         try:
-            return {"item": sales_svc.ops.get_item_by_code(code)}
+            return {"item": lookup_unit_barcode(sales_svc.store,code) or sales_svc.ops.get_item_by_code(code)}
         except Exception as exc:
             raise _map_err(exc)
 
