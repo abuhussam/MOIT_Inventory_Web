@@ -42,15 +42,16 @@ def lookup_unit_barcode(store, code):
             if not unit or not item or not item.get("is_active",True) or not unit.get("is_active",True):
                 raise ValueError("الصنف أو الوحدة المرتبطة بالباركود غير نشطة.")
             return {"item_id":item["item_id"],"item_code":item["item_code"],"item_name":item["item_name"],
-                    "unit_id":unit["unit_id"],"barcode_unit_id":unit["unit_id"],"barcode":key}
+                    "unit_id":unit["unit_id"],"barcode_unit_id":unit["unit_id"],"barcode":key,
+                    "unit_name":next((u["unit_name"] for u in store.units if u["unit_id"]==unit["unit_id"]),"")}
     with store._connect() as conn:
         cur=conn.cursor()
         try:
             cur.execute("""SELECT I.ItemId,I.ItemCode,I.ItemName,U.UnitId,I.IsActive,U.IsActive,
                        CASE WHEN EXISTS (SELECT 1 FROM dbo.Items X
-                            WHERE UPPER(LTRIM(RTRIM(X.ItemCode)))=?) THEN 1 ELSE 0 END
+                            WHERE UPPER(LTRIM(RTRIM(X.ItemCode)))=?) THEN 1 ELSE 0 END, N.UnitName
                        FROM dbo.PosUnitBarcodes B JOIN dbo.ItemUnits U ON U.ItemUnitId=B.ItemUnitId
-                       JOIN dbo.Items I ON I.ItemId=U.ItemId WHERE B.Barcode=?""",(key,key))
+                       JOIN dbo.Items I ON I.ItemId=U.ItemId JOIN dbo.Units N ON N.UnitId=U.UnitId WHERE B.Barcode=?""",(key,key))
             row=cur.fetchone()
             _drain(cur)
             if not row:
@@ -60,7 +61,7 @@ def lookup_unit_barcode(store, code):
             if not row[4] or not row[5]:
                 raise ValueError("الصنف أو الوحدة المرتبطة بالباركود غير نشطة.")
             return {"item_id":int(row[0]),"item_code":str(row[1]),"item_name":str(row[2]),
-                    "unit_id":int(row[3]),"barcode_unit_id":int(row[3]),"barcode":key}
+                    "unit_id":int(row[3]),"barcode_unit_id":int(row[3]),"barcode":key,"unit_name":str(row[7])}
         finally:
             cur.close()
 
