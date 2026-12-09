@@ -502,6 +502,38 @@ class BusinessCycle:
                 'dbo.FixedAssetDepreciationRuns','TestRuns').replace('dbo.FixedAssets','TestAssets')
             self.ev.equal('asset historical residual preserves 0.0001 and missing history',
                           self.query(fixture+query)[0][0],2)
+            for prefix,source,side in (('Sales','SALES_INV','Debit'),('Purchase','PURCHASE_INV','Credit')):
+                # Correct, wrong amount, wrong currency and missing journal.
+                debit = "Amount" if side == "Debit" else "0"
+                credit = "Amount" if side == "Credit" else "0"
+                fixture = f"""
+                    WITH TestInvoices AS (
+                        SELECT JournalId,1 BranchId,CAST('2026-01-31' AS DATE) InvoiceDate,
+                               1 CurrencyId,CAST(1 AS DECIMAL(18,6)) ExchangeRate,
+                               CAST(100.0000 AS DECIMAL(18,4)) NetTotalForeign,
+                               CAST(100.0000 AS DECIMAL(18,4)) NetTotalBase,
+                               N'POSTED' Status,N'CREDIT' PaymentType
+                        FROM (VALUES (1),(2),(3),(4)) V(JournalId)
+                    ), TestHeaders AS (
+                        SELECT JournalId,1 BranchId,CAST('2026-01-31' AS DATE) JournalDate,
+                               N'POSTED' Status,N'{source}' SourceModule
+                        FROM (VALUES (1),(2),(3)) V(JournalId)
+                    ), TestLines AS (
+                        SELECT JournalId,CurrencyId,CAST(1 AS DECIMAL(18,6)) ExchangeRate,
+                               CAST({debit} AS DECIMAL(18,4)) DebitForeign,
+                               CAST({credit} AS DECIMAL(18,4)) CreditForeign,
+                               CAST({debit} AS DECIMAL(18,4)) DebitBase,
+                               CAST({credit} AS DECIMAL(18,4)) CreditBase
+                        FROM (VALUES (1,1,100.0000),(2,1,99.9999),(3,2,100.0000))
+                             V(JournalId,CurrencyId,Amount)
+                    )
+                """
+                query=CHECKS[prefix.lower()+'_credit_journal_document']
+                for original,replacement in ((prefix+'Invoices','TestInvoices'),
+                                              ('JournalHeaders','TestHeaders'),('JournalLines','TestLines')):
+                    query=query.replace('dbo.'+original,replacement)
+                self.ev.equal(prefix+' credit journal rejects amount/currency/missing link',
+                              self.query(fixture+query)[0][0],3)
             with self.store._connect() as connection:
                 audit=audit_cursor(connection.cursor())
             self.ev.data['independent_reconciliation']=audit
