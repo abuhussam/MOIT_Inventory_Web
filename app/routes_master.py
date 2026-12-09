@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from .config import SecurityStateStore
+from .pos_barcodes import add_unit_barcode, list_unit_barcodes, delete_unit_barcode
 from .master_store import LOOKUP_TABLES, MasterDataService
 from .permissions import enforce_permission, has_permission
 
@@ -39,6 +40,10 @@ class ItemUnitPayload(BaseModel):
     unit_id: int
     conversion_factor: float = Field(..., gt=0)
     is_default: bool = False
+
+
+class UnitBarcodePayload(BaseModel):
+    barcode: str = Field(..., min_length=1, max_length=64)
 
 
 class LookupPayload(BaseModel):
@@ -283,6 +288,32 @@ def build_master_router(
             return {"ok": True}
         except Exception as exc:
             raise _handle_domain_error(exc)
+
+    @router.get("/items/units/{item_unit_id}/barcodes")
+    def api_list_unit_barcodes(item_unit_id: int, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Items", "view")
+        return {"items": list_unit_barcodes(master_svc.store,item_unit_id)}
+
+    @router.post("/items/units/{item_unit_id}/barcodes")
+    def api_add_unit_barcode(item_unit_id: int, body: UnitBarcodePayload, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Items", "edit")
+        try:
+            return {"ok":True,"item":add_unit_barcode(master_svc.store,item_unit_id,body.barcode,session.user_id)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400,detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500,detail="تعذر حفظ باركود الوحدة.") from exc
+
+    @router.delete("/items/units/{item_unit_id}/barcodes/{barcode}")
+    def api_delete_unit_barcode(item_unit_id: int, barcode: str, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "Items", "delete")
+        try:
+            delete_unit_barcode(master_svc.store,item_unit_id,barcode,session.user_id)
+            return {"ok":True}
+        except (ValueError,KeyError) as exc:
+            raise HTTPException(status_code=400,detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500,detail="تعذر حذف باركود الوحدة.") from exc
 
     # ---------- TRANSACTION LOOKUPS (4 SIMPLE + VEHICLES) ----------
     @router.get("/lookups/{kind}")
