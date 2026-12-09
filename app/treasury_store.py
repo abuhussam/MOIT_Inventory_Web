@@ -146,7 +146,7 @@ class TreasuryService:
                 tuple(id_set),
             )
             for r in cur.fetchall():
-                balances[int(r[0])] = round(float(r[1]), 4)
+                balances[int(r[0])] = legacy_exact_number(r[1])
         return balances
 
     def _resolve_or_create_treasury_account(
