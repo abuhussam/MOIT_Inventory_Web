@@ -29,7 +29,9 @@ write('TEST_RESULTS.json',{'source_sha':sha,'run_id':os.environ['GITHUB_RUN_ID']
 blockers=['SQL Server 2014 Express actual Windows lab evidence on exact SHA not available in this Linux workflow',
           'Complete findings closure, screen/control matrix, true browser zoom and accessibility audit not verified',
           'Matched baseline performance, full journey metrics and full user isolation/draft acceptance not verified',
-          'Installable ZIP and upgrade/rollback delivery not certified']
+          'Candidate source ZIP tested on isolated SQL2022; actual Windows install/upgrade/rollback delivery not certified',
+          'Historical accounting copy reconciliation and complete financial/browser precision inventory not certified',
+          'Durable audit queue is operator-run; no production scheduled worker certification']
 verdict='NO_GO' if any(v=='failure' for v in results.values()) else 'RC_WITH_BLOCKERS'
 write('RELEASE_DECISION.json',{'source_sha':sha,'verdict':verdict,'ci_all_passed':all(v=='success' for v in results.values()),'mandatory_blockers':blockers,'main_merge_authorized':False})
 print(verdict,results)

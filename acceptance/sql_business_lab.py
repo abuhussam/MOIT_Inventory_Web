@@ -418,6 +418,57 @@ class BusinessCycle:
             for item,expected_qty in ((self.i1,154),(self.i2,5)):
                 rows=self.query('''SELECT COALESCE(SUM(CASE WHEN T.TransType='IN' THEN L.BaseQuantity WHEN T.TransType='OUT' THEN -L.BaseQuantity ELSE 0 END),0) FROM dbo.TransactionLines L JOIN dbo.Transactions T ON T.TransId=L.TransId WHERE L.ItemId=? AND T.IsCancelled=0''',item)
                 self.ev.amount('independent movement total',rows[0][0],expected_qty)
+            # Independent exact reconstruction of every store/item movement balance.
+            # The laboratory is newly installed; no opening stock is imported.
+            differences=self.query("""
+                WITH movement AS (
+                    SELECT T.ToStoreId AS StoreId,L.ItemId,L.BaseQuantity AS Qty
+                    FROM dbo.Transactions T JOIN dbo.TransactionLines L ON L.TransId=T.TransId
+                    WHERE T.IsCancelled=0 AND T.TransType IN (N'IN',N'TRANSFER')
+                    UNION ALL
+                    SELECT T.FromStoreId,L.ItemId,-L.BaseQuantity
+                    FROM dbo.Transactions T JOIN dbo.TransactionLines L ON L.TransId=T.TransId
+                    WHERE T.IsCancelled=0 AND T.TransType IN (N'OUT',N'TRANSFER')
+                ), expected AS (
+                    SELECT StoreId,ItemId,SUM(Qty) AS Qty FROM movement GROUP BY StoreId,ItemId
+                )
+                SELECT COALESCE(E.StoreId,B.StoreId),COALESCE(E.ItemId,B.ItemId),E.Qty,B.Quantity
+                FROM expected E FULL OUTER JOIN dbo.StockBalances B ON E.StoreId=B.StoreId AND E.ItemId=B.ItemId
+                WHERE COALESCE(E.Qty,0)<>COALESCE(B.Quantity,0)
+            """)
+            self.ev.equal('independent all store/item stock movements versus balances',differences,[])
+            from app.reconciliation import audit_cursor, REVIEW
+            # Run the actual audit predicate against isolated, typed SQL fixtures.
+            # One over-return of 0.0001, one exact settlement, one positive balance.
+            for prefix,note in (('Sales','CREDIT_NOTE'),('Purchase','DEBIT_NOTE')):
+                fixture = """
+                    WITH TestInvoices AS (
+                        SELECT InvoiceId,CAST(NetTotalBase AS DECIMAL(18,4)) NetTotalBase,
+                               CAST(PaidAmountBase AS DECIMAL(18,4)) PaidAmountBase,
+                               N'POSTED' Status,N'CREDIT' PaymentType
+                        FROM (VALUES (1,1.0000,0.0000),(2,1.0000,0.0000),(3,1.0001,0.0000))
+                             V(InvoiceId,NetTotalBase,PaidAmountBase)
+                    ), TestReturns AS (
+                        SELECT OriginalInvoiceId,CAST(NetTotalBase AS DECIMAL(18,4)) NetTotalBase,
+                               N'POSTED' Status,N'""" + note + """' RefundType
+                        FROM (VALUES (1,1.0001),(2,1.0000),(3,1.0000))
+                             V(OriginalInvoiceId,NetTotalBase)
+                    )
+                """
+                query=REVIEW[prefix.lower()+'_negative_open_balance'].replace(
+                    'dbo.'+prefix+'Invoices','TestInvoices').replace('dbo.'+prefix+'Returns','TestReturns')
+                self.ev.equal(prefix+' reconciliation detects 0.0001 over-return',
+                              self.query(fixture+query)[0][0],1)
+            with self.store._connect() as connection:
+                audit=audit_cursor(connection.cursor())
+            self.ev.data['independent_reconciliation']=audit
+            self.ev.equal('independent reconciliation no differences',
+                          [k for k,v in audit['checks'].items() if v['status']=='DIFFERENCE'],[])
+            # Same-run exact equivalence of batch reference lookup to existing path.
+            sample_ids=[self.i1,self.i2,bulk_item]
+            reference={i:master.list_item_units(i) for i in sample_ids}
+            self.ev.equal('bulk item units exact parity',master.list_item_units_bulk(sample_ids),reference)
+            self.ev.equal('bulk item units empty',master.list_item_units_bulk([]),{})
             self.ev.equal('negative stock rows',len(self.query('SELECT ItemId FROM dbo.StockBalances WHERE Quantity<0')),0)
             self.ev.amount('inventory GL vs total valued item cost',self.expected[inv],self.query('SELECT SUM(CarryingValueBase) FROM dbo.ItemCosts')[0][0])
 

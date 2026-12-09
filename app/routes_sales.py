@@ -4,8 +4,11 @@ from __future__ import annotations
 from typing import Callable, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from .amounts import legacy_input_number
+
+from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission
 from .posting_transaction import PostingConflict, committed_request
 from .policies_store import PolicyDisabledError
@@ -44,6 +47,12 @@ class SalesLinePayload(BaseModel):
     unit_id: int
     quantity: float
     unit_price_foreign: float
+
+    @field_validator("quantity", "unit_price_foreign", "vat_rate", mode="before")
+    @classmethod
+    def preserve_numeric_input(cls, value):
+        return None if value is None else legacy_input_number(value)
+
     vat_treatment: Optional[str] = None
     vat_rate: Optional[float] = None
     vat_mode: Optional[str] = None
@@ -51,6 +60,11 @@ class SalesLinePayload(BaseModel):
 
 
 class SalesInvoicePayload(BaseModel):
+    @field_validator("exchange_rate", "discount_foreign", "tax_foreign", "vat_rate", mode="before")
+    @classmethod
+    def preserve_numeric_input(cls, value):
+        return None if value is None else legacy_input_number(value)
+
     request_id: Optional[str] = Field(None, max_length=36)
     invoice_date: str
     due_date: Optional[str] = None
@@ -94,7 +108,7 @@ def build_sales_router(
     sales_svc: SalesService,
     get_current_session: Callable,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/sales", tags=["sales"])
+    router = APIRouter(prefix="/api/sales", tags=["sales"], route_class=DecimalJSONRoute)
 
     # ---------- CUSTOMERS ----------
     @router.get("/customers")

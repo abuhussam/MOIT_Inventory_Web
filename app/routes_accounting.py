@@ -4,7 +4,9 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
+from .decimal_route import DecimalJSONRoute
+from .amounts import legacy_input_number
 
 from .accounting_store import AccountingCoreService
 from .permissions import enforce_permission
@@ -43,6 +45,11 @@ class ExchangeRatePayload(BaseModel):
     rate_source: str = "MANUAL"
     force_override: bool = False
 
+    @field_validator("exchange_rate", "buy_rate", "sell_rate", mode="before")
+    @classmethod
+    def preserve_rate_input(cls,value):
+        return None if value is None else legacy_input_number(value)
+
 
 class QuickFxUpdatePayload(BaseModel):
     currency_id: int
@@ -52,6 +59,11 @@ class QuickFxUpdatePayload(BaseModel):
     notes: str = ""
     rate_source: str = "QUICK_TICKER"
     force_override: bool = False
+
+    @field_validator("exchange_rate", "buy_rate", "sell_rate", mode="before")
+    @classmethod
+    def preserve_rate_input(cls,value):
+        return None if value is None else legacy_input_number(value)
 
 
 class FiscalYearPayload(BaseModel):
@@ -108,7 +120,7 @@ def build_accounting_router(
     get_current_session: Callable,
     policies_svc=None,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/accounting", tags=["accounting-core"])
+    router = APIRouter(prefix="/api/accounting", tags=["accounting-core"], route_class=DecimalJSONRoute)
 
     # ---------------- BRANCHES ----------------
     @router.get("/branches")

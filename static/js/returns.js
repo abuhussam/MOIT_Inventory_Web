@@ -10,8 +10,53 @@
   }
 
   async function renderPartialReturns(item, container, ctx) {
-    const { apiFetch, escapeHtml } = ctx;
+    const { apiFetch, escapeHtml, actorId } = ctx;
     let activeTab = 'sales';
+    let busy = false;
+    let viewSequence = 0;
+    const pendingKey = 'moit.returns.pending.v193.' + String(actorId);
+    const toast = (message, type) => window.showToast?.(message, type);
+    function readPending() {
+      if (!Number.isInteger(Number(actorId)) || Number(actorId) <= 0) throw Error('تعذر تحديد المستخدم.');
+      const raw = sessionStorage.getItem(pendingKey);
+      if (!raw) return null;
+      const v = JSON.parse(raw);
+      if (!v || !['sales','purchases'].includes(v.kind) || !Number.isInteger(v.invoice_id) || v.invoice_id <= 0 ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v.request_id)) throw Error('تعذر التحقق من معرف المرتجع السابق.');
+      return v;
+    }
+    function rememberPending(v) {
+      const previous = readPending();
+      if (previous && previous.request_id !== v.request_id) throw Error('يوجد مرتجع سابق غير مؤكد.');
+      sessionStorage.setItem(pendingKey, JSON.stringify(v));
+      if (readPending()?.request_id !== v.request_id) throw Error('تعذر حفظ معرف العملية.');
+    }
+    function clearPending(v) {
+      if (readPending()?.request_id === v.request_id) sessionStorage.removeItem(pendingKey);
+    }
+    function confirmed(v) {
+      return v && Number(v.return_id) > 0 && v.status === 'POSTED';
+    }
+    async function recoverPending() {
+      if (busy) return;
+      busy = true;
+      try {
+        const pending = readPending();
+        if (!pending) return;
+        const result = await apiFetch(`/api/returns/${pending.kind}/request-status/${encodeURIComponent(pending.request_id)}`);
+        if (result.state === 'COMMITTED' && confirmed(result.item)) {
+          clearPending(pending);
+          toast('تم العثور على المرتجع المرحل سابقاً. لم يتم تكرار الترحيل.', 'success');
+        } else {
+          toast('نتيجة المرتجع غير مؤكدة. أعد إدخال نفس بيانات الفاتورة الأصلية باستخدام المعرف المحفوظ فقط.', 'warning');
+        }
+      } catch (err) {
+        toast(err.message || 'تعذر التحقق من حالة المرتجع.', 'error');
+      } finally {
+        busy = false;
+        if (container.isConnected && container.querySelector('#partialReturnsRoot')) await loadTab();
+      }
+    }
 
     container.innerHTML = `
       <div class="glass-card" id="partialReturnsRoot" style="padding:18px;margin-bottom:16px;">
@@ -25,12 +70,29 @@
             <button id="retTabPurchases" class="btn btn-secondary" type="button">مرتجعات المشتريات (إشعار مدين)</button>
           </div>
         </div>
+        <div id="retPendingArea" role="status" aria-live="polite"></div>
         <div id="retBuilderArea" style="margin-bottom:18px;"></div>
         <div id="retHistoryArea"></div>
       </div>
     `;
 
     async function loadTab() {
+      const sequence = ++viewSequence;
+      const pendingArea = container.querySelector('#retPendingArea');
+      try {
+        const pending = readPending();
+        pendingArea.textContent = '';
+        if (pending) {
+          pendingArea.textContent = 'يوجد مرتجع غير مؤكد للفاتورة رقم ' + pending.invoice_id + '. تحقق من حالته أو أعد إدخال نفس البيانات دون تغيير.';
+          const check = document.createElement('button');
+          check.id = 'retCheckPending';
+          check.type = 'button';
+          check.className = 'btn btn-secondary';
+          check.textContent = 'التحقق من حالة المرتجع';
+          check.addEventListener('click', recoverPending);
+          pendingArea.appendChild(check);
+        }
+      } catch (err) { pendingArea.textContent = err.message; }
       const btnS = document.getElementById('retTabSales');
       const btnP = document.getElementById('retTabPurchases');
       if (btnS && btnP) {
@@ -47,6 +109,7 @@
 
       try {
         const [invRes, retRes] = await Promise.all([apiFetch(invEndpoint), apiFetch(retEndpoint)]);
+        if (sequence !== viewSequence || !container.querySelector('#partialReturnsRoot')) return;
         const invs = invRes.items || [];
         const rets = retRes.items || [];
 
@@ -75,7 +138,11 @@
           </div>
         `;
 
+        container.querySelector('#retOrigInvSelect').addEventListener('change', () => {
+          container.querySelector('#retEligibleLinesBox').textContent = '';
+        });
         document.getElementById('retLoadLinesBtn').addEventListener('click', async () => {
+          if (busy || sequence !== viewSequence) return;
           const invId = Number(document.getElementById('retOrigInvSelect').value || 0);
           const box = document.getElementById('retEligibleLinesBox');
           if (!invId) {
@@ -85,6 +152,7 @@
           box.innerHTML = `<div style="color:var(--muted);font-size:13px;">جاري فحص الكميات المتبقية القابلة للإرجاع...</div>`;
           try {
             const elig = await apiFetch(`/api/returns/${isSales ? 'sales' : 'purchases'}/eligible/${invId}`);
+            if (sequence !== viewSequence || !box.isConnected || Number(container.querySelector('#retOrigInvSelect')?.value) !== invId) return;
             const rows = (elig.lines || []).map((ln) => `
               <tr>
                 <td>${escapeHtml(ln.item_name)}</td>
@@ -92,7 +160,7 @@
                 <td class="mono">${fmtNum(ln.already_returned_quantity)}</td>
                 <td class="mono" style="font-weight:700;">${fmtNum(ln.remaining_quantity)}</td>
                 <td>
-                  <input type="number" step="0.01" min="0" max="${ln.remaining_quantity}" value="0"
+                  <input type="number" step="0.001" min="0" max="${ln.remaining_quantity}" value="0"
                     class="input ret-qty-input" data-orig-line="${ln.original_line_id}" style="width:110px;">
                 </td>
               </tr>
@@ -112,38 +180,70 @@
             `;
 
             document.getElementById('retSubmitBtn').addEventListener('click', async () => {
-              const lines = [];
-              box.querySelectorAll('.ret-qty-input').forEach((inp) => {
-                const q = Number(inp.value || 0);
-                if (q > 0) lines.push({ original_line_id: Number(inp.dataset.origLine), quantity: q });
-              });
-              if (!lines.length) {
-                if (window.showToast) window.showToast('يرجى إدخال كمية مرتجعة أكبر من صفر لسطر واحد على الأقل.', 'warning');
+              if (busy || sequence !== viewSequence || !box.isConnected ||
+                  Number(container.querySelector('#retOrigInvSelect')?.value) !== invId) return;
+              const button = box.querySelector('#retSubmitBtn');
+              const inputs = [...box.querySelectorAll('.ret-qty-input')];
+              if (inputs.some(inp => !inp.checkValidity() || inp.value.trim() === '')) {
+                toast('صحح الكميات المدخلة أولاً.', 'warning');
                 return;
               }
-              const ok = window.GlassModalPro && window.GlassModalPro.askConfirm
-                ? await window.GlassModalPro.askConfirm({
-                    title: 'تأكيد ترحيل المرتجع الجزئي',
-                    message: 'سيتم عكس الكمية في المخزون وقيد الضريبة والأستاذ العام فورًا. هل تريد المتابعة؟',
-                    confirmText: 'تأكيد الترحيل',
-                    cancelText: 'إلغاء',
-                  })
-                : true;
-              if (!ok) return;
+              const lines = inputs.filter(inp => Number(inp.value) > 0)
+                .map(inp => ({ original_line_id: Number(inp.dataset.origLine), quantity: inp.value }));
+              if (!lines.length) { toast('أدخل كمية مرتجعة أكبر من صفر.', 'warning'); return; }
+              const kind = isSales ? 'sales' : 'purchases';
+              busy = true;
+              button.disabled = true;
+              let pending;
               try {
-                await apiFetch(retEndpoint, {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    original_invoice_id: invId,
-                    refund_type: document.getElementById('retRefundType').value,
-                    reason: (document.getElementById('retReasonInput').value || '').trim(),
-                    lines,
-                  }),
+                pending = readPending();
+                if (pending && (pending.kind !== kind || pending.invoice_id !== invId)) throw Error('تحقق من المرتجع السابق أولاً.');
+                if (!window.GlassModalPro?.askConfirm) throw Error('تعذر فتح تأكيد الترحيل.');
+                const body = {
+                  original_invoice_id: invId,
+                  refund_type: container.querySelector('#retRefundType').value,
+                  reason: (box.querySelector('#retReasonInput').value || '').trim(),
+                  lines,
+                };
+                const ok = await window.GlassModalPro.askConfirm({
+                  title: 'تأكيد ترحيل المرتجع',
+                  message: pending ? 'أعد إرسال نفس بيانات المرتجع السابق بالمعرف نفسه فقط. إذا كان مرحلاً ستستعاد نتيجته دون تكرار.' : 'سيتم عكس الكمية والقيد والضريبة. هل تريد المتابعة؟',
+                  confirmText: 'تأكيد الترحيل',
+                  cancelText: 'إلغاء',
                 });
-                if (window.showToast) window.showToast('تم ترحيل المرتجع الجزئي وعكس القيد والمخزون بنجاح.', 'success');
-                await loadTab();
+                if (!ok || sequence !== viewSequence || !box.isConnected) return;
+                const identity = pending || {kind, invoice_id: invId, request_id: window.newPostingId()};
+                rememberPending(identity);
+                let result;
+                try {
+                  result = await apiFetch(retEndpoint, {method: 'POST', body: JSON.stringify({...body, request_id: identity.request_id})});
+                } catch (err) {
+                  // Only a known first-request rejection may discard the identifier.
+                  // An earlier unknown outcome or a conflict must retain it.
+                  if (!pending && [400,403,422].includes(err.httpStatus)) clearPending(identity);
+                  throw err;
+                }
+                if (!confirmed(result.item)) throw Error('نتيجة الترحيل غير مؤكدة.');
+                clearPending(identity);
+                toast('تم ترحيل المرتجع وعكس القيد والمخزون بنجاح.', 'success');
+                if (container.isConnected && container.querySelector('#partialReturnsRoot')) await loadTab();
               } catch (err) {
-                if (window.showToast) window.showToast(err.message || 'تعذّر ترحيل المرتجع.', 'error');
+                toast(err.message || 'تعذّر تأكيد المرتجع. تحقق من حالة الطلب قبل التكرار.', 'error');
+                // Keep current inputs and show the status action without automatic writes.
+                try {
+                  if (readPending() && !container.querySelector('#retCheckPending')) {
+                    const check = document.createElement('button');
+                    check.id = 'retCheckPending';
+                    check.type = 'button';
+                    check.className = 'btn btn-secondary';
+                    check.textContent = 'التحقق من حالة المرتجع';
+                    check.addEventListener('click', recoverPending);
+                    container.querySelector('#retPendingArea')?.appendChild(check);
+                  }
+                } catch (_) {}
+              } finally {
+                busy = false;
+                button.disabled = false;
               }
             });
           } catch (err) {
@@ -186,8 +286,8 @@
       }
     }
 
-    document.getElementById('retTabSales').addEventListener('click', () => { activeTab = 'sales'; loadTab(); });
-    document.getElementById('retTabPurchases').addEventListener('click', () => { activeTab = 'purchases'; loadTab(); });
+    document.getElementById('retTabSales').addEventListener('click', () => { if (!busy) { activeTab = 'sales'; loadTab(); } });
+    document.getElementById('retTabPurchases').addEventListener('click', () => { if (!busy) { activeTab = 'purchases'; loadTab(); } });
 
     await loadTab();
   }

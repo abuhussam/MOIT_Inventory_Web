@@ -12,7 +12,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
-from .amounts import allocate_amount, decimal_value, quant
+from .amounts import allocate_amount, decimal_value, quant, legacy_exact_number
 from .db import DataStore, DemoDataStore
 
 
@@ -97,12 +97,12 @@ def compute_invoice_vat(
             "vat_mode": "DISABLED",
             "vat_treatment": "DISABLED",
             "vat_rate": 0.0,
-            "taxable_foreign": float(quant(sub_d - disc_d, 4)),
-            "vat_foreign": float(manual_tax_d),
-            "net_total_foreign": float(net_f),
-            "taxable_base": float(net_b),
+            "taxable_foreign": legacy_exact_number(quant(sub_d - disc_d, 4)),
+            "vat_foreign": legacy_exact_number(manual_tax_d),
+            "net_total_foreign": legacy_exact_number(net_f),
+            "taxable_base": legacy_exact_number(net_b),
             "vat_amount_base": 0.0,
-            "net_total_base": float(net_b),
+            "net_total_base": legacy_exact_number(net_b),
         }
 
     # mod_vat is True
@@ -115,12 +115,12 @@ def compute_invoice_vat(
             "vat_mode": "DISABLED",
             "vat_treatment": "DISABLED",
             "vat_rate": 0.0,
-            "taxable_foreign": float(quant(sub_d - disc_d, 4)),
-            "vat_foreign": float(manual_tax_d),
-            "net_total_foreign": float(net_f),
-            "taxable_base": float(net_b),
+            "taxable_foreign": legacy_exact_number(quant(sub_d - disc_d, 4)),
+            "vat_foreign": legacy_exact_number(manual_tax_d),
+            "net_total_foreign": legacy_exact_number(net_f),
+            "taxable_base": legacy_exact_number(net_b),
             "vat_amount_base": 0.0,
-            "net_total_base": float(net_b),
+            "net_total_base": legacy_exact_number(net_b),
         }
 
     eff_treat = req_treat or "STANDARD"
@@ -162,13 +162,13 @@ def compute_invoice_vat(
         "vat_enabled": True,
         "vat_mode": eff_mode,
         "vat_treatment": eff_treat,
-        "vat_rate": float(eff_rate),
-        "taxable_foreign": float(taxable_f),
-        "vat_foreign": float(vat_f),
-        "net_total_foreign": float(net_f),
-        "taxable_base": float(taxable_b),
-        "vat_amount_base": float(vat_b),
-        "net_total_base": float(net_b),
+        "vat_rate": legacy_exact_number(eff_rate),
+        "taxable_foreign": legacy_exact_number(taxable_f),
+        "vat_foreign": legacy_exact_number(vat_f),
+        "net_total_foreign": legacy_exact_number(net_f),
+        "taxable_base": legacy_exact_number(taxable_b),
+        "vat_amount_base": legacy_exact_number(vat_b),
+        "net_total_base": legacy_exact_number(net_b),
     }
 
 
@@ -226,8 +226,8 @@ def compute_lines_vat(
         raise ValueError(f"نمط الضريبة غير صالح: {hdr_mode}.")
     hdr_treat = _normalize_treatment(header_vat_treatment)
 
-    weights = [float(ln["line_total_foreign"]) for ln in lines]
-    disc_shares = allocate_amount(float(disc_d), weights) if disc_d > Decimal("0") else [0.0] * len(lines)
+    weights = [decimal_value(ln["line_total_foreign"]) for ln in lines]
+    disc_shares = allocate_amount(disc_d, weights) if disc_d > Decimal("0") else [0.0] * len(lines)
 
     # Check if any line explicitly specifies VAT while mod_vat is disabled
     if not mod_vat:
@@ -250,9 +250,9 @@ def compute_lines_vat(
             lf = quant(decimal_value(ln["line_total_foreign"]) - decimal_value(d_sh), 4)
             ln.update({
                 "vat_treatment": "DISABLED", "vat_rate": 0.0, "vat_mode": "DISABLED",
-                "is_vat_recoverable": True, "line_discount_foreign": float(quant(decimal_value(d_sh), 4)),
-                "line_taxable_foreign": float(lf), "line_vat_foreign": 0.0,
-                "line_taxable_base": float(quant(decimal_value(nb), 4)), "line_vat_base": 0.0,
+                "is_vat_recoverable": True, "line_discount_foreign": legacy_exact_number(quant(decimal_value(d_sh), 4)),
+                "line_taxable_foreign": legacy_exact_number(lf), "line_vat_foreign": 0.0,
+                "line_taxable_base": legacy_exact_number(quant(decimal_value(nb), 4)), "line_vat_base": 0.0,
             })
         base_calc["recoverable_vat_base"] = 0.0
         base_calc["non_recoverable_vat_base"] = 0.0
@@ -321,15 +321,15 @@ def compute_lines_vat(
 
         ln.update({
             "vat_treatment": l_treat,
-            "vat_rate": float(eff_rate),
+            "vat_rate": legacy_exact_number(eff_rate),
             "vat_mode": l_mode,
             "is_vat_recoverable": is_rec,
-            "line_discount_foreign": float(d_line),
-            "line_taxable_foreign": float(l_tax_f),
-            "line_vat_foreign": float(l_vat_f),
-            "line_taxable_base": float(l_tax_b),
-            "line_vat_base": float(l_vat_b),
-            "line_net_base": float(l_net_b),
+            "line_discount_foreign": legacy_exact_number(d_line),
+            "line_taxable_foreign": legacy_exact_number(l_tax_f),
+            "line_vat_foreign": legacy_exact_number(l_vat_f),
+            "line_taxable_base": legacy_exact_number(l_tax_b),
+            "line_vat_base": legacy_exact_number(l_vat_b),
+            "line_net_base": legacy_exact_number(l_net_b),
         })
 
         tot_taxable_f += l_tax_f
@@ -344,25 +344,25 @@ def compute_lines_vat(
             tot_rec_vat_b += l_vat_b
         seen_treatments.add(l_treat)
         seen_modes.add(l_mode)
-        seen_rates.add(float(eff_rate))
+        seen_rates.add(legacy_exact_number(eff_rate))
 
     hdr_tr_out = next(iter(seen_treatments)) if len(seen_treatments) == 1 else "MIXED"
     hdr_mode_out = next(iter(seen_modes)) if len(seen_modes) == 1 else "MIXED"
-    hdr_rate_out = next(iter(seen_rates)) if len(seen_rates) == 1 else (float(pol_rate) if "STANDARD" in seen_treatments else 0.0)
+    hdr_rate_out = next(iter(seen_rates)) if len(seen_rates) == 1 else (legacy_exact_number(pol_rate) if "STANDARD" in seen_treatments else 0.0)
 
     return {
         "vat_enabled": any(m != "DISABLED" for m in seen_modes),
         "vat_mode": hdr_mode_out,
         "vat_treatment": hdr_tr_out,
         "vat_rate": hdr_rate_out,
-        "taxable_foreign": float(quant(tot_taxable_f, 4)),
-        "vat_foreign": float(quant(tot_vat_f, 4)),
-        "net_total_foreign": float(quant(tot_net_f, 4)),
-        "taxable_base": float(quant(tot_taxable_b, 4)),
-        "vat_amount_base": float(quant(tot_vat_b, 4)),
-        "recoverable_vat_base": float(quant(tot_rec_vat_b, 4)),
-        "non_recoverable_vat_base": float(quant(tot_nonrec_vat_b, 4)),
-        "net_total_base": float(quant(tot_net_b, 4)),
+        "taxable_foreign": legacy_exact_number(quant(tot_taxable_f, 4)),
+        "vat_foreign": legacy_exact_number(quant(tot_vat_f, 4)),
+        "net_total_foreign": legacy_exact_number(quant(tot_net_f, 4)),
+        "taxable_base": legacy_exact_number(quant(tot_taxable_b, 4)),
+        "vat_amount_base": legacy_exact_number(quant(tot_vat_b, 4)),
+        "recoverable_vat_base": legacy_exact_number(quant(tot_rec_vat_b, 4)),
+        "non_recoverable_vat_base": legacy_exact_number(quant(tot_nonrec_vat_b, 4)),
+        "net_total_base": legacy_exact_number(quant(tot_net_b, 4)),
     }
 
 

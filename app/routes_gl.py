@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from .gl_store import GeneralLedgerService
 from .posting_transaction import financial_operation, PostingConflict
 from pydantic import Field
+from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission
 from .security import build_content_disposition
 
@@ -90,7 +91,7 @@ def build_gl_router(
     get_current_session: Callable,
     approvals_svc=None,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/gl", tags=["general-ledger"])
+    router = APIRouter(prefix="/api/gl", tags=["general-ledger"], route_class=DecimalJSONRoute)
     manual_posting = ManualJournalPosting(gl_svc, approvals_svc)
 
     @router.get("/journals")

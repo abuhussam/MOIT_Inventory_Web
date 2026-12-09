@@ -16,7 +16,7 @@ Enforces strict accounting & inventory invariants in both SQL Server & Demo Mode
 """
 from __future__ import annotations
 from .posting_transaction import financial_operation
-from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value, legacy_exact_number
+from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value, invoice_unit_price, add_amount, legacy_exact_number, nonnegative_amount, positive_amount, legacy_input_number
 
 import datetime as dt
 from typing import Any, Dict, List, Optional
@@ -566,7 +566,9 @@ class SalesService:
         else:
             raw_rate = data.get("exchange_rate")
             if raw_rate not in (None, "", 0):
-                rate = float(validate_finite_number(raw_rate, "سعر الصرف", strictly_positive=True) or 1.0)
+                rate = legacy_input_number(raw_rate)
+                if rate <= 0:
+                    raise ValueError("سعر الصرف يجب أن يكون موجبًا.")
             else:
                 rate = self.acct.get_effective_rate(cur_id, inv_date)
 
@@ -600,27 +602,25 @@ class SalesService:
         for idx, ln in enumerate(raw_lines, start=1):
             iid = int(ln.get("item_id") or 0)
             uid = int(ln.get("unit_id") or 0)
-            qty = float(validate_finite_number(ln.get("quantity"), f"الكمية (السطر {idx})", strictly_positive=True) or 0.0)
-            price_f = float(validate_finite_number(ln.get("unit_price_foreign"), f"سعر البيع (السطر {idx})", min_val=0) or 0.0)
+            qty = stock_quantity(ln.get("quantity"))
+            price_f = invoice_unit_price(ln.get("unit_price_foreign"))
             if iid <= 0 or uid <= 0:
                 raise ValueError(f"السطر {idx}: يجب تحديد الصنف والوحدة.")
             cf = self.purchasing._resolve_conversion_factor(iid, uid)
-            qty = stock_quantity(qty)
-            price_f = float(quant(price_f))
             base_qty = stock_quantity(decimal_value(qty) * decimal_value(cf))
             line_tot_f = product(qty, price_f)
-            subtotal_f = round(subtotal_f + line_tot_f, 4)
+            subtotal_f = add_amount(subtotal_f, line_tot_f)
 
             ic = self.purchasing.get_item_cost(iid)
             unit_wac = float(ic["avg_cost_base"])
             prior_qty, prior_cost = issued.get(iid, (0, 0))
             used_qty = decimal_value(prior_qty) + decimal_value(base_qty)
             if used_qty == decimal_value(ic["total_qty_on_hand"]):
-                line_cogs = float(quant(decimal_value(ic["carrying_value_base"]) - prior_cost))
+                line_cogs = legacy_exact_number(decimal_value(ic["carrying_value_base"]) - prior_cost)
             else:
                 line_cogs = product(base_qty, unit_wac)
             issued[iid] = used_qty, prior_cost + decimal_value(line_cogs)
-            total_cogs_b = round(total_cogs_b + line_cogs, 4)
+            total_cogs_b = add_amount(total_cogs_b, line_cogs)
 
             prepared_lines.append({
                 "line_no": idx, "item_id": iid, "unit_id": uid, "quantity": round(qty, 4),
@@ -629,8 +629,12 @@ class SalesService:
                 "unit_wac_base": round(unit_wac, 6), "line_cogs_base": line_cogs,
             })
 
-        disc_f = float(validate_finite_number(data.get("discount_foreign", 0) or 0, "الخصم", min_val=0) or 0.0)
-        tax_f = float(validate_finite_number(data.get("tax_foreign", 0) or 0, "الضريبة", min_val=0) or 0.0)
+        disc_f = legacy_input_number(data.get("discount_foreign", 0) or 0)
+        if disc_f < 0:
+            raise ValueError("الخصم لا يمكن أن يكون سالباً.")
+        tax_f = legacy_input_number(data.get("tax_foreign", 0) or 0)
+        if tax_f < 0:
+            raise ValueError("الضريبة لا يمكن أن يكون سالباً.")
         # v19.0 Phase 1 — Server-side Organization Policy Enforcement (POS / Discount / Price Edit / Below-Cost WAC)
         if self.policies is not None:
             is_pos_req = bool(data.get("is_pos"))
@@ -680,8 +684,8 @@ class SalesService:
                                 f"سعر البيع الصافي بعد الخصم ({net_unit_base}) أقل من متوسط التكلفة المرجح ({wac_base}) للصنف (#{ln['item_id']})."
                             )
 
-        disc_f, tax_f = float(quant(disc_f)), float(quant(tax_f))
-        rate = float(quant(rate, 6))
+        disc_f, tax_f = nonnegative_amount(disc_f), nonnegative_amount(tax_f)
+        rate = positive_amount(rate, 6)
         if rate <= 0:
             raise ValueError("سعر الصرف بعد التقريب يجب أن يكون موجبًا.")
         if due_date < inv_date:
@@ -1039,7 +1043,7 @@ class SalesService:
                     "unit_id": int(lr[3]), "unit_name": units_map.get(int(lr[3]), ""),
                     "quantity": float(lr[4]), "conversion_factor": float(lr[5]), "base_quantity": float(lr[6]),
                     "unit_price_foreign": float(lr[7]), "line_total_foreign": float(lr[8]),
-                    "line_total_base": float(lr[9]), "unit_wac_base": float(lr[10]), "line_cogs_base": float(lr[11]),
+                    "line_total_base": legacy_exact_number(lr[9]), "unit_wac_base": legacy_exact_number(lr[10], 6), "line_cogs_base": legacy_exact_number(lr[11]),
                     **({"vat_treatment": str(lr[13]), "vat_rate": float(lr[14]), "vat_mode": str(lr[15]), "line_discount_foreign": float(lr[16]), "line_taxable_foreign": float(lr[17]), "line_vat_foreign": float(lr[18]), "line_taxable_base": float(lr[19]), "line_vat_base": float(lr[20])} if lr[12] else {}),
                 }
                 for lr in cur.fetchall()

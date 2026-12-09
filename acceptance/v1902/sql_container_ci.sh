@@ -9,6 +9,13 @@ echo "::add-mask::$MOIT_SQL_LAB_PASSWORD"
 export MSSQL_SA_PASSWORD="$MOIT_SQL_LAB_PASSWORD"
 name="moit-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 mkdir -p backups sql-evidence
+python acceptance/build_candidate_zip.py --output release-package
+package_root="$PWD/package-work"
+mkdir -p "$package_root"
+python -m zipfile -e "$(find release-package -name 'MOIT_ERP_v19.3_candidate_*.zip' -print -quit)" "$package_root"
+mkdir -p "$package_root/backups"
+chmod 0777 "$package_root/backups"
+cp release-package/package-evidence.json sql-evidence/package-evidence.json
 printf '%s\n' "$GITHUB_SHA" > sql-evidence/source-sha.txt
 python -c 'import json,os,platform,sys,pyodbc; print(json.dumps({"python":sys.version,"os":platform.platform(),"cpu_count":os.cpu_count(),"odbc_drivers":pyodbc.drivers()}))' > sql-evidence/runtime-environment.json
 chmod 0777 backups
@@ -20,7 +27,7 @@ image=$(docker image inspect mcr.microsoft.com/mssql/server:2022-latest --format
 case "$image" in mcr.microsoft.com/mssql/server@sha256:*) ;; *) exit 1;; esac
 printf '%s\n' "$image" > sql-evidence/image.txt
 docker run -d --name "$name" -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD \
-  -p 127.0.0.1:14333:1433 -v "$PWD/backups:$PWD/backups" "$image" >/dev/null
+  -p 127.0.0.1:14333:1433 -v "$PWD/backups:$PWD/backups" -v "$package_root/backups:$package_root/backups" "$image" >/dev/null
 python - <<'PY'
 import os,time,pyodbc
 from dataclasses import replace
@@ -40,7 +47,7 @@ for _ in range(60):
 else:
     raise RuntimeError('SQL readiness timeout')
 PY
-python acceptance/sql_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/install-upgrade-restore.log
+(cd "$package_root" && python acceptance/sql_lab.py --server tcp:127.0.0.1,14333) 2>&1 | tee sql-evidence/install-upgrade-restore.log
 python acceptance/sql_financial_lab.py --server tcp:127.0.0.1,14333 --evidence sql-evidence/v191-mixed-restore.json 2>&1 | tee sql-evidence/financial.log
 
 python acceptance/sql_archive_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/archive.log

@@ -506,7 +506,8 @@
         const landed_costs = [];
         for (const tr of Array.from(form.querySelectorAll('#piLcBody tr'))) {
           const ct = tr.querySelector('.lc-type').value.trim();
-          const amt = Number(tr.querySelector('.lc-amt').value || 0);
+          const amtInput = tr.querySelector('.lc-amt');
+          const amt = amtInput.value.trim() === '' ? 0 : window.ErpInputPro.requireFinancialDecimal(amtInput, 4, 0, 'تكلفة التوريد');
           const accSel = tr.querySelector('.lc-acc');
           const accId = Number(accSel.value || 0);
           if (amt > 0 && !accId) {
@@ -525,14 +526,14 @@
             store_id: Number(fd.get('store_id')),
             invoice_date: String(fd.get('invoice_date') || ''),
             due_date: fd.get('due_date') || null,
-            discount_foreign: Number(fd.get('discount_foreign') || 0),
-            tax_foreign: Number(fd.get('tax_foreign') || 0),
+            discount_foreign: fd.get('discount_foreign') === '' || fd.get('discount_foreign') == null ? 0 : window.ErpInputPro.requireFinancialDecimal(form.querySelector('[name="discount_foreign"]'), 4, 0, 'الخصم'),
+            tax_foreign: fd.get('tax_foreign') === '' || fd.get('tax_foreign') == null ? 0 : window.ErpInputPro.requireFinancialDecimal(form.querySelector('[name="tax_foreign"]'), 4, 0, 'الضريبة'),
             supplier_invoice_no: String(fd.get('supplier_invoice_no') || '').trim(),
             payment_type: ptype,
             cash_box_id: ptype === 'CASH' ? Number(fd.get('cash_box_id')) : null,
             bank_account_id: ptype === 'BANK' ? Number(fd.get('bank_account_id')) : null,
             currency_id: Number(fd.get('currency_id')),
-            exchange_rate: fd.get('exchange_rate') ? Number(fd.get('exchange_rate')) : null,
+            exchange_rate: fd.get('exchange_rate') ? window.ErpInputPro.requireFinancialDecimal(form.querySelector('[name="exchange_rate"]'), 6, 0.000001, 'سعر الصرف') : null,
             lines,
             landed_costs,
           }),

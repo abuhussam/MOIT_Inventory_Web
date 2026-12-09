@@ -73,6 +73,24 @@ def exercise(app, password):
         amount(return_half('sales',sale)['net_total_base'],380)
         amount(return_half('purchase',purchase)['net_total_base'],190)
         report((200,100,50),(100,50,25),(30,15))
+        # Independently assert credit/debit note deduction in treasury, not only VAT.
+        box=post('/api/treasury/cash-boxes',box_name='VAT settlement lab',branch_id=br,currency_id=base)['item']
+        for kind,invoice,expected in [('RECEIPT',sale,380),('PAYMENT',purchase,190)]:
+            open_rows=call('GET','/api/treasury/open-invoices',params={'voucher_type':kind,'currency_id':base})['items']
+            row=next(x for x in open_rows if x['invoice_id']==invoice['invoice_id'])
+            amount(row['remaining_foreign'],expected)
+            amount(row['remaining_base_at_invoice'],expected)
+            # A request above the remaining balance must not post a journal.
+            before=app.state.treasury_svc.list_vouchers(page=1,page_size=1)['total_count']
+            response=c.post('/api/treasury/vouchers',json=dict(request_id=str(uuid4()),voucher_type=kind,
+                payment_method='CASH',voucher_date=today,branch_id=br,cash_box_id=box['cash_box_id'],
+                counter_account_id=row['account_id'],party_id=row['party_id'],currency_id=base,
+                amount_foreign=expected+1,description='excess allocation must fail',
+                allocations=[dict(invoice_id=invoice['invoice_id'],allocated_foreign=expected+1)]))
+            assert response.status_code==400,response.text
+            assert 'المتبقي' in response.json()['detail'],response.text
+            assert app.state.treasury_svc.list_vouchers(page=1,page_size=1)['total_count']==before
+        print('PASS treasury open receivables/payables net of posted credit/debit notes',flush=True)
         # SQL-only evidence: row snapshots and the amounts in stored return lines.
         if not demo:
             with app.state.store._connect() as conn:
@@ -80,6 +98,71 @@ def exercise(app, password):
                 for tbl,inv,values in [('Sales',sale,(400,200,100)),('Purchase',purchase,(200,100,50))]:
                     rows=cur.execute(f'SELECT VatTreatment,LineTaxableBase,VatSnapshotRecorded FROM dbo.{tbl}InvoiceLines WHERE InvoiceId=? ORDER BY [LineNo]',inv['invoice_id']).fetchall()
                     assert [(r[0],Decimal(str(r[1])),bool(r[2])) for r in rows]==[(t,Decimal(v),True) for t,v in zip(('STANDARD','ZERO_RATED','EXEMPT'),values)]
+        # Three separate partial returns; rounding cumulative prior quantity
+        # is NOT equivalent to summing actual posted tax snapshots.
+        fraction_line = dict(item_id=items[0],unit_id=unit,quantity=3,unit_price_foreign='1.1111',vat_treatment='STANDARD')
+        p3=post('/api/purchasing/invoices',request_id=str(uuid4()),supplier_id=sup,lines=[fraction_line],**shared)['invoice']
+        s3=post('/api/sales/invoices',request_id=str(uuid4()),customer_id=cus,cost_center_id=cc,lines=[dict(fraction_line,unit_price_foreign='2.1111')],**shared)['invoice']
+        for kind,invoice in [('sales',s3),('purchases',p3)]:
+            returns=[]
+            for i in range(3):
+                body=dict(request_id=str(uuid4()),original_invoice_id=invoice['invoice_id'],return_date=today,
+                          refund_type='CREDIT_NOTE' if kind=='sales' else 'DEBIT_NOTE',
+                          reason='three part exact VAT remainder',lines=[dict(original_line_id=invoice['lines'][0]['line_id'],quantity=1)])
+                result=post('/api/returns/'+kind,**body)['item']
+                if i==0:
+                    replay=post('/api/returns/'+kind,**body)['item']
+                    assert replay['return_id']==result['return_id']
+                    receipt=call('GET','/api/returns/'+kind+'/request-status/'+body['request_id'])
+                    assert receipt['state']=='COMMITTED' and receipt['item']['return_id']==result['return_id']
+                    assert call('GET','/api/returns/'+kind+'/request-status/'+str(uuid4()))['state']=='UNKNOWN'
+                    changed=dict(body,reason='changed replay')
+                    assert c.post('/api/returns/'+kind,json=changed).status_code==409
+                returns.append(result)
+            for field in ('taxable_base','vat_amount_base','net_total_base'):
+                amount(sum(Decimal(str(r[field])) for r in returns),invoice[field])
+        report((200,100,50),(100,50,25),(30,15))
+        for kind,invoice in [('RECEIPT',s3),('PAYMENT',p3)]:
+            rows=call('GET','/api/treasury/open-invoices',params={'voucher_type':kind,'currency_id':base})['items']
+            assert not any(x['invoice_id']==invoice['invoice_id'] for x in rows)
+        print('PASS exact three-part tax and net remainder, idempotent return replay and unchanged VAT/GL totals',flush=True)
+        # Isolated fractional-cost fixture: 3 x 1.1111 + .0001 landed = 3.3334.
+        # Full sale depletes the item; return 1+1+1, reverse one then re-return.
+        cost_item=master.create_item('Exact return cost item',cat,unit,1)['item_id']
+        cost_line=dict(item_id=cost_item,unit_id=unit,quantity=3,unit_price_foreign='1.1111',vat_treatment='ZERO_RATED')
+        cost_p=post('/api/purchasing/invoices',request_id=str(uuid4()),supplier_id=sup,lines=[cost_line],
+                    landed_costs=[dict(cost_type='FREIGHT',amount_base='0.0001',credit_account_id=box['account_id'])],**shared)['invoice']
+        cost_s=post('/api/sales/invoices',request_id=str(uuid4()),customer_id=cus,cost_center_id=cc,
+                    lines=[dict(cost_line,unit_price_foreign='2.00')],**shared)['invoice']
+        amount(cost_s['lines'][0]['line_cogs_base'],'3.3334')
+        def cost_now(q,v):
+            cost=app.state.purchasing_svc.get_item_cost(cost_item)
+            amount(cost['total_qty_on_hand'],q);amount(cost['carrying_value_base'],v)
+        def cost_ret(kind,invoice):
+            return post('/api/returns/'+kind,request_id=str(uuid4()),original_invoice_id=invoice['invoice_id'],return_date=today,
+                        refund_type='CREDIT_NOTE' if kind=='sales' else 'DEBIT_NOTE',reason='exact cost',
+                        lines=[dict(original_line_id=invoice['lines'][0]['line_id'],quantity=1)])['item']
+        cost_now(0,0)
+        sales_returns=[cost_ret('sales',cost_s) for _ in range(3)]
+        amount(sum(Decimal(str(r['total_cogs_reversed_base'])) for r in sales_returns),'3.3334')
+        cost_now(3,'3.3334')
+        first=cost_ret('purchases',cost_p)
+        cost_now(2,Decimal('3.3334')-Decimal(str(first['inventory_cost_reversed_base'])))
+        post('/api/returns/purchases/'+str(first['return_id'])+'/reverse',reversal_date=today,reason='exact cost reversal')
+        cost_now(3,'3.3334')
+        purchases=[cost_ret('purchases',cost_p) for _ in range(3)]
+        amount(sum(Decimal(str(r['inventory_cost_reversed_base'])) for r in purchases),'3.3334')
+        amount(sum(Decimal(str(r['landed_cost_reversed_base'])) for r in purchases),'0.0001')
+        cost_now(0,0)
+        if not demo:
+            with app.state.store._connect() as conn:
+                cur=conn.cursor()
+                amount(cur.execute("""SELECT SUM(L.LineInventoryCostBase) FROM dbo.PurchaseReturnLines L
+                    JOIN dbo.PurchaseReturns H ON H.ReturnId=L.ReturnId
+                    WHERE H.OriginalInvoiceId=? AND H.Status=N'POSTED'""",cost_p['invoice_id']).fetchone()[0],'3.3334')
+                amount(cur.execute("SELECT SUM(Quantity) FROM dbo.StockBalances WHERE ItemId=?",cost_item).fetchone()[0],0)
+                assert not cur.execute("SELECT JournalId FROM dbo.JournalLines GROUP BY JournalId HAVING SUM(DebitBase)<>SUM(CreditBase)").fetchall()
+        print('PASS exact sale COGS and purchase landed cost across split returns and reversal',flush=True)
         # Simulate a historical missing marker without altering original amounts.
         if demo:
             for l in app.state.store.purchase_invoice_lines:

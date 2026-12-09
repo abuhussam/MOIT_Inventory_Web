@@ -855,11 +855,18 @@
         const formEl = e.currentTarget;
         const alertEl = document.getElementById('opsModalAlert');
         alertEl.classList.remove('show');
-        const lines = Array.from(linesWrap.children).map((r) => ({
+        let lines;
+        try {
+          lines = Array.from(linesWrap.children).map((r) => ({
           item_id: Number(r.querySelector('.ln-item').value),
           unit_id: Number(r.querySelector('.ln-unit').value),
-          quantity: Number(r.querySelector('.ln-qty').value),
-        }));
+          quantity: window.ErpInputPro.requireFinancialDecimal(r.querySelector('.ln-qty'), 3, 0.001, 'الكمية'),
+          }));
+        } catch (err) {
+          alertEl.textContent = err.message;
+          alertEl.classList.add('show');
+          return;
+        }
         const bodyObj = {
           request_id: requestId,
           trans_type: document.getElementById('txType').value,
@@ -1200,8 +1207,8 @@
         wrap.querySelectorAll('.save-ln').forEach((b) => b.addEventListener('click', async () => {
           const lid = Number(b.dataset.lid);
           const inp = wrap.querySelector(`.cnt-in[data-lid="${lid}"]`);
-          const val = Number(inp.value);
-          if (inp.value === '' || Number.isNaN(val) || val < 0) {
+          const val = window.ErpInputPro.parseFinancialDecimal(inp.value, 3, 0);
+          if (val === null) {
             if (window.showToast) window.showToast('يرجى إدخال كمية فعلية صحيحة (0 أو أكبر).', 'error');
             return;
           }
@@ -1316,7 +1323,9 @@
                   confirmText: 'حفظ العدد',
                 });
                 if (qtyStr === null) return { text: 'تم إلغاء الإدخال اليدوي.' };
-                payload = { item_code: code, set_qty: Number(qtyStr) };
+                const qty = window.ErpInputPro.parseFinancialDecimal(qtyStr, 3, 0);
+                if (qty === null) throw new Error('كمية الجرد غير صالحة أو تتجاوز الدقة المسموحة.');
+                payload = { item_code: code, set_qty: qty };
               }
               const r = await apiFetch(`/api/ops/inventory/${ses.inventory_id}/scan-increment`, {
                 method: 'POST',

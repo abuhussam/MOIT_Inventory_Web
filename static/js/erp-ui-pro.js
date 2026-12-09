@@ -138,8 +138,19 @@
     if (text.includes('٬') && !/^[0-9٠-٩۰-۹]{1,3}(?:٬[0-9٠-٩۰-۹]{3})+(?:[٫.][0-9٠-٩۰-۹]+)?$/.test(text)) return null;
     const normalized = normalizeDigits(text);
     if (!/^\d+(?:\.\d+)?$/.test(normalized) || (normalized.split('.')[1] || '').length > precision) return null;
+    // Canonical decimal round-trip, not Number.isSafeInteger on a scaled float.
+    // The numeric API keeps its existing type; reject any value whose JSON
+    // representation would change the user's amount.
+    const canon = (s) => {
+      const [whole, fraction = ''] = s.split('.');
+      const a = whole.replace(/^0+(?=\d)/, '');
+      const b = fraction.replace(/0+$/, '');
+      return a + (b ? '.' + b : '');
+    };
+    const exact = canon(normalized);
+    if (exact.split('.')[0].length > 18 - precision) return null;
     const value = Number(normalized);
-    return Number.isFinite(value) && value >= min ? value : null;
+    return Number.isFinite(value) && value >= min && canon(String(value)) === exact ? value : null;
   }
   function requireFinancialDecimal(el, precision, min, label) {
     const value = parseFinancialDecimal(el.value, precision, min);

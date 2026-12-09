@@ -4,8 +4,12 @@ from __future__ import annotations
 from typing import Callable, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
+from .amounts import legacy_input_number
+from .posting_transaction import PostingConflict, committed_request
+
+from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission
 from .policies_store import PolicyDisabledError
 from .returns_store import PartialReturnsService
@@ -15,8 +19,14 @@ class ReturnLinePayload(BaseModel):
     original_line_id: int
     quantity: float
 
+    @field_validator("quantity", mode="before")
+    @classmethod
+    def preserve_numeric_input(cls, value):
+        return legacy_input_number(value)
+
 
 class SalesReturnPayload(BaseModel):
+    request_id: Optional[str] = Field(None, max_length=36)
     original_invoice_id: int
     return_date: Optional[str] = None
     refund_type: str = "CREDIT_NOTE"
@@ -32,6 +42,7 @@ class ReturnReversePayload(BaseModel):
 
 
 class PurchaseReturnPayload(BaseModel):
+    request_id: Optional[str] = Field(None, max_length=36)
     original_invoice_id: int
     return_date: Optional[str] = None
     refund_type: str = "DEBIT_NOTE"
@@ -42,20 +53,22 @@ class PurchaseReturnPayload(BaseModel):
 
 
 def _map_err(exc: Exception) -> HTTPException:
+    if isinstance(exc, PostingConflict):
+        return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, PolicyDisabledError):
         return HTTPException(status_code=403, detail=str(exc))
     if isinstance(exc, LookupError):
         return HTTPException(status_code=404, detail=str(exc))
     if isinstance(exc, ValueError):
         return HTTPException(status_code=400, detail=str(exc))
-    return HTTPException(status_code=500, detail=str(exc))
+    return HTTPException(status_code=500, detail="حدث خطأ غير متوقع في وحدة المرتجعات.")
 
 
 def build_returns_router(
     returns_svc: PartialReturnsService,
     get_current_session: Callable,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/returns", tags=["partial-returns"])
+    router = APIRouter(prefix="/api/returns", tags=["partial-returns"], route_class=DecimalJSONRoute)
 
     @router.get("/sales")
     def api_list_sales_returns(
@@ -73,6 +86,18 @@ def build_returns_router(
         enforce_permission(session.permissions, "PartialReturns", "view")
         try:
             return returns_svc.get_sales_return_eligibility(invoice_id)
+        except Exception as exc:
+            raise _map_err(exc)
+
+    @router.get("/{kind}/request-status/{request_id}")
+    def api_return_request_status(kind: str, request_id: str, session=Depends(get_current_session)):
+        enforce_permission(session.permissions, "PartialReturns", "add")
+        operation = {"sales": "create_sales_return", "purchases": "create_purchase_return"}.get(kind)
+        if operation is None:
+            raise HTTPException(status_code=404, detail="نوع المرتجع غير معروف.")
+        try:
+            result = committed_request(returns_svc.store, operation, session.user_id, request_id)
+            return {"state": "COMMITTED", "item": result} if result is not None else {"state": "UNKNOWN"}
         except Exception as exc:
             raise _map_err(exc)
 

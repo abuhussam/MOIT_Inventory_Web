@@ -10,7 +10,7 @@ Enforces strict accounting invariants in both SQL Server & Demo Mode:
 """
 from __future__ import annotations
 from .posting_transaction import financial_operation
-from .amounts import quant, product, stock_quantity, decimal_value
+from .amounts import quant, product, stock_quantity, decimal_value, positive_amount, legacy_exact_number, legacy_input_number, add_amount, subtract_amount
 
 import datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
@@ -128,7 +128,7 @@ class TreasuryService:
             for ln in self.store.journal_lines:  # type: ignore
                 aid = int(ln["account_id"])
                 if aid in id_set and int(ln["journal_id"]) in valid_jvs:
-                    balances[aid] = round(balances[aid] + float(ln["debit_base"]) - float(ln["credit_base"]), 4)
+                    balances[aid] = legacy_exact_number(decimal_value(balances[aid]) + decimal_value(ln["debit_base"]) - decimal_value(ln["credit_base"]))
             return balances
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
@@ -449,10 +449,10 @@ class TreasuryService:
                 {
                     "allocation_id": int(r[0]), "voucher_id": int(r[1]), "invoice_type": str(r[2]),
                     "invoice_id": int(r[3]), "currency_id": int(r[4]),
-                    "invoice_rate": float(r[5]), "settlement_rate": float(r[6]),
-                    "allocated_foreign": float(r[7]), "allocated_base_at_invoice": float(r[8]),
-                    "allocated_base_at_settlement": float(r[9]),
-                    "realized_fx_diff_base": float(r[10]), "is_reversed": bool(r[11]),
+                    "invoice_rate": legacy_exact_number(r[5],6), "settlement_rate": legacy_exact_number(r[6],6),
+                    "allocated_foreign": legacy_exact_number(r[7]), "allocated_base_at_invoice": legacy_exact_number(r[8]),
+                    "allocated_base_at_settlement": legacy_exact_number(r[9]),
+                    "realized_fx_diff_base": legacy_exact_number(r[10]), "is_reversed": bool(r[11]),
                 }
                 for r in cur.fetchall()
             ]
@@ -476,7 +476,7 @@ class TreasuryService:
             alloc_map: Dict[int, float] = {}
             for a in allocs:
                 if a["invoice_type"] == inv_type and not a.get("is_reversed"):
-                    alloc_map[int(a["invoice_id"])] = round(alloc_map.get(int(a["invoice_id"]), 0.0) + float(a["allocated_foreign"]), 4)
+                    alloc_map[int(a["invoice_id"])] = add_amount(alloc_map.get(int(a["invoice_id"]), 0.0), a["allocated_foreign"])
 
             if inv_type == "SALES":
                 parties = {int(c["customer_id"]): c for c in getattr(s, "customers", [])}
@@ -499,22 +499,22 @@ class TreasuryService:
                 p_acc = int(party.get("account_id") or 0)
                 if counter_account_id and p_acc and p_acc != int(counter_account_id):
                     continue
-                net_f = float(inv["net_total_foreign"])
-                inv_rate = float(inv["exchange_rate"])
+                net_f = legacy_exact_number(inv["net_total_foreign"])
+                inv_rate = legacy_exact_number(inv["exchange_rate"], 6)
                 alloc_f = alloc_map.get(iid, 0.0)
                 if alloc_f <= 0 and float(inv.get("paid_amount_base") or 0.0) > 0 and inv_rate > 0:
-                    alloc_f = round(float(inv["paid_amount_base"]) / inv_rate, 4)
+                    alloc_f = legacy_exact_number(decimal_value(inv["paid_amount_base"]) / decimal_value(inv_rate))
                 # v19.0.1 Fix 2: Deduct active POSTED Credit/Debit Note returns on this invoice
                 ret_list = getattr(s, "sales_returns", []) if inv_type == "SALES" else getattr(s, "purchase_returns", [])
                 note_type = "CREDIT_NOTE" if inv_type == "SALES" else "DEBIT_NOTE"
-                ret_f = round(sum(
-                    float(r.get("net_total_foreign") or 0.0)
+                ret_f = sum((
+                    decimal_value(r["net_total_foreign"])
                     for r in ret_list
                     if int(r.get("original_invoice_id") or 0) == iid
                     and r.get("status") == "POSTED"
                     and r.get("refund_type") == note_type
-                ), 4)
-                rem_f = round(net_f - alloc_f - ret_f, 4)
+                ), Decimal(0))
+                rem_f = legacy_exact_number(decimal_value(net_f) - decimal_value(alloc_f) - ret_f)
                 if rem_f <= 0:
                     continue
                 out.append({
@@ -531,7 +531,7 @@ class TreasuryService:
                     "net_total_foreign": net_f,
                     "allocated_foreign": alloc_f,
                     "remaining_foreign": rem_f,
-                    "remaining_base_at_invoice": round(rem_f * inv_rate, 4),
+                    "remaining_base_at_invoice": product(rem_f, inv_rate),
                 })
             out.sort(key=lambda x: (x["invoice_date"], x["invoice_id"]))
             return out
@@ -546,7 +546,9 @@ class TreasuryService:
                            I.CustomerId, C.CustomerName, C.AccountId,
                            I.CurrencyId, I.ExchangeRate, I.NetTotalForeign, I.PaidAmountBase,
                            ISNULL((SELECT SUM(A.AllocatedForeign) FROM dbo.InvoiceSettlementAllocations A
-                                   WHERE A.InvoiceType = N'SALES' AND A.InvoiceId = I.InvoiceId AND A.IsReversed = 0), 0)
+                                   WHERE A.InvoiceType = N'SALES' AND A.InvoiceId = I.InvoiceId AND A.IsReversed = 0), 0),
+                           ISNULL((SELECT SUM(R.NetTotalForeign) FROM dbo.SalesReturns R
+                                   WHERE R.OriginalInvoiceId=I.InvoiceId AND R.Status=N'POSTED' AND R.RefundType=N'CREDIT_NOTE'),0)
                     FROM dbo.SalesInvoices I
                     INNER JOIN dbo.Customers C ON C.CustomerId = I.CustomerId
                     WHERE I.Status = N'POSTED' AND I.PaymentType = N'CREDIT'
@@ -563,7 +565,9 @@ class TreasuryService:
                            I.SupplierId, S.SupplierName, S.AccountId,
                            I.CurrencyId, I.ExchangeRate, I.NetTotalForeign, I.PaidAmountBase,
                            ISNULL((SELECT SUM(A.AllocatedForeign) FROM dbo.InvoiceSettlementAllocations A
-                                   WHERE A.InvoiceType = N'PURCHASE' AND A.InvoiceId = I.InvoiceId AND A.IsReversed = 0), 0)
+                                   WHERE A.InvoiceType = N'PURCHASE' AND A.InvoiceId = I.InvoiceId AND A.IsReversed = 0), 0),
+                           ISNULL((SELECT SUM(R.NetTotalForeign) FROM dbo.PurchaseReturns R
+                                   WHERE R.OriginalInvoiceId=I.InvoiceId AND R.Status=N'POSTED' AND R.RefundType=N'DEBIT_NOTE'),0)
                     FROM dbo.PurchaseInvoices I
                     INNER JOIN dbo.Suppliers S ON S.SupplierId = I.SupplierId
                     WHERE I.Status = N'POSTED' AND I.PaymentType = N'CREDIT'
@@ -575,13 +579,13 @@ class TreasuryService:
                 )
             out = []
             for r in cur.fetchall():
-                inv_rate = float(r[7])
-                net_f = float(r[8])
-                paid_b = float(r[9])
-                alloc_f = float(r[10])
+                inv_rate = legacy_exact_number(r[7], 6)
+                net_f = legacy_exact_number(r[8])
+                paid_b = decimal_value(r[9])
+                alloc_f = legacy_exact_number(r[10])
                 if alloc_f <= 0 and paid_b > 0 and inv_rate > 0:
-                    alloc_f = round(paid_b / inv_rate, 4)
-                rem_f = round(net_f - alloc_f, 4)
+                    alloc_f = legacy_exact_number(paid_b / decimal_value(inv_rate))
+                rem_f = legacy_exact_number(decimal_value(net_f) - decimal_value(alloc_f) - decimal_value(r[11]))
                 if rem_f <= 0:
                     continue
                 cid = int(r[6])
@@ -599,7 +603,7 @@ class TreasuryService:
                     "net_total_foreign": net_f,
                     "allocated_foreign": alloc_f,
                     "remaining_foreign": rem_f,
-                    "remaining_base_at_invoice": round(rem_f * inv_rate, 4),
+                    "remaining_base_at_invoice": product(rem_f, inv_rate),
                 })
             return out
 
@@ -618,7 +622,7 @@ class TreasuryService:
         if not desc:
             raise ValueError("البيان العام للسند إلزامي.")
         party = str(data.get("party_name") or "").strip()[:200]
-        amt_f = float(validate_finite_number(data.get("amount_foreign"), "المبلغ", strictly_positive=True) or 0.0)
+        amt_f = positive_amount(data.get("amount_foreign"))
         counter_acc_id = int(data.get("counter_account_id") or 0)
         if counter_acc_id <= 0:
             raise ValueError("يجب اختيار الحساب المقابل.")
@@ -638,13 +642,13 @@ class TreasuryService:
         else:
             raw_rate = data.get("exchange_rate")
             if raw_rate not in (None, "", 0):
-                rate = float(validate_finite_number(raw_rate, "سعر الصرف", strictly_positive=True) or 1.0)
+                rate = positive_amount(raw_rate, 6)
             else:
                 rate = self.acct.get_effective_rate(cur_id, vdate)
-        amt_f, rate = float(quant(amt_f)), float(quant(rate, 6))
+        amt_f, rate = positive_amount(amt_f), positive_amount(rate, 6)
         if amt_f <= 0 or rate <= 0 or product(amt_f, rate) <= 0:
             raise ValueError("قيمة السند بعد التقريب يجب أن تكون موجبة.")
-        amt_b = float((Decimal(str(amt_f)) * Decimal(str(rate))).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+        amt_b = product(amt_f, rate)
 
         # Resolve Branch & Treasury Account
         branches = self.acct.list_branches()
@@ -730,17 +734,17 @@ class TreasuryService:
                     raise ValueError("الطرف أو حساب الفاتورة لا يطابق السند.")
                 if vdate < inv["invoice_date"]:
                     raise ValueError("تاريخ السند يسبق تاريخ الفاتورة.")
-                af = round(float(validate_finite_number(a.get("allocated_foreign"), f"مبلغ التسوية (السطر {a_idx})", strictly_positive=True) or 0.0), 4)
+                af = legacy_exact_number(round(legacy_input_number(a.get("allocated_foreign")), 4))
                 if af <= 0 or decimal_value(af) > decimal_value(inv["remaining_foreign"]):
                     raise ValueError(
                         f"مبلغ تسوية الفاتورة {inv['invoice_no']} ({af:,.4f}) يتجاوز المتبقي المفتوح ({float(inv['remaining_foreign']):,.4f})."
                     )
                 inv_rate = float(inv["invoice_rate"])
-                base_at_inv = float((Decimal(str(af)) * Decimal(str(inv_rate))).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
-                base_at_set = float((Decimal(str(af)) * Decimal(str(rate))).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
-                fx_diff = float((Decimal(str(base_at_set)) - Decimal(str(base_at_inv))).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)) if vtype == "RECEIPT" else float((Decimal(str(base_at_inv)) - Decimal(str(base_at_set))).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
-                total_alloc_f = round(total_alloc_f + af, 4)
-                total_fx_diff = round(total_fx_diff + fx_diff, 4)
+                base_at_inv = product(af, inv_rate)
+                base_at_set = product(af, rate)
+                fx_diff = legacy_exact_number(decimal_value(base_at_set) - decimal_value(base_at_inv)) if vtype == "RECEIPT" else legacy_exact_number(decimal_value(base_at_inv) - decimal_value(base_at_set))
+                total_alloc_f = add_amount(total_alloc_f, af)
+                total_fx_diff = add_amount(total_fx_diff, fx_diff)
                 prepared_allocs.append({
                     "invoice_type": expected_inv_type,
                     "invoice_id": iid,
@@ -759,7 +763,7 @@ class TreasuryService:
                 )
 
         # Build balanced Double-Entry Journal lines (with IAS 21.28 Realized FX lines when applicable)
-        unalloc_f = round(amt_f - total_alloc_f, 4)
+        unalloc_f = subtract_amount(amt_f, total_alloc_f)
         base_cur_id = int(base_cur["currency_id"])
         lines: List[Dict[str, Any]] = []
 
@@ -959,7 +963,7 @@ class TreasuryService:
                     })
                     target_inv = next((x for x in inv_list if int(x["invoice_id"]) == int(pa["invoice_id"])), None)
                     if target_inv is not None:
-                        target_inv["paid_amount_base"] = round(float(target_inv.get("paid_amount_base") or 0.0) + float(pa["allocated_base_at_invoice"]), 4)
+                        target_inv["paid_amount_base"] = add_amount(target_inv.get("paid_amount_base") or 0.0, pa["allocated_base_at_invoice"])
             fx_note = f" (فرق صرف محقق {total_fx_diff:+,.2f})" if total_fx_diff != 0 else ""
             self.store.write_audit_log("TreasuryVouchers", new_id, "ADD", f"{vno} بمبلغ {amt_b:,.2f}{fx_note}", actor_id)
             out = self.get_voucher(new_id)
@@ -1154,8 +1158,8 @@ class TreasuryService:
                     "bank_account_id": int(r[7]) if r[7] is not None else None,
                     "counter_account_id": int(r[8]),
                     "cost_center_id": int(r[9]) if r[9] is not None else None,
-                    "currency_id": int(r[10]), "exchange_rate": float(r[11]),
-                    "amount_foreign": float(r[12]), "amount_base": float(r[13]),
+                    "currency_id": int(r[10]), "exchange_rate": legacy_exact_number(r[11],6),
+                    "amount_foreign": legacy_exact_number(r[12]), "amount_base": legacy_exact_number(r[13]),
                     "party_name": str(r[14] or ""), "description": str(r[15]),
                     "status": str(r[16]), "journal_id": int(r[17]),
                     "reversal_journal_id": int(r[18]) if r[18] is not None else None,
@@ -1177,7 +1181,7 @@ class TreasuryService:
             res = self._enrich_voucher(dict(v), bmap, boxes, banks, accts, curs)
             allocs = self.list_voucher_allocations(voucher_id)
             res["allocations"] = allocs
-            res["realized_fx_diff_base"] = round(sum(float(a["realized_fx_diff_base"]) for a in allocs if not a.get("is_reversed")), 4)
+            res["realized_fx_diff_base"] = legacy_exact_number(sum((decimal_value(a["realized_fx_diff_base"]) for a in allocs if not a.get("is_reversed")), Decimal(0)))
             return res
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
@@ -1202,8 +1206,8 @@ class TreasuryService:
                 "bank_account_id": int(r[7]) if r[7] is not None else None,
                 "counter_account_id": int(r[8]),
                 "cost_center_id": int(r[9]) if r[9] is not None else None,
-                "currency_id": int(r[10]), "exchange_rate": float(r[11]),
-                "amount_foreign": float(r[12]), "amount_base": float(r[13]),
+                "currency_id": int(r[10]), "exchange_rate": legacy_exact_number(r[11],6),
+                "amount_foreign": legacy_exact_number(r[12]), "amount_base": legacy_exact_number(r[13]),
                 "party_name": str(r[14] or ""), "description": str(r[15]),
                 "status": str(r[16]), "journal_id": int(r[17]),
                 "reversal_journal_id": int(r[18]) if r[18] is not None else None,
@@ -1211,7 +1215,7 @@ class TreasuryService:
             res = self._enrich_voucher(raw, bmap, boxes, banks, accts, curs)
             allocs = self.list_voucher_allocations(voucher_id)
             res["allocations"] = allocs
-            res["realized_fx_diff_base"] = round(sum(float(a["realized_fx_diff_base"]) for a in allocs if not a.get("is_reversed")), 4)
+            res["realized_fx_diff_base"] = legacy_exact_number(sum((decimal_value(a["realized_fx_diff_base"]) for a in allocs if not a.get("is_reversed")), Decimal(0)))
             return res
 
     @financial_operation
@@ -1257,7 +1261,7 @@ class TreasuryService:
                     inv_list = getattr(self.store, "sales_invoices", []) if alloc["invoice_type"] == "SALES" else getattr(self.store, "purchase_invoices", [])
                     t_inv = next((x for x in inv_list if int(x["invoice_id"]) == int(alloc["invoice_id"])), None)
                     if t_inv is not None:
-                        t_inv["paid_amount_base"] = max(0.0, round(float(t_inv.get("paid_amount_base") or 0.0) - float(alloc["allocated_base_at_invoice"]), 4))
+                        t_inv["paid_amount_base"] = max(0.0, subtract_amount(t_inv.get("paid_amount_base") or 0.0, alloc["allocated_base_at_invoice"]))
         else:
             sql_store = self.store  # type: ignore
             with sql_store._connect() as conn:
@@ -1278,12 +1282,12 @@ class TreasuryService:
                     if str(arow[0]) == "SALES":
                         cur.execute(
                             "UPDATE dbo.SalesInvoices SET PaidAmountBase = CASE WHEN PaidAmountBase - ? < 0 THEN 0 ELSE PaidAmountBase - ? END WHERE InvoiceId = ?;",
-                            (float(arow[2]), float(arow[2]), int(arow[1])),
+                            (quant(arow[2]), quant(arow[2]), int(arow[1])),
                         )
                     else:
                         cur.execute(
                             "UPDATE dbo.PurchaseInvoices SET PaidAmountBase = CASE WHEN PaidAmountBase - ? < 0 THEN 0 ELSE PaidAmountBase - ? END WHERE InvoiceId = ?;",
-                            (float(arow[2]), float(arow[2]), int(arow[1])),
+                            (quant(arow[2]), quant(arow[2]), int(arow[1])),
                         )
                 cur.execute(
                     "UPDATE dbo.InvoiceSettlementAllocations SET IsReversed = 1 WHERE VoucherId = ? AND IsReversed = 0;",
@@ -1354,7 +1358,7 @@ class TreasuryService:
                     "bank_name": str(r[4] or ""), "bank_account_id": int(r[5]) if r[5] is not None else None,
                     "issue_date": str(r[6]), "due_date": str(r[7]), "party_name": str(r[8] or ""),
                     "counter_account_id": int(r[9]), "branch_id": int(r[10]), "currency_id": int(r[11]),
-                    "exchange_rate": float(r[12]), "amount_foreign": float(r[13]), "amount_base": float(r[14]),
+                    "exchange_rate": legacy_exact_number(r[12],6), "amount_foreign": legacy_exact_number(r[13]), "amount_base": legacy_exact_number(r[14]),
                     "status": str(r[15]), "clearing_journal_id": int(r[16]) if r[16] is not None else None,
                     "status_notes": str(r[17] or ""),
                 }

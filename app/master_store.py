@@ -619,6 +619,41 @@ class MasterDataService:
                 for r in cur.fetchall()
             ]
 
+    def list_item_units_bulk(self, item_ids: List[int]) -> Dict[int, List[Dict[str, Any]]]:
+        """Bounded set reads, no cross-request cache or N+1 connections."""
+        ids = sorted({int(i) for i in item_ids})
+        result = {i: [] for i in ids}
+        if not ids:
+            return result
+        if self.is_demo:
+            names = {u["unit_id"]: u["unit_name"] for u in self.store.units}
+            for row in self.store.item_units:
+                iid = int(row["item_id"])
+                if iid in result:
+                    result[iid].append({**row, "unit_name": names.get(row["unit_id"], "")})
+            return result
+        with self.store._connect() as conn:
+            cur = conn.cursor()
+            try:
+                for start in range(0, len(ids), 500):
+                    chunk = ids[start:start + 500]
+                    marks = ",".join("?" for _ in chunk)
+                    cur.execute(f"""
+                        SELECT IU.ItemUnitId,IU.ItemId,IU.UnitId,U.UnitName,IU.ConversionFactor,IU.IsDefault,IU.IsActive
+                        FROM dbo.ItemUnits IU INNER JOIN dbo.Units U ON U.UnitId=IU.UnitId
+                        WHERE IU.ItemId IN ({marks})
+                        ORDER BY IU.ItemId,IU.IsDefault DESC,IU.ConversionFactor ASC
+                    """, tuple(chunk))
+                    for r in cur.fetchall():
+                        result[int(r[1])].append({
+                            "item_unit_id":int(r[0]), "item_id":int(r[1]), "unit_id":int(r[2]),
+                            "unit_name":str(r[3]), "conversion_factor":float(r[4]),
+                            "is_default":bool(r[5]), "is_active":bool(r[6]),
+                        })
+            finally:
+                cur.close()
+        return result
+
     def add_item_unit(self, item_id: int, unit_id: int, conversion_factor: float, is_default: bool, actor_id: int) -> Dict[str, Any]:
         conversion_factor = float(validate_finite_number(conversion_factor, "معامل التحويل", strictly_positive=True) or 1.0)
         if conversion_factor <= 0:

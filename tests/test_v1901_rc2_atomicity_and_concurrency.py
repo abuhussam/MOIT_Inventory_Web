@@ -60,7 +60,7 @@ class _FakeSqlEngine:
                 }
             },
             "PurchaseReturnLines": [
-                {"ReturnId": 1, "ItemId": 1, "UnitId": 1, "Quantity": 2.0, "BaseQuantity": 2.0, "UnitCostReversedBase": 55.0, "LineTaxableBase": 100.0}
+                {"ReturnId": 1, "ItemId": 1, "UnitId": 1, "Quantity": 2.0, "BaseQuantity": 2.0, "UnitCostReversedBase": 55.0, "LineTaxableBase": 100.0, "LineInventoryCostBase": 110.0}
             ],
             "JournalHeaders": {
                 10: {"JournalId": 10, "JournalNo": "JV-2026-000010", "JournalDate": "2026-06-02", "FiscalYearId": 1, "PeriodId": 6, "BranchId": 1, "SourceModule": "SALES_RET", "Description": "SR", "Status": "POSTED", "TotalDebitBase": 100.0, "TotalCreditBase": 100.0, "ReversedByJournalId": None},
@@ -148,7 +148,7 @@ class _FakePyodbcCursor:
             return
         if "FROM dbo.PurchaseReturnLines" in s:
             self._rows = [
-                (l["ItemId"], l["UnitId"], l["Quantity"], l["BaseQuantity"], l["UnitCostReversedBase"], l["LineTaxableBase"])
+                (l["ItemId"], l["UnitId"], l["Quantity"], l["BaseQuantity"], l["UnitCostReversedBase"], l["LineTaxableBase"], l["LineInventoryCostBase"])
                 for l in st["PurchaseReturnLines"] if l["ReturnId"] == int(params[0])
             ]
             return

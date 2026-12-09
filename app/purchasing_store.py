@@ -14,7 +14,7 @@ Enforces strict accounting & inventory invariants in both SQL Server & Demo Mode
 """
 from __future__ import annotations
 from .posting_transaction import financial_operation, finish_sql_cursor
-from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value
+from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value, invoice_unit_price, add_amount, legacy_exact_number, nonnegative_amount, positive_amount, legacy_input_number
 
 import datetime as dt
 from typing import Any, Dict, List, Optional
@@ -351,7 +351,7 @@ class PurchasingService:
             r = cur.fetchone()
             finish_sql_cursor(cur)
             if r:
-                return {"carrying_value_base": float(r[3]) if r[3] is not None else product(r[0],r[2]), "avg_cost_base": float(r[0]), "last_purchase_cost_base": float(r[1]), "total_qty_on_hand": float(r[2])}
+                return {"carrying_value_base": legacy_exact_number(r[3]) if r[3] is not None else product(r[0],r[2]), "avg_cost_base": legacy_exact_number(r[0], 6), "last_purchase_cost_base": legacy_exact_number(r[1], 6), "total_qty_on_hand": legacy_exact_number(r[2])}
             return {"carrying_value_base": 0.0, "avg_cost_base": 0.0, "last_purchase_cost_base": 0.0, "total_qty_on_hand": 0.0}
         finally:
             if owns_conn:
@@ -360,15 +360,15 @@ class PurchasingService:
     def _update_item_wac(self, item_id: int, added_base_qty: float, added_total_cost_base: float, effective_unit_cost: float, conn: Any = None) -> float:
         if self.is_demo:
             cur_c = self.get_item_cost(item_id)
-            new_qty = float(quant(decimal_value(cur_c["total_qty_on_hand"]) + decimal_value(added_base_qty)))
+            new_qty = legacy_exact_number(decimal_value(cur_c["total_qty_on_hand"]) + decimal_value(added_base_qty))
             new_value = quant(decimal_value(cur_c["carrying_value_base"]) + decimal_value(added_total_cost_base))
             if new_qty < 0 or new_value < 0 or (new_qty == 0 and new_value != 0):
                 raise ValueError("تحتاج الحركة إلى تسوية تكلفة معتمدة بسبب الحركات اللاحقة أو رصيد افتتاحي غير متطابق.")
-            new_wac = float(quant(new_value / decimal_value(new_qty), 6)) if new_qty else 0.0
+            new_wac = legacy_exact_number(new_value / decimal_value(new_qty), 6) if new_qty else 0.0
             now_iso = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             self.store.item_costs[int(item_id)] = {  # type: ignore
                 "item_id": int(item_id),
-                "avg_cost_base": new_wac, "carrying_value_base": float(new_value),
+                "avg_cost_base": new_wac, "carrying_value_base": legacy_exact_number(new_value),
                 "last_purchase_cost_base": round(effective_unit_cost, 6),
                 "total_qty_on_hand": new_qty,
                 "updated_at": now_iso,
@@ -380,11 +380,11 @@ class PurchasingService:
         active_conn = sql_store._connect() if owns_conn else conn
         try:
             cur_c = self.get_item_cost(item_id, conn=active_conn, for_update=True)
-            new_qty = float(quant(decimal_value(cur_c["total_qty_on_hand"]) + decimal_value(added_base_qty)))
+            new_qty = legacy_exact_number(decimal_value(cur_c["total_qty_on_hand"]) + decimal_value(added_base_qty))
             new_value = quant(decimal_value(cur_c["carrying_value_base"]) + decimal_value(added_total_cost_base))
             if new_qty < 0 or new_value < 0 or (new_qty == 0 and new_value != 0):
                 raise ValueError("تحتاج الحركة إلى تسوية تكلفة معتمدة بسبب الحركات اللاحقة أو رصيد افتتاحي غير متطابق.")
-            new_wac = float(quant(new_value / decimal_value(new_qty), 6)) if new_qty else 0.0
+            new_wac = legacy_exact_number(new_value / decimal_value(new_qty), 6) if new_qty else 0.0
             cur = active_conn.cursor()
             cur.execute(
                 """
@@ -484,7 +484,9 @@ class PurchasingService:
         else:
             raw_rate = data.get("exchange_rate")
             if raw_rate not in (None, "", 0):
-                rate = float(validate_finite_number(raw_rate, "سعر الصرف", strictly_positive=True) or 1.0)
+                rate = legacy_input_number(raw_rate)
+                if rate <= 0:
+                    raise ValueError("سعر الصرف يجب أن يكون موجبًا.")
             else:
                 rate = self.acct.get_effective_rate(cur_id, inv_date)
 
@@ -516,26 +518,28 @@ class PurchasingService:
         for idx, ln in enumerate(raw_lines, start=1):
             iid = int(ln.get("item_id") or 0)
             uid = int(ln.get("unit_id") or 0)
-            qty = float(validate_finite_number(ln.get("quantity"), f"الكمية (السطر {idx})", strictly_positive=True) or 0.0)
-            price_f = float(validate_finite_number(ln.get("unit_price_foreign"), f"سعر الوحدة (السطر {idx})", min_val=0) or 0.0)
+            qty = stock_quantity(ln.get("quantity"))
+            price_f = invoice_unit_price(ln.get("unit_price_foreign"))
             if iid <= 0 or uid <= 0:
                 raise ValueError(f"السطر {idx}: يجب تحديد الصنف والوحدة.")
             cf = self._resolve_conversion_factor(iid, uid)
-            qty = stock_quantity(qty)
-            price_f = float(quant(price_f))
             base_qty = stock_quantity(decimal_value(qty) * decimal_value(cf))
             line_tot_f = product(qty, price_f)
-            subtotal_f = round(subtotal_f + line_tot_f, 4)
+            subtotal_f = add_amount(subtotal_f, line_tot_f)
             prepared_lines.append({
                 "line_no": idx, "item_id": iid, "unit_id": uid, "quantity": round(qty, 4),
                 "conversion_factor": round(cf, 6), "base_quantity": base_qty,
                 "unit_price_foreign": round(price_f, 4), "line_total_foreign": line_tot_f, "vat_treatment": ln.get("vat_treatment"), "vat_rate": ln.get("vat_rate"), "vat_mode": ln.get("vat_mode"), "is_vat_recoverable": ln.get("is_vat_recoverable"),
             })
 
-        disc_f = float(validate_finite_number(data.get("discount_foreign", 0) or 0, "الخصم", min_val=0) or 0.0)
-        tax_f = float(validate_finite_number(data.get("tax_foreign", 0) or 0, "الضريبة", min_val=0) or 0.0)
-        disc_f, tax_f = float(quant(disc_f)), float(quant(tax_f))
-        rate = float(quant(rate, 6))
+        disc_f = legacy_input_number(data.get("discount_foreign", 0) or 0)
+        if disc_f < 0:
+            raise ValueError("الخصم لا يمكن أن يكون سالباً.")
+        tax_f = legacy_input_number(data.get("tax_foreign", 0) or 0)
+        if tax_f < 0:
+            raise ValueError("الضريبة لا يمكن أن يكون سالباً.")
+        disc_f, tax_f = nonnegative_amount(disc_f), nonnegative_amount(tax_f)
+        rate = positive_amount(rate, 6)
         if rate <= 0:
             raise ValueError("سعر الصرف بعد التقريب يجب أن يكون موجبًا.")
         if due_date < inv_date:
@@ -562,7 +566,7 @@ class PurchasingService:
         taxable_b = vat_calc["taxable_base"]
         vat_b = vat_calc["recoverable_vat_base"]
         net_b = vat_calc["net_total_base"]
-        inventory_goods_b = float(quant(decimal_value(net_b) - decimal_value(vat_b), 4)) if vat_b > 0 else net_b
+        inventory_goods_b = legacy_exact_number(decimal_value(net_b) - decimal_value(vat_b)) if vat_b > 0 else net_b
         if net_f <= 0:
             raise ValueError("صافي الفاتورة يجب أن يكون أكبر من صفر.")
 
@@ -572,11 +576,11 @@ class PurchasingService:
         total_lc_b = 0.0
         for idx, lc in enumerate(raw_lcs, start=1):
             ctype = str(lc.get("cost_type") or "").strip()[:80]
-            amt_b = float(validate_finite_number(lc.get("amount_base"), f"مبلغ تكلفة التوريد ({idx})", strictly_positive=True) or 0.0)
+            amt_b = positive_amount(lc.get("amount_base"))
             cr_acc = int(lc.get("credit_account_id") or 0)
             if not ctype or cr_acc <= 0:
                 raise ValueError(f"تكلفة التوريد ({idx}): نوع التكلفة والحساب الدائن إلزاميان.")
-            total_lc_b = round(total_lc_b + amt_b, 4)
+            total_lc_b = add_amount(total_lc_b, amt_b)
             prepared_lcs.append({
                 "cost_type": ctype, "amount_base": round(amt_b, 4),
                 "credit_account_id": cr_acc, "notes": str(lc.get("notes") or "").strip()[:250],
@@ -586,10 +590,10 @@ class PurchasingService:
         weights = [line["line_total_foreign"] for line in prepared_lines]
         for line, landed in zip(prepared_lines, allocate_amount(total_lc_b, weights)):
             net = quant(decimal_value(line["line_taxable_base"]) + (decimal_value(line["line_vat_base"]) if not line["is_vat_recoverable"] else 0))
-            line["line_total_base"] = float(net)
+            line["line_total_base"] = legacy_exact_number(net)
             line["allocated_landed_cost_base"] = landed
             cost = decimal_value(net) + decimal_value(landed)
-            line["effective_unit_cost_base"] = float(quant(cost / decimal_value(line["base_quantity"]), 6))
+            line["effective_unit_cost_base"] = legacy_exact_number(cost / decimal_value(line["base_quantity"]), 6)
 
         # 1. Post Balanced Double-Entry GL Journal FIRST (verifies open fiscal period & accounts!)
         settings = self.gl.get_settings()
@@ -600,7 +604,7 @@ class PurchasingService:
         vat_in_acc = int(settings.get("VAT_INPUT") or 0)
         if vat_b > 0 and not vat_in_acc:
             raise ValueError("حساب ضريبة المدخلات القابلة للاسترداد (1107) غير مهيأ في إعدادات الحسابات.")
-        total_cap_b = round(inventory_goods_b + total_lc_b, 4)
+        total_cap_b = add_amount(inventory_goods_b, total_lc_b)
         base_cur_id = int(base_cur["currency_id"])
         gl_lines = [
             {
@@ -661,7 +665,7 @@ class PurchasingService:
             self._update_item_wac(
                 item_id=pl["item_id"],
                 added_base_qty=pl["base_quantity"],
-                added_total_cost_base=round(pl["line_total_base"] + pl["allocated_landed_cost_base"], 4),
+                added_total_cost_base=add_amount(pl["line_total_base"], pl["allocated_landed_cost_base"]),
                 effective_unit_cost=pl["effective_unit_cost_base"],
             )
 
@@ -916,7 +920,7 @@ class PurchasingService:
                     "unit_id": int(lr[3]), "unit_name": units_map.get(int(lr[3]), ""),
                     "quantity": float(lr[4]), "conversion_factor": float(lr[5]), "base_quantity": float(lr[6]),
                     "unit_price_foreign": float(lr[7]), "line_total_foreign": float(lr[8]),
-                    "line_total_base": float(lr[9]), "allocated_landed_cost_base": float(lr[10]),
+                    "line_total_base": legacy_exact_number(lr[9]), "allocated_landed_cost_base": legacy_exact_number(lr[10]),
                     "effective_unit_cost_base": float(lr[11]),
                     **({"vat_treatment": str(lr[13]), "vat_rate": float(lr[14]), "vat_mode": str(lr[15]), "line_discount_foreign": float(lr[16]), "line_taxable_foreign": float(lr[17]), "line_vat_foreign": float(lr[18]), "line_taxable_base": float(lr[19]), "line_vat_base": float(lr[20]), "is_vat_recoverable": bool(lr[21])} if lr[12] else {}),
                 }

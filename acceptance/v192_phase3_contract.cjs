@@ -29,7 +29,11 @@ async function verify(read) {
    ['empty','',4,0,null],['zero price','0',4,0,0],
    ['zero quantity','0',3,0.001,null],['excess precision','1.12345',4,0,null],
    ['negative','-1',4,0,null],['exponent','1e3',4,0,null],
-   ['invalid identifier','ABC-001',4,0,null]
+   ['invalid identifier','ABC-001',4,0,null],
+   ['lost decimal digits','100000000000000.001',3,0,null],
+   ['overflow price','99999999999999.9999',4,0,null],
+   ['exact small rate','0.000001',6,0,0.000001],
+   ['leading and trailing zeros','00012.3400',4,0,12.34]
  ]) await test('invoice decimal '+label,()=>equal(parse(value,precision,min),expected));
  const paste = new Function('parseFinancialDecimal',cut(erp,'  function parseInvoicePaste','  function attachInvoicePaste')+';return parseInvoicePaste;')(parse);
  const items=[{item_id:1,item_code:'001',base_unit_id:7},{item_id:2,item_code:'002',base_unit_id:7}];

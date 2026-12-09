@@ -1,0 +1,8 @@
+id,severity,path,root_cause,change,evidence_required,status
+FIN-CLOSE-001,high,app/reconciliation.py,SQL decimal SUM subtraction can reduce scale,compare original-scale residual directly against aggregate,typed SQL fixture sales and purchases in sql_business_lab.py,FIX_IMPLEMENTED_TEST_PENDING
+OPS-CLOSE-001,high,app/audit_jobs.py,clock sampled before SQLite write lock,claim and finish sample after BEGIN IMMEDIATE,three regression cases in test_v193_audit_jobs.py,FIX_IMPLEMENTED_TEST_PENDING
+OPS-CLOSE-002,high,app/audit_jobs.py,run_one ignores failed publication,raise explicit sanitized error on lost lease,late-audit regression case,FIX_IMPLEMENTED_TEST_PENDING
+FIN-CLOSE-003,unclassified,app/reconciliation.py,party and asset to GL full historical coverage not evidenced,requires verified schema and independent reconciliation,SQL2014 historical read-only copy and financial approval,OPEN
+OPS-CLOSE-003,unclassified,acceptance/run_historical_audit.py,Windows scheduled worker and soak evidence missing,retain safe operator-run path until worker design verified,Windows boot and soak evidence,OPEN
+UX-CLOSE-001,unclassified,static/,complete screen matrix zoom and accessibility not evidenced,inventory and real E2E required,browser traces role and control matrix,OPEN
+REL-CLOSE-001,unclassified,acceptance/run_sqlserver2014_lab.ps1,actual SQL2014 Windows unavailable,run isolated lab on exact final SHA,SQL engine and package evidence,BLOCKED_ENVIRONMENT

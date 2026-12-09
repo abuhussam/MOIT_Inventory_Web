@@ -1,0 +1,19 @@
+{
+  "reference_sha": "630b810ef2c7c9ff0a94fffa93dd5b29df81016c",
+  "implementation_checkpoint_sha": "cb3192b5c9c1ac08641415d423b41486b83002d9",
+  "final_sha": null,
+  "reference_ci_run": 48078999659,
+  "verdict": "RC_WITH_BLOCKERS",
+  "gates": {
+    "G0": "PARTIAL",
+    "G1": "IN_PROGRESS",
+    "G2": "IN_PROGRESS",
+    "G3": "NOT_RUN",
+    "G4": "BLOCKED_ENVIRONMENT_AND_DATA",
+    "G5": "NOT_RUN"
+  },
+  "new_test_results": "PENDING_EXECUTION",
+  "next": "Verify full CI on current head; complete precision inventory and independent GL reconciliations, worker tests, screen matrix, isolated Windows and SQL2014 historical and package gates.",
+  "main_merge_authorized": false,
+  "production_deployment_authorized": false
+}

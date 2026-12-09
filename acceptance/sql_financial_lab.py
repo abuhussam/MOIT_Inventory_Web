@@ -365,7 +365,7 @@ def run(server, evidence=None):
     optimized=report.report_item_movement(*reference_args)
     require(original==optimized,'100k optimized page differs from stored procedure')
     before_times=[]; after_times=[]
-    for attempt in range(5):
+    for attempt in range(30):
         for use_reference in ((True,False) if attempt%2==0 else (False,True)):
             begin=perf_counter()
             result=report.report_item_movement(*reference_args,_reference=use_reference)
@@ -373,8 +373,10 @@ def run(server, evidence=None):
             require(result==original,'100k exact rows/totals changed during paired comparison')
             (before_times if use_reference else after_times).append(elapsed)
     before_median=median(before_times); after_median=median(after_times)
-    comparison={'rows':100000,'page_size':25,'paired_samples':5,'before_ms':before_times,'after_ms':after_times,
+    comparison={'rows':100000,'page_size':25,'paired_samples':len(before_times),'before_ms':before_times,'after_ms':after_times,
                 'before_p50_ms':round(before_median,3),'after_p50_ms':round(after_median,3),
+                'before_p95_ms':round(sorted(before_times)[math.ceil(len(before_times)*.95)-1],3),
+                'after_p95_ms':round(sorted(after_times)[math.ceil(len(after_times)*.95)-1],3),
                 'improvement_pct':round((1-after_median/before_median)*100,2),
                 'scope':'same-run stored procedure vs optimized service, not HTTP or production SLA'}
     print('V191 movement paired comparison',json.dumps(comparison),flush=True)

@@ -13,7 +13,7 @@ import datetime as dt
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
-from .amounts import decimal_value, quant
+from .amounts import decimal_value, quant, positive_amount, legacy_exact_number, remaining_return_amounts, cumulative_return_cost, stock_quantity
 from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .posting_transaction import BorrowedConnection, financial_operation
 from .validators import validate_finite_number, validate_iso_date
@@ -101,6 +101,82 @@ class PartialReturnsService:
             if owns_conn:
                 active_conn.close()
         return out
+
+    def _posted_return_amounts(self, kind: str, invoice_id: int) -> Dict[int, tuple]:
+        """Sum only POSTED tax snapshots in the same financial transaction."""
+        totals = {}
+        if self.is_demo:
+            hdrs = self.store.sales_returns if kind == "SALES" else self.store.purchase_returns
+            lines = self.store.sales_return_lines if kind == "SALES" else self.store.purchase_return_lines
+            valid_ids = {int(h["return_id"]) for h in hdrs
+                         if int(h["original_invoice_id"]) == int(invoice_id) and h["status"] == "POSTED"}
+            for line in lines:
+                if int(line["return_id"]) in valid_ids:
+                    lid = int(line["original_line_id"])
+                    tax, vat = totals.get(lid, (Decimal(0), Decimal(0)))
+                    totals[lid] = (tax + decimal_value(line["line_taxable_base"]),
+                                   vat + decimal_value(line["line_vat_base"]))
+            return totals
+        prefix = "Sales" if kind == "SALES" else "Purchase"
+        with self.store.connect() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(f"""
+                    SELECT l.OriginalLineId, SUM(l.LineTaxableBase), SUM(l.LineVatBase)
+                    FROM dbo.{prefix}ReturnLines l
+                    INNER JOIN dbo.{prefix}Returns h ON h.ReturnId=l.ReturnId
+                    WHERE h.OriginalInvoiceId=? AND h.Status=N'POSTED'
+                    GROUP BY l.OriginalLineId
+                    """, (int(invoice_id),))
+                return {int(r[0]): (decimal_value(r[1]), decimal_value(r[2])) for r in cur.fetchall()}
+            finally:
+                cur.close()
+
+    def _posted_cost_map(self, kind: str, invoice_id: int) -> Dict[int, Any]:
+        """Actual posted line costs; None means a historical snapshot is unproven."""
+        totals = {}
+        if self.is_demo:
+            headers = self.store.sales_returns if kind == "SALES" else self.store.purchase_returns
+            lines = self.store.sales_return_lines if kind == "SALES" else self.store.purchase_return_lines
+            originals = {} if kind == "SALES" else {int(x["line_id"]):x for x in self.purchasing.get_purchase_invoice(invoice_id)["lines"]}
+            active_ids = {int(h["return_id"]) for h in headers if int(h["original_invoice_id"]) == invoice_id and h["status"] == "POSTED"}
+            for line in lines:
+                if int(line["return_id"]) not in active_ids:
+                    continue
+                lid = int(line["original_line_id"])
+                if kind == "SALES":
+                    value = line["line_cogs_reversed_base"]
+                else:
+                    value = line.get("line_landed_cost_base")
+                    if value is None and decimal_value(originals[lid]["allocated_landed_cost_base"]) == 0:
+                        value = 0
+                if value is None or totals.get(lid, 0) is None:
+                    totals[lid] = None
+                else:
+                    totals[lid] = totals.get(lid, Decimal(0)) + decimal_value(value)
+            return totals
+        with self.store.connect() as conn:
+            cur = conn.cursor()
+            try:
+                if kind == "SALES":
+                    cur.execute("""
+                        SELECT L.OriginalLineId,SUM(L.LineCogsReversedBase),0
+                        FROM dbo.SalesReturnLines L JOIN dbo.SalesReturns H ON H.ReturnId=L.ReturnId
+                        WHERE H.OriginalInvoiceId=? AND H.Status=N'POSTED' GROUP BY L.OriginalLineId
+                    """, (invoice_id,))
+                else:
+                    cur.execute("""
+                        SELECT L.OriginalLineId,
+                            SUM(CASE WHEN L.LineInventoryCostBase IS NOT NULL THEN L.LineInventoryCostBase-L.LineTaxableBase
+                                     WHEN O.AllocatedLandedCostBase=0 THEN 0 ELSE NULL END),
+                            SUM(CASE WHEN L.LineInventoryCostBase IS NULL AND O.AllocatedLandedCostBase<>0 THEN 1 ELSE 0 END)
+                        FROM dbo.PurchaseReturnLines L JOIN dbo.PurchaseReturns H ON H.ReturnId=L.ReturnId
+                        JOIN dbo.PurchaseInvoiceLines O ON O.LineId=L.OriginalLineId
+                        WHERE H.OriginalInvoiceId=? AND H.Status=N'POSTED' GROUP BY L.OriginalLineId
+                    """, (invoice_id,))
+                return {int(r[0]): None if r[2] else decimal_value(r[1]) for r in cur.fetchall()}
+            finally:
+                cur.close()
 
     def get_sales_return_eligibility(self, invoice_id: int) -> Dict[str, Any]:
         inv = self.sales.get_sales_invoice(invoice_id)
@@ -217,6 +293,8 @@ class PartialReturnsService:
                 "line_taxable_base" not in ln for ln in orig_line_map.values()):
             raise ValueError("لا تتوفر تفاصيل الضريبة التاريخية لجميع سطور الفاتورة؛ يلزم تدقيق المستند الأصلي قبل الإرجاع.")
         prev_ret_map = self._returned_qty_map("SALES", orig_inv_id)
+        prev_amounts = self._posted_return_amounts("SALES", orig_inv_id) if prev_ret_map else {}
+        prev_costs = self._posted_cost_map("SALES", orig_inv_id) if prev_ret_map else {}
         seen_orig_lines = set()
 
         inv_subtotal_f = quant(decimal_value(inv.get("subtotal_foreign", 0)), 4)
@@ -244,7 +322,7 @@ class PartialReturnsService:
             seen_orig_lines.add(olid)
 
             oln = orig_line_map[olid]
-            qty_d = quant(decimal_value(validate_finite_number(rl.get("quantity"), f"كمية المرتجع ({idx})", strictly_positive=True)), 4)
+            qty_d = quant(stock_quantity(rl.get("quantity")), 4)
             orig_qty_d = quant(decimal_value(oln["quantity"]), 4)
             prev_qty_d = prev_ret_map.get(olid, Decimal("0.0000"))
             rem_qty_d = quant(orig_qty_d - prev_qty_d, 4)
@@ -255,7 +333,7 @@ class PartialReturnsService:
                 )
 
             cf_d = quant(decimal_value(oln.get("conversion_factor", 1.0)), 6)
-            base_qty_d = quant(qty_d * cf_d, 4)
+            base_qty_d = quant(stock_quantity(qty_d * cf_d), 4)
             up_f = quant(decimal_value(oln["unit_price_foreign"]), 4)
             line_sub_f = quant(qty_d * up_f, 4)
 
@@ -266,12 +344,9 @@ class PartialReturnsService:
                 orig_l_vat_b = quant(decimal_value(oln.get("line_vat_base", 0)), 4)
                 orig_l_net_b = quant(orig_l_tax_b + orig_l_vat_b, 4)
                 if qty_d == rem_qty_d and prev_qty_d > Decimal("0"):
-                    # Exact remainder closure on final partial return of this line (zero rounding drift!)
-                    prev_tax_b = quant(sum((decimal_value(x["line_taxable_base"]) for x in getattr(self.store, "sales_return_lines", []) if int(x["original_line_id"]) == olid), Decimal("0")), 4) if self.is_demo else quant(orig_l_tax_b * (prev_qty_d / orig_qty_d), 4)
-                    prev_vat_b = quant(sum((decimal_value(x["line_vat_base"]) for x in getattr(self.store, "sales_return_lines", []) if int(x["original_line_id"]) == olid), Decimal("0")), 4) if self.is_demo else quant(orig_l_vat_b * (prev_qty_d / orig_qty_d), 4)
-                    line_taxable_b = quant(orig_l_tax_b - prev_tax_b, 4)
-                    line_vat_b = quant(orig_l_vat_b - prev_vat_b, 4)
-                    line_net_b = quant(line_taxable_b + line_vat_b, 4)
+                    prev_tax_b, prev_vat_b = prev_amounts[olid]
+                    line_taxable_b, line_vat_b, line_net_b = remaining_return_amounts(
+                        orig_l_tax_b, orig_l_vat_b, prev_tax_b, prev_vat_b)
                 else:
                     line_net_b = quant(orig_l_net_b * l_ratio, 4)
                     line_vat_b = quant(orig_l_vat_b * l_ratio, 4)
@@ -283,7 +358,9 @@ class PartialReturnsService:
                 line_taxable_b = quant(line_net_b - line_vat_b, 4)
 
             unit_wac_b = quant(decimal_value(oln.get("unit_wac_base", 0)), 6)
-            line_cogs_b = quant(base_qty_d * unit_wac_b, 4)
+            line_cogs_b = cumulative_return_cost(
+                oln["line_cogs_base"], orig_qty_d, prev_qty_d, qty_d,
+                prev_costs[olid] if prev_qty_d else 0)
 
             tot_sub_f += line_sub_f
             tot_taxable_b += line_taxable_b
@@ -295,15 +372,15 @@ class PartialReturnsService:
                 "original_line_id": olid,
                 "item_id": int(oln["item_id"]),
                 "unit_id": int(oln["unit_id"]),
-                "quantity": float(qty_d),
-                "conversion_factor": float(cf_d),
-                "base_quantity": float(base_qty_d),
-                "unit_price_foreign": float(up_f),
-                "line_taxable_base": float(line_taxable_b),
-                "line_vat_base": float(line_vat_b),
-                "line_total_base": float(line_net_b),
-                "unit_wac_base": float(unit_wac_b),
-                "line_cogs_reversed_base": float(line_cogs_b),
+                "quantity": legacy_exact_number(qty_d, 4),
+                "conversion_factor": legacy_exact_number(cf_d, 6),
+                "base_quantity": legacy_exact_number(base_qty_d, 4),
+                "unit_price_foreign": legacy_exact_number(up_f, 4),
+                "line_taxable_base": legacy_exact_number(line_taxable_b, 4),
+                "line_vat_base": legacy_exact_number(line_vat_b, 4),
+                "line_total_base": legacy_exact_number(line_net_b, 4),
+                "unit_wac_base": legacy_exact_number(unit_wac_b, 6),
+                "line_cogs_reversed_base": legacy_exact_number(line_cogs_b, 4),
             })
 
         tot_sub_f = quant(tot_sub_f, 4)
@@ -347,30 +424,30 @@ class PartialReturnsService:
         gl_lines = [
             {
                 "account_id": ret_acc, "cost_center_id": cc_id, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": float(tot_taxable_b), "credit_foreign": 0.0,
+                "debit_foreign": legacy_exact_number(tot_taxable_b), "credit_foreign": 0.0,
                 "line_notes": f"مردودات مبيعات للفاتورة {inv['invoice_no']} — {cus['customer_name']}",
             },
             {
-                "account_id": credit_refund_acc, "currency_id": cur_id, "exchange_rate": float(inv_rate),
-                "debit_foreign": 0.0, "credit_foreign": float(tot_net_f),
+                "account_id": credit_refund_acc, "currency_id": cur_id, "exchange_rate": legacy_exact_number(inv_rate, 6),
+                "debit_foreign": 0.0, "credit_foreign": legacy_exact_number(tot_net_f),
                 "line_notes": f"تسوية مرتجع مبيعات ({refund_type}) — {cus['customer_name']}",
             },
         ]
         if tot_vat_b > Decimal("0"):
             gl_lines.append({
                 "account_id": vat_out_acc, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": float(tot_vat_b), "credit_foreign": 0.0,
+                "debit_foreign": legacy_exact_number(tot_vat_b), "credit_foreign": 0.0,
                 "line_notes": f"عكس ضريبة مخرجات لمرتجع الفاتورة {inv['invoice_no']}",
             })
         if tot_cogs_b > Decimal("0") and inv_acc and cogs_acc:
             gl_lines.append({
                 "account_id": inv_acc, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": float(tot_cogs_b), "credit_foreign": 0.0,
+                "debit_foreign": legacy_exact_number(tot_cogs_b), "credit_foreign": 0.0,
                 "line_notes": f"إعادة المخزون السلعي لمرتجع الفاتورة {inv['invoice_no']}",
             })
             gl_lines.append({
                 "account_id": cogs_acc, "cost_center_id": cc_id, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": 0.0, "credit_foreign": float(tot_cogs_b),
+                "debit_foreign": 0.0, "credit_foreign": legacy_exact_number(tot_cogs_b),
                 "line_notes": f"عكس تكلفة البضاعة المباعة لمرتجع الفاتورة {inv['invoice_no']}",
             })
 
@@ -411,12 +488,12 @@ class PartialReturnsService:
                 "original_invoice_id": orig_inv_id, "original_invoice_no": inv["invoice_no"],
                 "customer_id": cus_id, "customer_name": cus["customer_name"],
                 "branch_id": br_id, "store_id": store_id, "currency_id": cur_id,
-                "exchange_rate": float(inv_rate), "refund_type": refund_type,
+                "exchange_rate": legacy_exact_number(inv_rate, 6), "refund_type": refund_type,
                 "cash_box_id": cash_box_id, "bank_account_id": bank_acc_id,
-                "subtotal_foreign": float(tot_sub_f), "vat_amount_foreign": float(tot_vat_f),
-                "net_total_foreign": float(tot_net_f), "taxable_base": float(tot_taxable_b),
-                "vat_amount_base": float(tot_vat_b), "net_total_base": float(tot_net_b),
-                "total_cogs_reversed_base": float(tot_cogs_b), "status": "POSTED",
+                "subtotal_foreign": legacy_exact_number(tot_sub_f), "vat_amount_foreign": legacy_exact_number(tot_vat_f),
+                "net_total_foreign": legacy_exact_number(tot_net_f), "taxable_base": legacy_exact_number(tot_taxable_b),
+                "vat_amount_base": legacy_exact_number(tot_vat_b), "net_total_base": legacy_exact_number(tot_net_b),
+                "total_cogs_reversed_base": legacy_exact_number(tot_cogs_b), "status": "POSTED",
                 "stock_trans_id": stock_trans_id, "journal_id": jv_id,
                 "reason": reason, "created_by": actor_id, "created_at": now_iso,
             }
@@ -427,7 +504,7 @@ class PartialReturnsService:
                 row = {"return_line_id": next_lid + i, "return_id": new_id, **pl}
                 s.sales_return_lines.append(row)  # type: ignore
                 ret_lines_saved.append(row)
-            self.store.write_audit_log("SalesReturns", new_id, "ADD", f"{ret_no} مرتجع مبيعات بمبلغ {float(tot_net_b):,.2f}", actor_id)
+            self.store.write_audit_log("SalesReturns", new_id, "ADD", f"{ret_no} مرتجع مبيعات بمبلغ {legacy_exact_number(tot_net_b):,.2f}", actor_id)
             return {**rec, "lines": ret_lines_saved}
 
         # Single-owner SQL transaction: one connection across stock, GL, ItemCosts, Return header/lines, AuditLog & read-back
@@ -476,9 +553,9 @@ class PartialReturnsService:
                 """,
                 (
                     ret_no, ret_date, orig_inv_id, cus_id, br_id, store_id,
-                    cur_id, float(inv_rate), refund_type, cash_box_id, bank_acc_id,
-                    float(tot_sub_f), float(tot_vat_f), float(tot_net_f),
-                    float(tot_taxable_b), float(tot_vat_b), float(tot_net_b), float(tot_cogs_b),
+                    cur_id, legacy_exact_number(inv_rate, 6), refund_type, cash_box_id, bank_acc_id,
+                    legacy_exact_number(tot_sub_f), legacy_exact_number(tot_vat_f), legacy_exact_number(tot_net_f),
+                    legacy_exact_number(tot_taxable_b), legacy_exact_number(tot_vat_b), legacy_exact_number(tot_net_b), legacy_exact_number(tot_cogs_b),
                     stock_trans_id or None, jv_id, reason, actor_id,
                 ),
             )
@@ -498,14 +575,14 @@ class PartialReturnsService:
                         pl["unit_wac_base"], pl["line_cogs_reversed_base"],
                     ),
                 )
-            self.store.write_audit_log("SalesReturns", new_id, "ADD", f"{ret_no} مرتجع مبيعات بمبلغ {float(tot_net_b):,.2f}", actor_id, conn=conn)
+            self.store.write_audit_log("SalesReturns", new_id, "ADD", f"{ret_no} مرتجع مبيعات بمبلغ {legacy_exact_number(tot_net_b):,.2f}", actor_id, conn=conn)
             result = {
                 "return_id": new_id, "return_no": ret_no, "return_date": ret_date,
                 "original_invoice_id": orig_inv_id, "original_invoice_no": inv["invoice_no"],
                 "customer_id": cus_id, "customer_name": cus["customer_name"],
-                "refund_type": refund_type, "taxable_base": float(tot_taxable_b),
-                "vat_amount_base": float(tot_vat_b), "net_total_base": float(tot_net_b),
-                "total_cogs_reversed_base": float(tot_cogs_b), "status": "POSTED",
+                "refund_type": refund_type, "taxable_base": legacy_exact_number(tot_taxable_b),
+                "vat_amount_base": legacy_exact_number(tot_vat_b), "net_total_base": legacy_exact_number(tot_net_b),
+                "total_cogs_reversed_base": legacy_exact_number(tot_cogs_b), "status": "POSTED",
                 "stock_trans_id": stock_trans_id, "journal_id": jv_id, "reason": reason,
             }
             if owns_conn:
@@ -553,6 +630,8 @@ class PartialReturnsService:
                 "line_taxable_base" not in ln for ln in orig_line_map.values()):
             raise ValueError("لا تتوفر تفاصيل الضريبة التاريخية لجميع سطور الفاتورة؛ يلزم تدقيق المستند الأصلي قبل الإرجاع.")
         prev_ret_map = self._returned_qty_map("PURCHASE", orig_inv_id)
+        prev_amounts = self._posted_return_amounts("PURCHASE", orig_inv_id) if prev_ret_map else {}
+        prev_costs = self._posted_cost_map("PURCHASE", orig_inv_id) if prev_ret_map else {}
         seen_orig_lines = set()
 
         inv_subtotal_f = quant(decimal_value(inv.get("subtotal_foreign", 0)), 4)
@@ -580,7 +659,7 @@ class PartialReturnsService:
             seen_orig_lines.add(olid)
 
             oln = orig_line_map[olid]
-            qty_d = quant(decimal_value(validate_finite_number(rl.get("quantity"), f"كمية المرتجع ({idx})", strictly_positive=True)), 4)
+            qty_d = quant(stock_quantity(rl.get("quantity")), 4)
             orig_qty_d = quant(decimal_value(oln["quantity"]), 4)
             prev_qty_d = prev_ret_map.get(olid, Decimal("0.0000"))
             rem_qty_d = quant(orig_qty_d - prev_qty_d, 4)
@@ -591,7 +670,7 @@ class PartialReturnsService:
                 )
 
             cf_d = quant(decimal_value(oln.get("conversion_factor", 1.0)), 6)
-            base_qty_d = quant(qty_d * cf_d, 4)
+            base_qty_d = quant(stock_quantity(qty_d * cf_d), 4)
             up_f = quant(decimal_value(oln["unit_price_foreign"]), 4)
             line_sub_f = quant(qty_d * up_f, 4)
             l_ratio = qty_d / orig_qty_d
@@ -603,9 +682,14 @@ class PartialReturnsService:
                 if not oln.get("is_vat_recoverable", True):
                     orig_l_tax_b += recorded_vat  # non-recoverable tax is inventory cost and supplier liability
                 orig_l_net_b = quant(orig_l_tax_b + orig_l_vat_b, 4)
-                line_net_b = quant(orig_l_net_b * l_ratio, 4)
-                line_vat_b = quant(orig_l_vat_b * l_ratio, 4)
-                line_taxable_b = quant(line_net_b - line_vat_b, 4)
+                if qty_d == rem_qty_d and prev_qty_d > Decimal("0"):
+                    prev_tax_b, prev_vat_b = prev_amounts[olid]
+                    line_taxable_b, line_vat_b, line_net_b = remaining_return_amounts(
+                        orig_l_tax_b, orig_l_vat_b, prev_tax_b, prev_vat_b)
+                else:
+                    line_net_b = quant(orig_l_net_b * l_ratio, 4)
+                    line_vat_b = quant(orig_l_vat_b * l_ratio, 4)
+                    line_taxable_b = quant(line_net_b - line_vat_b, 4)
             else:
                 ratio = line_sub_f / inv_subtotal_f
                 line_net_b = quant(inv_net_b * ratio, 4)
@@ -615,7 +699,10 @@ class PartialReturnsService:
             # Separate allocated landed cost from VAT taxable base (IAS 2):
             # Supplier Debit Note & VAT use invoice taxable base only; Inventory reversal includes allocated landed cost.
             orig_landed_b = quant(decimal_value(oln.get("allocated_landed_cost_base", 0)), 4)
-            line_landed_b = quant(orig_landed_b * l_ratio, 4)
+            prior_landed = prev_costs[olid] if prev_qty_d else 0
+            if prior_landed is None:
+                raise ValueError("تكلفة توريد مرتجع تاريخي غير موثقة؛ يلزم تدقيق المستند قبل ترحيل مرتجع جديد.")
+            line_landed_b = cumulative_return_cost(orig_landed_b, orig_qty_d, prev_qty_d, qty_d, prior_landed)
             line_inv_cost_b = quant(line_taxable_b + line_landed_b, 4)
             unit_cost_b = quant(line_inv_cost_b / base_qty_d, 6)
 
@@ -630,16 +717,16 @@ class PartialReturnsService:
                 "original_line_id": olid,
                 "item_id": int(oln["item_id"]),
                 "unit_id": int(oln["unit_id"]),
-                "quantity": float(qty_d),
-                "conversion_factor": float(cf_d),
-                "base_quantity": float(base_qty_d),
-                "unit_price_foreign": float(up_f),
-                "line_taxable_base": float(line_taxable_b),
-                "line_vat_base": float(line_vat_b),
-                "line_total_base": float(line_net_b),
-                "line_landed_cost_base": float(line_landed_b),
-                "line_inventory_cost_base": float(line_inv_cost_b),
-                "unit_cost_reversed_base": float(unit_cost_b),
+                "quantity": legacy_exact_number(qty_d, 4),
+                "conversion_factor": legacy_exact_number(cf_d, 6),
+                "base_quantity": legacy_exact_number(base_qty_d, 4),
+                "unit_price_foreign": legacy_exact_number(up_f, 4),
+                "line_taxable_base": legacy_exact_number(line_taxable_b, 4),
+                "line_vat_base": legacy_exact_number(line_vat_b, 4),
+                "line_total_base": legacy_exact_number(line_net_b, 4),
+                "line_landed_cost_base": legacy_exact_number(line_landed_b, 4),
+                "line_inventory_cost_base": legacy_exact_number(line_inv_cost_b, 4),
+                "unit_cost_reversed_base": legacy_exact_number(unit_cost_b, 6),
             })
 
         tot_sub_f = quant(tot_sub_f, 4)
@@ -680,13 +767,13 @@ class PartialReturnsService:
 
         gl_lines = [
             {
-                "account_id": debit_refund_acc, "currency_id": cur_id, "exchange_rate": float(inv_rate),
-                "debit_foreign": float(tot_net_f), "credit_foreign": 0.0,
+                "account_id": debit_refund_acc, "currency_id": cur_id, "exchange_rate": legacy_exact_number(inv_rate, 6),
+                "debit_foreign": legacy_exact_number(tot_net_f), "credit_foreign": 0.0,
                 "line_notes": f"إشعار مدين / تسوية مرتجع مشتريات ({refund_type}) — {sup['supplier_name']}",
             },
             {
                 "account_id": inv_acc, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": 0.0, "credit_foreign": float(tot_inv_cost_b),
+                "debit_foreign": 0.0, "credit_foreign": legacy_exact_number(tot_inv_cost_b),
                 "line_notes": f"تخفيض المخزون لمرتجع مشتريات الفاتورة {inv['invoice_no']}",
             },
         ]
@@ -695,13 +782,13 @@ class PartialReturnsService:
                 raise ValueError("حساب تكلفة البضاعة المباعة (COGS) غير مهيأ لتسوية فرق تكلفة التوريد في المرتجع.")
             gl_lines.append({
                 "account_id": cogs_acc, "cost_center_id": cc_id, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": float(tot_landed_b), "credit_foreign": 0.0,
+                "debit_foreign": legacy_exact_number(tot_landed_b), "credit_foreign": 0.0,
                 "line_notes": f"فرق تكلفة توريد غير مستردة لمرتجع الفاتورة {inv['invoice_no']}",
             })
         if tot_vat_b > Decimal("0"):
             gl_lines.append({
                 "account_id": vat_in_acc, "currency_id": base_cur_id, "exchange_rate": 1.0,
-                "debit_foreign": 0.0, "credit_foreign": float(tot_vat_b),
+                "debit_foreign": 0.0, "credit_foreign": legacy_exact_number(tot_vat_b),
                 "line_notes": f"عكس ضريبة مدخلات لمرتجع الفاتورة {inv['invoice_no']}",
             })
 
@@ -742,13 +829,13 @@ class PartialReturnsService:
                 "original_invoice_id": orig_inv_id, "original_invoice_no": inv["invoice_no"],
                 "supplier_id": sup_id, "supplier_name": sup["supplier_name"],
                 "branch_id": br_id, "store_id": store_id, "currency_id": cur_id,
-                "exchange_rate": float(inv_rate), "refund_type": refund_type,
+                "exchange_rate": legacy_exact_number(inv_rate, 6), "refund_type": refund_type,
                 "cash_box_id": cash_box_id, "bank_account_id": bank_acc_id,
-                "subtotal_foreign": float(tot_sub_f), "vat_amount_foreign": float(tot_vat_f),
-                "net_total_foreign": float(tot_net_f), "taxable_base": float(tot_taxable_b),
-                "vat_amount_base": float(tot_vat_b), "net_total_base": float(tot_net_b),
-                "landed_cost_reversed_base": float(tot_landed_b),
-                "inventory_cost_reversed_base": float(tot_inv_cost_b),
+                "subtotal_foreign": legacy_exact_number(tot_sub_f), "vat_amount_foreign": legacy_exact_number(tot_vat_f),
+                "net_total_foreign": legacy_exact_number(tot_net_f), "taxable_base": legacy_exact_number(tot_taxable_b),
+                "vat_amount_base": legacy_exact_number(tot_vat_b), "net_total_base": legacy_exact_number(tot_net_b),
+                "landed_cost_reversed_base": legacy_exact_number(tot_landed_b),
+                "inventory_cost_reversed_base": legacy_exact_number(tot_inv_cost_b),
                 "status": "POSTED", "stock_trans_id": stock_trans_id, "journal_id": jv_id,
                 "reason": reason, "created_by": actor_id, "created_at": now_iso,
             }
@@ -759,7 +846,7 @@ class PartialReturnsService:
                 row = {"return_line_id": next_lid + i, "return_id": new_id, **pl}
                 s.purchase_return_lines.append(row)  # type: ignore
                 ret_lines_saved.append(row)
-            self.store.write_audit_log("PurchaseReturns", new_id, "ADD", f"{ret_no} مرتجع مشتريات بمبلغ {float(tot_net_b):,.2f}", actor_id)
+            self.store.write_audit_log("PurchaseReturns", new_id, "ADD", f"{ret_no} مرتجع مشتريات بمبلغ {legacy_exact_number(tot_net_b):,.2f}", actor_id)
             return {**rec, "lines": ret_lines_saved}
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
@@ -806,9 +893,9 @@ class PartialReturnsService:
                 """,
                 (
                     ret_no, ret_date, orig_inv_id, sup_id, br_id, store_id,
-                    cur_id, float(inv_rate), refund_type, cash_box_id, bank_acc_id,
-                    float(tot_sub_f), float(tot_vat_f), float(tot_net_f),
-                    float(tot_taxable_b), float(tot_vat_b), float(tot_net_b),
+                    cur_id, legacy_exact_number(inv_rate, 6), refund_type, cash_box_id, bank_acc_id,
+                    legacy_exact_number(tot_sub_f), legacy_exact_number(tot_vat_f), legacy_exact_number(tot_net_f),
+                    legacy_exact_number(tot_taxable_b), legacy_exact_number(tot_vat_b), legacy_exact_number(tot_net_b),
                     stock_trans_id or None, jv_id, reason, actor_id,
                 ),
             )
@@ -818,25 +905,25 @@ class PartialReturnsService:
                     """
                     INSERT INTO dbo.PurchaseReturnLines
                         (ReturnId, OriginalLineId, ItemId, UnitId, Quantity, ConversionFactor, BaseQuantity,
-                         UnitPriceForeign, LineTaxableBase, LineVatBase, LineTotalBase, UnitCostReversedBase)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                         UnitPriceForeign, LineTaxableBase, LineVatBase, LineTotalBase, UnitCostReversedBase, LineInventoryCostBase)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                     """,
                     (
                         new_id, pl["original_line_id"], pl["item_id"], pl["unit_id"], pl["quantity"],
                         pl["conversion_factor"], pl["base_quantity"], pl["unit_price_foreign"],
                         pl["line_taxable_base"], pl["line_vat_base"], pl["line_total_base"],
-                        pl["unit_cost_reversed_base"],
+                        pl["unit_cost_reversed_base"], quant(pl["line_inventory_cost_base"]),
                     ),
                 )
-            self.store.write_audit_log("PurchaseReturns", new_id, "ADD", f"{ret_no} مرتجع مشتريات بمبلغ {float(tot_net_b):,.2f}", actor_id, conn=conn)
+            self.store.write_audit_log("PurchaseReturns", new_id, "ADD", f"{ret_no} مرتجع مشتريات بمبلغ {legacy_exact_number(tot_net_b):,.2f}", actor_id, conn=conn)
             result = {
                 "return_id": new_id, "return_no": ret_no, "return_date": ret_date,
                 "original_invoice_id": orig_inv_id, "original_invoice_no": inv["invoice_no"],
                 "supplier_id": sup_id, "supplier_name": sup["supplier_name"],
-                "refund_type": refund_type, "taxable_base": float(tot_taxable_b),
-                "vat_amount_base": float(tot_vat_b), "net_total_base": float(tot_net_b),
-                "landed_cost_reversed_base": float(tot_landed_b),
-                "inventory_cost_reversed_base": float(tot_inv_cost_b),
+                "refund_type": refund_type, "taxable_base": legacy_exact_number(tot_taxable_b),
+                "vat_amount_base": legacy_exact_number(tot_vat_b), "net_total_base": legacy_exact_number(tot_net_b),
+                "landed_cost_reversed_base": legacy_exact_number(tot_landed_b),
+                "inventory_cost_reversed_base": legacy_exact_number(tot_inv_cost_b),
                 "status": "POSTED", "stock_trans_id": stock_trans_id, "journal_id": jv_id, "reason": reason,
             }
             if owns_conn:
@@ -1085,7 +1172,12 @@ class PartialReturnsService:
             rev_jv_id = int(rev_jv["journal_id"])
             for l in rlines:
                 cur_c = self.purchasing.get_item_cost(int(l["item_id"]))
-                inv_cost_restore = float(l.get("line_inventory_cost_base", l["line_taxable_base"]))
+                inv_cost_restore = legacy_exact_number(l["line_inventory_cost_base"]) if l.get("line_inventory_cost_base") is not None else None
+                if inv_cost_restore is None:
+                    original = next(x for x in self.purchasing.get_purchase_invoice(ret["original_invoice_id"])["lines"] if x["line_id"] == l["original_line_id"])
+                    if decimal_value(original["allocated_landed_cost_base"]) != 0:
+                        raise ValueError("تكلفة مرتجع تاريخي غير موثقة؛ يلزم التدقيق قبل العكس.")
+                    inv_cost_restore = legacy_exact_number(l["line_taxable_base"])
                 self.purchasing._update_item_wac(
                     int(l["item_id"]), float(l["base_quantity"]), inv_cost_restore,
                     cur_c.get("last_purchase_cost_base", float(l["unit_cost_reversed_base"])),
@@ -1114,10 +1206,16 @@ class PartialReturnsService:
             if rdate < str(r[1]):
                 raise ValueError("تاريخ عكس المرتجع لا يمكن أن يسبق تاريخ المرتجع الأصلي.")
             cur.execute(
-                "SELECT ItemId, UnitId, Quantity, BaseQuantity, UnitCostReversedBase, LineTaxableBase FROM dbo.PurchaseReturnLines WHERE ReturnId=?;",
+                """SELECT L.ItemId,L.UnitId,L.Quantity,L.BaseQuantity,L.UnitCostReversedBase,L.LineTaxableBase,
+                          CASE WHEN L.LineInventoryCostBase IS NOT NULL THEN L.LineInventoryCostBase
+                               WHEN O.AllocatedLandedCostBase=0 THEN L.LineTaxableBase ELSE NULL END
+                   FROM dbo.PurchaseReturnLines L JOIN dbo.PurchaseInvoiceLines O ON O.LineId=L.OriginalLineId
+                   WHERE L.ReturnId=?;""",
                 (int(return_id),),
             )
             rlines = cur.fetchall()
+            if not rlines or any(l[6] is None for l in rlines):
+                raise ValueError("تكلفة مرتجع تاريخي غير موثقة؛ يلزم التدقيق قبل العكس.")
             st_res = self.ops.save_transaction(
                 {
                     "trans_type": "IN", "trans_date": rdate, "to_store_id": int(r[2]),
@@ -1134,7 +1232,7 @@ class PartialReturnsService:
             rev_jv_id = int(rev_jv["journal_id"])
             for l in rlines:
                 cur_c = self.purchasing.get_item_cost(int(l[0]), conn=conn, for_update=True)
-                inv_cost_restore = float(quant(decimal_value(l[3]) * decimal_value(l[4]), 4)) if float(l[4]) > 0 else float(l[5])
+                inv_cost_restore = legacy_exact_number(l[6])
                 self.purchasing._update_item_wac(
                     int(l[0]), float(l[3]), inv_cost_restore,
                     cur_c.get("last_purchase_cost_base", float(l[4])),

@@ -4,8 +4,11 @@ from __future__ import annotations
 from typing import Callable, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from .amounts import legacy_input_number
+
+from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission
 from .posting_transaction import PostingConflict
 from .policies_store import PolicyDisabledError
@@ -37,8 +40,18 @@ class VoucherAllocationPayload(BaseModel):
     invoice_id: int
     allocated_foreign: float
 
+    @field_validator("allocated_foreign", mode="before")
+    @classmethod
+    def preserve_numeric_input(cls, value):
+        return legacy_input_number(value)
+
 
 class VoucherCreatePayload(BaseModel):
+    @field_validator("exchange_rate", "amount_foreign", mode="before")
+    @classmethod
+    def preserve_numeric_input(cls, value):
+        return None if value is None else legacy_input_number(value)
+
     party_id: Optional[int] = None
     request_id: Optional[str] = Field(None, max_length=36)
     voucher_type: str
@@ -93,7 +106,7 @@ def build_treasury_router(
     get_current_session: Callable,
     policies_svc=None,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/treasury", tags=["treasury"])
+    router = APIRouter(prefix="/api/treasury", tags=["treasury"], route_class=DecimalJSONRoute)
 
     @router.get("/summary")
     def api_treasury_summary(session=Depends(get_current_session)):

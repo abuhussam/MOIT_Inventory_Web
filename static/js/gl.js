@@ -274,8 +274,10 @@
         const fd = new FormData(form);
         const rows = Array.from(form.querySelectorAll('#glLinesTbody tr'));
         const lines = [];
-        let totDrBase = 0;
-        let totCrBase = 0;
+        let totDrBase = 0n;
+        let totCrBase = 0n;
+        const scaled = (n, p) => { const [a,b=''] = String(n).split('.'); return BigInt(a + b.padEnd(p,'0')); };
+        const baseAmount = (amount, rate) => (scaled(amount,4) * scaled(rate,6) + 500000n) / 1000000n;
         for (let idx = 0; idx < rows.length; idx += 1) {
           const tr = rows[idx];
           const accSel = tr.querySelector('.gl-ln-acc');
@@ -283,9 +285,12 @@
           const aid = Number(accSel.value || 0);
           const ccVal = ccSel.value;
           const cid = Number(tr.querySelector('.gl-ln-cur').value || baseCur.currency_id);
-          const rate = Number(tr.querySelector('.gl-ln-rate').value || 1);
-          const dr = Number(tr.querySelector('.gl-ln-dr').value || 0);
-          const cr = Number(tr.querySelector('.gl-ln-cr').value || 0);
+          const rateInput = tr.querySelector('.gl-ln-rate');
+          const drInput = tr.querySelector('.gl-ln-dr');
+          const crInput = tr.querySelector('.gl-ln-cr');
+          const rate = rateInput.value.trim() === '' ? 1 : window.ErpInputPro.requireFinancialDecimal(rateInput, 6, 0.000001, 'سعر الصرف');
+          const dr = drInput.value.trim() === '' ? 0 : window.ErpInputPro.requireFinancialDecimal(drInput, 4, 0, 'المدين');
+          const cr = crInput.value.trim() === '' ? 0 : window.ErpInputPro.requireFinancialDecimal(crInput, 4, 0, 'الدائن');
           const notes = tr.querySelector('.gl-ln-notes').value.trim();
           if (!aid && dr === 0 && cr === 0) continue;
           if (!aid) {
@@ -298,8 +303,9 @@
             if (window.ErpInputPro) window.ErpInputPro.setFieldError(ccSel, msg);
             throw new Error(msg);
           }
-          totDrBase += dr * rate;
-          totCrBase += cr * rate;
+          const effectiveRate = cid === baseCur.currency_id ? 1 : rate;
+          totDrBase += baseAmount(dr,effectiveRate);
+          totCrBase += baseAmount(cr,effectiveRate);
           lines.push({
             account_id: aid,
             cost_center_id: ccVal ? Number(ccVal) : null,
@@ -313,8 +319,10 @@
         if (lines.length < 2) {
           throw new Error('يجب إدخال سطرين على الأقل (طرف مدين وطرف دائن).');
         }
-        if (Math.abs(totDrBase - totCrBase) > 0.0001) {
-          throw new Error(`لا يمكن ترحيل قيد غير متوازن — الفرق الحالي (${fmtNum(Math.abs(totDrBase - totCrBase))}).`);
+        if (totDrBase !== totCrBase) {
+          const diff = totDrBase > totCrBase ? totDrBase - totCrBase : totCrBase - totDrBase;
+          const text = diff.toString().padStart(5,'0');
+          throw new Error(`لا يمكن ترحيل قيد غير متوازن — الفرق الحالي (${text.slice(0,-4)}.${text.slice(-4)}).`);
         }
         const resp = await apiFetch('/api/gl/journals', {
           method: 'POST',
