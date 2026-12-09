@@ -333,7 +333,7 @@ class BusinessCycle:
         import os
         from unittest.mock import patch
         self.policies(mod_pos=True)
-        with patch.dict(os.environ,{"MOIT_POS_WORKSPACE_PILOT":"1"}):
+        with patch.dict(os.environ,{"MOIT_POS_WORKSPACE_PILOT":"1","MOIT_POS_MIXED_PILOT":"1"}):
             sid=str(uuid4()); did=str(uuid4()); cid=str(uuid4())
             opening=str(self.expected[cash])
             scope=dict(shift_id=sid,branch_id=self.branch,store_id=self.s1,
@@ -357,6 +357,51 @@ class BusinessCycle:
             posted=self.post(dpath+'/post',claim_id=cid)['invoice']
             self.ev.equal('draft post retry same invoice',self.post(dpath+'/post',claim_id=cid)['invoice']['invoice_id'],posted['invoice_id'])
             self.invoice('sales',body,'cash POS',[(cash,750),(rev,-750),(cogs,550),(inv,-550)],750,550,posted=posted)
+            mixed=self.invoice_body('sales',self.i1,2,150,'MIXED',is_pos=True,
+                cash_received='120.0000',payments=[
+                    {'method':'CASH','target_id':self.box['cash_box_id'],'amount':'100.0000'},
+                    {'method':'BANK','target_id':self.bank['bank_account_id'],'amount':'100.0000'},
+                    {'method':'CREDIT','target_id':self.cus['customer_id'],'amount':'100.0000'}])
+            bad=dict(mixed,request_id=str(uuid4()),payments=[dict(mixed['payments'][0],amount='99.9999'),*mixed['payments'][1:]])
+            self.call('POST',spath+'/sales',status=400,json=bad)
+            self.check('mixed allocation mismatch leaves GL unchanged')
+            mi=self.post(spath+'/sales',**mixed)['invoice']
+            self.invoice('sales',mixed,'mixed cash bank credit sale',[(cash,100),(bank,100),(ar,100),(rev,-300),(cogs,220),(inv,-220)],300,220,posted=mi)
+            self.ev.amount('mixed initial paid',mi['initial_paid_base'],200)
+            self.ev.amount('mixed paid',mi['paid_amount_base'],200)
+            self.ev.equal('mixed retry same invoice',self.post(spath+'/sales',**mixed)['invoice']['invoice_id'],mi['invoice_id'])
+            self.check('mixed retry unchanged')
+            report=self.get(spath+'/report')
+            for k,v in [('cash_sales_gross',850),('bank_sales_gross',100),('credit_sales_gross',100),('gross_posted_sales',1050)]:self.ev.amount('shift '+k,report[k],v)
+            self.ev.equal('shift posted count',report['posted_count'],2)
+            def check_mixed_open(expected,age_expected):
+                rows=self.get('/api/treasury/open-invoices',voucher_type='RECEIPT',counter_account_id=ar,currency_id=self.base)['items']
+                row=next((r for r in rows if r['invoice_id']==mi['invoice_id']),None)
+                self.ev.amount('mixed open balance',row['remaining_foreign'] if row else 0,expected)
+                age=self.get('/api/fin-reports/aging',party_type='CUSTOMERS',as_of_date=self.today)
+                self.ev.amount('mixed aging total',next(r['total'] for r in age['rows'] if r['party_id']==self.cus['customer_id']),age_expected)
+            check_mixed_open(100,2600)
+            retbody=dict(original_invoice_id=mi['invoice_id'],return_date=self.today,refund_type='CREDIT_NOTE',reason='mixed UAT return',
+                         lines=[dict(original_line_id=mi['lines'][0]['line_id'],quantity=1)])
+            self.call('POST','/api/returns/sales',status=400,json=retbody)
+            self.check('mixed refund above credit leg rejected')
+            retbody['lines'][0]['quantity']=0.5
+            mr=self.item('/api/returns/sales',**retbody)
+            self.check('mixed credit-note return',[(ret,75),(ar,-75),(inv,55),(cogs,-55)])
+            check_mixed_open(25,2525)
+            receipt=self.voucher('mixed remaining credit settlement','RECEIPT',ar,25,[(cash,25),(ar,-25)],mi)
+            check_mixed_open(0,2500)
+            cancel_path=f"/api/sales/invoices/{mi['invoice_id']}/cancel"
+            self.call('POST',cancel_path,status=400,json={'cancel_date':self.today,'reason':'must reverse settlements'})
+            self.post(f"/api/treasury/vouchers/{receipt['voucher_id']}/cancel",cancel_date=self.today,reason='UAT reverse receipt')
+            self.check('mixed settlement reversed',[(cash,-25),(ar,25)])
+            self.post(f"/api/returns/sales/{mr['return_id']}/reverse",reversal_date=self.today,reason='UAT reverse return')
+            self.check('mixed return reversed',[(ret,-75),(ar,75),(inv,-55),(cogs,55)])
+            self.post(cancel_path,cancel_date=self.today,reason='UAT cancel mixed')
+            self.check('mixed exact cancellation',[(cash,-100),(bank,-100),(ar,-100),(rev,300),(cogs,-220),(inv,220)])
+            report=self.get(spath+'/report')
+            self.ev.equal('shift cancelled count',report['cancelled_count'],1)
+            self.ev.amount('shift posted gross after cancellation',report['gross_posted_sales'],750)
             self.ev.amount('shift exact expected cash',self.get(spath+'/close-preview')['expected_cash'],self.expected[cash])
             counted=str(self.expected[cash]-dec('0.0001'))
             self.call('POST',spath+'/close',status=400,json=dict(close_request,counted=counted))
@@ -364,6 +409,7 @@ class BusinessCycle:
             closed=self.post(spath+'/close',**closing)['shift']
             self.ev.amount('shift exact shortage',closed['difference'],'-0.0001')
             self.ev.equal('shift close replay',self.post(spath+'/close',**closing)['shift'],closed)
+            self.ev.amount('shift report immutable closing shortage',self.get(spath+'/report')['shift']['difference'],'-0.0001')
             self.call('POST',spath+'/sales',status=409,json=dict(body,request_id=str(uuid4())))
             self.check('shift closing preserves ledger without automatic adjustment')
 
