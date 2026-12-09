@@ -452,6 +452,70 @@ def run(server, evidence=None):
         evidence_path.write_text(json.dumps(saved,indent=2),encoding='utf-8')
 
 
+    # C02: actual bounded POS HTTP lookup against 100,000 synthetic items.
+    # Isolated DB only, same server and fixture, exact expected identities.
+    import math
+    from time import perf_counter
+    from statistics import median
+    prefix="POSUAT"+uuid4().hex[:8]
+    with state.store._connect() as db:
+        cur=db.cursor()
+        cur.execute(""";WITH n AS (
+           SELECT TOP (100000) ROW_NUMBER() OVER(ORDER BY (SELECT NULL)) AS v
+           FROM sys.all_objects a CROSS JOIN sys.all_objects b CROSS JOIN sys.all_objects c)
+           INSERT dbo.Items(ItemCode,ItemName,CategoryId,UnitId,IsActive)
+           SELECT ?+RIGHT('000000'+CONVERT(varchar(6),v),6),
+                  N'صنف اختبار '+?+N' '+RIGHT('000000'+CONVERT(varchar(6),v),6),?,?,1 FROM n""",
+                    (prefix,prefix,category,uid))
+        db.commit()
+        count=cur.execute("SELECT COUNT_BIG(*) FROM dbo.Items WHERE ItemCode LIKE ?",(prefix+"%",)).fetchone()[0]
+        require(count==100000,'C02 exact fixture size')
+        index=cur.execute("SELECT COUNT(*) FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.Items') AND name=N'IX_Items_PosActiveName' AND is_disabled=0").fetchone()[0]
+        require(index==1,'C02 index enabled')
+    samples=[]
+    with TestClient(app) as lookup_client:
+        require(lookup_client.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'C02 login')
+        def lookup(q,contains=False):
+            t=perf_counter()
+            resp=lookup_client.get('/api/sales/pos-search',params={'search':q,'contains':str(contains).lower(),'limit':40})
+            elapsed=(perf_counter()-t)*1000
+            require(resp.status_code==200,'C02 HTTP '+str(resp.status_code))
+            rows=resp.json()['items']
+            require(len(rows)<=40,'C02 bounded response')
+            return rows,elapsed,len(resp.content)
+        for code in (1,100000,50000):
+            rows,_,_=lookup(prefix+str(code).zfill(6))
+            require(len(rows)==1 and rows[0]['item_code']==prefix+str(code).zfill(6),'C02 warmup exact identity')
+        for i in range(30):
+            code=1+(i*3571)%100000
+            expected=prefix+str(code).zfill(6)
+            q=expected if i%2==0 else "صنف اختبار "+prefix+" "+str(code).zfill(6)
+            rows,elapsed,size=lookup(q)
+            require(len(rows)==1 and rows[0]['item_code']==expected,'C02 exact code/name search')
+            samples.append({"ms":elapsed,"bytes":size,"mode":"CODE" if i%2==0 else "NAME"})
+        rows,_,_=lookup(prefix)
+        require(len(rows)==40,'C02 common-prefix bounded results')
+        rows,_,_=lookup(prefix+"NO_MATCH")
+        require(not rows,'C02 missing result')
+        rows,_,_=lookup(prefix+"%")
+        require(not rows,'C02 wildcard literal')
+        rows,contains_ms,_=lookup(prefix+" 100000",True)
+        require(len(rows)==1 and rows[0]['item_code']==prefix+"100000",'C02 substring fallback')
+    times=sorted(x["ms"] for x in samples)
+    lookup_evidence={"fixture_items":int(count),"samples":samples,"p50_ms":median(times),
+        "p95_ms":times[math.ceil(len(times)*.95)-1],"max_ms":max(times),
+        "contains_sample_ms":contains_ms,"index_present":True,
+        "scope":"isolated SQL HTTP TestClient warm, sequential indexed prefix requests",
+        "threshold_p95_ms":500}
+    print("C02 POS lookup",json.dumps(lookup_evidence),flush=True)
+    if evidence:
+        saved=json.loads(Path(evidence).read_text(encoding='utf-8'))
+        saved["pos_search_100k"]=lookup_evidence
+        Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
+    require(lookup_evidence["p95_ms"]<=500,"C02 POS 100k prefix P95 exceeds 500ms")
+    print("PASS C02 100k bounded indexed POS search",flush=True)
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--server",required=True,help="Isolated SQL Server instance using Windows authentication")
