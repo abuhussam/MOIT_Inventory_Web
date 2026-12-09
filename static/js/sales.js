@@ -868,6 +868,35 @@
   // ==========================================================
   // 3. QUICK POS (شاشة البيع السريع — كاشير اختياري)
   // ==========================================================
+  // FIFO accepts every Enter event independently. No debounce on actual scans.
+  function createPosScanQueue(process, changed, failed, limit = 256) {
+    const queue = [];
+    let running = false;
+    let current = 0;
+    const pending = () => queue.length + current;
+    async function drain() {
+      if (running) return;
+      running = true;
+      try {
+        while (queue.length) {
+          const event = queue.shift();
+          current = 1;
+          changed(pending());
+          try { await process(event); }
+          catch (error) { failed(error, event); }
+          finally { current = 0; changed(pending()); }
+        }
+      } finally { running = false; }
+    }
+    return { pending, enqueue(event) {
+      if (pending() >= limit) return false;
+      queue.push(event);
+      changed(pending());
+      void drain();
+      return true;
+    }};
+  }
+
   async function renderQuickPOS(item, container, ctx) {
     const { apiFetch, escapeHtml, actorId } = ctx;
     const [cusRes, stRes, itRes, unRes] = await Promise.all([
@@ -883,6 +912,10 @@
     let cart = [];
     let confirmedPosInvoiceId = null;
     let filterText = '';
+    const viewToken = {};
+    container._moitPosView = viewToken;
+    const isCurrent = () => container.isConnected && container._moitPosView === viewToken &&
+      !!container.querySelector('#posSearch');
 
     let requestId = window.newPostingId();
     let paying = false;
@@ -912,7 +945,7 @@
     async function lookup(text) {
       return (await apiFetch(`/api/master/items?search=${encodeURIComponent(text)}&page=1&page_size=40&include_inactive=false`)).items || [];
     }
-    async function addItem(it) {
+    async function addItem(it, deferRender = false, stillCurrent = () => true) {
       if (paying || outcomeUnknown) return;
       if (container.querySelector('.pos-c-qty:invalid, .pos-c-pr:invalid')) throw Error('صحح المدخلات الحالية أولاً.');
       const uid = it.default_unit_id || it.unit_id || it.base_unit_id || defaultUnitId;
@@ -920,13 +953,15 @@
       if (price.source === 'MANUAL' || price.sale_price_base == null || !Number.isFinite(Number(price.sale_price_base))) {
         throw new Error('السعر غير متوفر. أدخل سعر الصنف في شاشة التسعير أولاً.');
       }
-      if (paying || outcomeUnknown) return;
+      if (paying || outcomeUnknown || !stillCurrent()) return;
       const existing = cart.find(c => c.item_id === it.item_id && c.unit_id === uid);
       if (existing) existing.qty += 1;
       else cart.push({item_id:it.item_id, item_name:it.item_name, unit_id:uid, qty:1, price:Number(price.sale_price_base)});
-      filterText = '';
-      renderPos();
-      container.querySelector('#posSearch')?.focus();
+      if (!deferRender) {
+        filterText = '';
+        renderPos();
+        container.querySelector('#posSearch')?.focus();
+      }
     }
     function applyConfirmedInvoice(inv) {
       if (!inv || inv.status !== 'POSTED' || !inv.invoice_id || !inv.invoice_no) return false;
@@ -952,9 +987,32 @@
         if (container.isConnected && container.querySelector('#posSearch')) renderPos();
       }
     }
+    const scanQueue = createPosScanQueue(async event => {
+      if (!isCurrent() || paying || outcomeUnknown) throw Error('انتهت جلسة الإدخال الحالية.');
+      const exact = event.item || (await apiFetch(`/api/sales/pos-item/${encodeURIComponent(event.code)}`)).item;
+      if (!isCurrent()) throw Error('انتهت جلسة الإدخال الحالية.');
+      await addItem(exact, true, isCurrent);
+    }, count => {
+      if (!isCurrent()) return;
+      container.dataset.posDirty = (cart.length || count) ? '1' : '0';
+      const status = container.querySelector('#posScanStatus');
+      if (status) status.textContent = count ? 'قيد معالجة المسحات: ' + count : 'اكتملت معالجة المسحات';
+      container.querySelectorAll('#posPayCash, #posPayBank, #posClear, #posStore, #posCus, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => {
+        el.disabled = !!count || paying || outcomeUnknown;
+      });
+      if (!count) {
+        const search = container.querySelector('#posSearch');
+        const focused = document.activeElement === search;
+        filterText = search?.value || '';
+        renderPos();
+        if (focused) container.querySelector('#posSearch')?.focus();
+      }
+    }, (err,event) => {
+      if (isCurrent()) toast((event.code ? event.code + ': ' : '') + arErr(err,'تعذر إضافة الصنف.'),'error');
+    });
     let unbindPosShortcuts = null;
     function renderPos() {
-      container.dataset.posDirty = cart.length ? '1' : '0';
+      container.dataset.posDirty = (cart.length || scanQueue.pending()) ? '1' : '0';
       if (unbindPosShortcuts) { unbindPosShortcuts(); unbindPosShortcuts = null; }
       const prevStore = container.querySelector('#posStore')?.value;
       const prevCustomer = container.querySelector('#posCus')?.value;
@@ -970,6 +1028,7 @@
             <div class="toolbar" style="margin-bottom:12px;">
               <input id="posSearch" class="input" style="flex:1;" placeholder="ابحث بالصنف أو امسح الباركود ثم اضغط Enter..." value="${escapeHtml(filterText)}">
             </div>
+            <div id="posScanStatus" role="status" aria-live="polite" style="font-size:12px;color:var(--muted);margin-bottom:8px;"></div>
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;max-height:540px;overflow-y:auto;">
               ${filtered.slice(0, 40).map((it) => `
                 <button type="button" class="panel pos-item-card" data-id="${it.item_id}" style="padding:12px;text-align:right;cursor:pointer;border:1px solid rgba(45,212,191,0.22);border-radius:12px;background:rgba(45,212,191,0.05);color:inherit;">
@@ -1024,7 +1083,7 @@
         timer = setTimeout(async () => {
           try {
             const rows = await lookup(filterText);
-            if (seq !== searchSequence || view !== renderVersion || !posSearchEl.isConnected) return;
+            if (seq !== searchSequence || view !== renderVersion || !posSearchEl.isConnected || scanQueue.pending()) return;
             if (container.querySelector('.pos-c-qty:invalid, .pos-c-pr:invalid')) return;
             itemsList = rows;
             const focused = document.activeElement === posSearchEl;
@@ -1034,18 +1093,21 @@
         }, 180);
       });
       posSearchEl.addEventListener('keydown', async (e) => {
-        if (e.key !== 'Enter') return;
+        if (e.key !== 'Enter' || e.isComposing) return;
         e.preventDefault();
+        if (paying || outcomeUnknown || e.repeat) return;
         clearTimeout(timer);
         ++searchSequence;
         const q = posSearchEl.value.trim();
         if (!q) return;
-        try {
-          // Search pages are not a proof of uniqueness. Use the authoritative
-          // exact lookup for every scan, including leading-zero codes.
-          const exact = (await apiFetch(`/api/sales/pos-item/${encodeURIComponent(q)}`)).item;
-          await addItem(exact);
-        } catch (err) { toast(arErr(err,'تعذر إضافة الصنف.'), 'error'); }
+        if (!scanQueue.pending() && !validateCart()) return;
+        // Clear synchronously before the scanner emits its next code.
+        posSearchEl.value = '';
+        filterText = '';
+        if (!scanQueue.enqueue({code:q})) {
+          posSearchEl.value = q;
+          toast('طابور المسح ممتلئ — أعد قراءة هذا الكود بعد انتهاء المعالجة.','error');
+        }
       });
       if (window.ErpInputPro) {
         unbindPosShortcuts = window.ErpInputPro.bindShortcuts(container, {
@@ -1056,7 +1118,8 @@
         card.addEventListener('click', async () => {
           const it = itemsList.find((x) => x.item_id === Number(card.dataset.id));
           if (!it) return;
-          try { await addItem(it); } catch (err) { toast(arErr(err, 'تعذر جلب سعر الصنف.'), 'error'); }
+          if (paying || outcomeUnknown || (!scanQueue.pending() && !validateCart())) return;
+          if (!scanQueue.enqueue({item:it})) toast('طابور المسح ممتلئ — أعد المحاولة.','error');
         });
       });
       function validateCartInput(inp, apply = false) {
@@ -1099,7 +1162,7 @@
         });
       });
       container.querySelectorAll('.pos-c-rm').forEach(b => b.addEventListener('click', () => {
-        if (paying || outcomeUnknown || !validateCart()) return;
+        if (paying || outcomeUnknown || scanQueue.pending() || !validateCart()) return;
         cart.splice(Number(b.dataset.idx), 1); renderPos();
       }));
       const posPrBtn = container.querySelector('#posPrint80Btn');
@@ -1127,10 +1190,10 @@
         });
       }
       container.querySelector('#posClear').addEventListener('click', async () => {
-        if (paying || outcomeUnknown || !cart.length || typeof window.openGlassConfirmModal !== 'function') return;
+        if (paying || outcomeUnknown || scanQueue.pending() || !cart.length || typeof window.openGlassConfirmModal !== 'function') return;
         const version = renderVersion;
         if (await window.openGlassConfirmModal('هل تريد تفريغ سلة البيع غير المحفوظة؟', 'تفريغ السلة') !== true) return;
-        if (paying || outcomeUnknown || !container.isConnected || version !== renderVersion) return;
+        if (paying || outcomeUnknown || scanQueue.pending() || !isCurrent() || version !== renderVersion) return;
         cart = []; renderPos();
       });
 
@@ -1144,6 +1207,7 @@
       }
       const checkout = async (payType) => {
         if (paying || outcomeUnknown) return;
+        if (scanQueue.pending()) { toast('انتظر اكتمال المسحات قبل الدفع.','error'); return; }
         if (!pendingStorageReady) { toast('تعذر تأمين سجل طلب البيع؛ لا يمكن بدء الدفع.', 'error'); return; }
         if (!cart.length) { toast('السلة فارغة — أضف صنفاً أولاً.', 'error'); return; }
         if (!validateCart()) return;
