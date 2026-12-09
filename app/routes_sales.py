@@ -12,6 +12,7 @@ from .amounts import legacy_input_number
 from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission
 from .pos_barcodes import lookup_unit_barcode
+from .pos_workspace import register_workspace, enabled as pos_workspace_enabled
 from .posting_transaction import PostingConflict, committed_request
 from .policies_store import PolicyDisabledError
 from .sales_store import SalesService
@@ -217,6 +218,8 @@ def build_sales_router(
     @router.post("/invoices")
     def api_create_sales_invoice(body: SalesInvoicePayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "SalesInvoices", "add")
+        if body.is_pos and pos_workspace_enabled():
+            raise HTTPException(status_code=409,detail="استخدم مسار البيع المرتبط بالوردية المفتوحة.")
         if not sales_svc.is_demo and not body.request_id:
             raise HTTPException(status_code=400, detail="معرف طلب الترحيل مطلوب. حدّث التطبيق.")
         try:
@@ -232,4 +235,5 @@ def build_sales_router(
         except Exception as exc:
             raise _map_err(exc)
 
+    register_workspace(router,sales_svc,get_current_session,SalesInvoicePayload,_map_err)
     return router
