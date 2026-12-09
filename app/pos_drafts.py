@@ -205,3 +205,66 @@ def post_claimed(store,draft_id,owner,branch,claim_id,snapshot_provider,post_inv
         _save(unit,draft_id,row)
         store.write_audit_log("PosDrafts",None,"EDIT","ربط المسودة بفاتورة مرحلة",owner,conn=unit)
         return _public(draft_id,row)
+
+def list_shift_drafts(store,shift_id,owner,branch):
+    sid,owner,branch=_uuid(shift_id),int(owner),int(branch)
+    with transaction(store) as unit:
+        from .pos_shifts import require_open
+        shift=require_open(store,unit,sid,owner)
+        if shift["branch_id"]!=branch:
+            raise PostingConflict("نطاق الوردية غير متطابق.")
+        if isinstance(unit,dict):
+            rows=[(k,r) for k,r in unit.get("pos_drafts",{}).items()
+                  if r.get("shift_id")==sid and r["owner_id"]==owner and r["status"] in ("SUSPENDED","CLAIMED")]
+            return [_public(k,r) for k,r in rows[:200]]
+        cur=unit.cursor()
+        cur.execute("""SELECT TOP(200) CONVERT(VARCHAR(36),DraftId),Status,Revision
+                   FROM dbo.PosDrafts WHERE ShiftId=? AND OwnerId=? AND BranchId=?
+                   AND Status IN(N'SUSPENDED',N'CLAIMED') ORDER BY UpdatedAt DESC,DraftId""",(sid,owner,branch))
+        rows=cur.fetchall()
+        finish_sql_cursor(cur)
+        return [{"draft_id":str(r[0]).lower(),"status":str(r[1]),"revision":int(r[2]),"shift_id":sid} for r in rows]
+
+
+def assert_draft_scope(store,unit,draft_id,owner,branch,shift_id):
+    row=_read(unit,_uuid(draft_id),int(owner),int(branch))
+    if not row or row.get("shift_id")!=_uuid(shift_id):
+        raise KeyError("المسودة غير موجودة في الوردية.")
+    return row
+
+
+def discard(store,draft_id,owner,branch,shift_id,expected_revision,reason,claim_id=None,*,recover=False):
+    draft_id,owner,branch=_uuid(draft_id),int(owner),int(branch)
+    reason=str(reason or "").strip()
+    if not 1<=len(reason)<=400:
+        raise ValueError("سبب الإلغاء مطلوب.")
+    with transaction(store) as unit:
+        row=assert_draft_scope(store,unit,draft_id,owner,branch,shift_id)
+        _require_bound_shift(store,unit,row)
+        if row["status"]=="DISCARDED":
+            return _public(draft_id,row)
+        if row["status"] not in ("SUSPENDED","CLAIMED") or row["revision"]!=int(expected_revision):
+            raise PostingConflict("تغيرت حالة المسودة.")
+        if row["status"]=="CLAIMED" and not recover and row["claim_id"]!=_uuid(claim_id):
+            raise PostingConflict("المسودة مستأنفة من جلسة أخرى.")
+        row.update(status="DISCARDED",claim_id=None,revision=row["revision"]+1)
+        _save(unit,draft_id,row)
+        store.write_audit_log("PosDrafts",None,"EDIT","إلغاء مسودة دون ترحيل: "+reason[:300],owner,conn=unit)
+        return _public(draft_id,row)
+
+
+def recover_claim(store,draft_id,owner,branch,shift_id,expected_revision,reason):
+    """Authorized explicit recovery fences the old claim; never replays payment."""
+    reason=str(reason or "").strip()
+    if not 1<=len(reason)<=400:
+        raise ValueError("سبب استرداد الحجز مطلوب.")
+    draft_id,owner,branch=_uuid(draft_id),int(owner),int(branch)
+    with transaction(store) as unit:
+        row=assert_draft_scope(store,unit,draft_id,owner,branch,shift_id)
+        _require_bound_shift(store,unit,row)
+        if row["status"]!="CLAIMED" or row["revision"]!=int(expected_revision):
+            raise PostingConflict("تغيرت حالة المسودة.")
+        row.update(status="SUSPENDED",claim_id=None,revision=row["revision"]+1)
+        _save(unit,draft_id,row)
+        store.write_audit_log("PosDrafts",None,"EDIT","استرداد حجز المسودة وإبطال الرمز السابق: "+reason[:250],owner,conn=unit)
+        return _public(draft_id,row)
