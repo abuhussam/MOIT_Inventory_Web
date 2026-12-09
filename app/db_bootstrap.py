@@ -65,6 +65,7 @@ MIGRATIONS = (
     "027_VatSnapshotRecorded.sql",
     "028_MigrationLedgerChecksum.sql",
     "029_PurchaseReturnExactCost.sql",
+    "030_PosUnitBarcodes.sql",
 )
 
 
@@ -156,7 +157,9 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
             _execute_file(cur, folder / "018_PostingSchemaCheck.sql", database, source_bytes=sources["018_PostingSchemaCheck.sql"])
             cur.execute("""-- Read-only v19.3 exact return cost schema check
                 IF COL_LENGTH(N'dbo.PurchaseReturnLines', N'LineInventoryCostBase') IS NULL
-                    THROW 51029, N'مخطط تكلفة المرتجعات غير مكتمل.', 1;""")
+                    THROW 51029, N'مخطط تكلفة المرتجعات غير مكتمل.', 1;
+                IF OBJECT_ID(N'dbo.PosUnitBarcodes',N'U') IS NULL OR COL_LENGTH(N'dbo.PosUnitBarcodes',N'ItemUnitId') IS NULL
+                    THROW 51030, N'مخطط باركود الوحدات غير مكتمل.', 1;""")
             return {"status": "already_initialized", "database": database,
                     "verified_migrations": sorted(verified), "legacy_unverified": sorted(already - verified)}
         conn.autocommit = False
@@ -181,7 +184,9 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
                 _execute_file(cur, folder / "018_PostingSchemaCheck.sql", database, source_bytes=sources["018_PostingSchemaCheck.sql"])
             cur.execute("""-- Read-only v19.3 exact return cost schema check
                 IF COL_LENGTH(N'dbo.PurchaseReturnLines', N'LineInventoryCostBase') IS NULL
-                    THROW 51029, N'مخطط تكلفة المرتجعات غير مكتمل.', 1;""")
+                    THROW 51029, N'مخطط تكلفة المرتجعات غير مكتمل.', 1;
+                IF OBJECT_ID(N'dbo.PosUnitBarcodes',N'U') IS NULL OR COL_LENGTH(N'dbo.PosUnitBarcodes',N'ItemUnitId') IS NULL
+                    THROW 51030, N'مخطط باركود الوحدات غير مكتمل.', 1;""")
             conn.commit()
         except Exception:
             conn.rollback()
