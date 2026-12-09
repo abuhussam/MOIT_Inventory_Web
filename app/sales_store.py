@@ -1029,6 +1029,8 @@ class SalesService:
             out["lines"] = lines
             if out["payment_type"]=="MIXED":
                 out["payments"]=pos_mixed_store.evidence(self.store,int(invoice_id))
+            receipt=pos_mixed_store.receipt_evidence(self.store,int(invoice_id))
+            if receipt is not None: out["pos_receipt"]=receipt
             return out
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
@@ -1091,6 +1093,8 @@ class SalesService:
             out["lines"] = lines
             if out["payment_type"]=="MIXED":
                 out["payments"]=pos_mixed_store.evidence(self.store,int(invoice_id))
+            receipt=pos_mixed_store.receipt_evidence(self.store,int(invoice_id))
+            if receipt is not None: out["pos_receipt"]=receipt
             return out
 
     @financial_operation
