@@ -248,6 +248,45 @@ class BusinessCycle:
         self.call('DELETE',alias_path+'/123',status=200)
         self.call('GET','/api/sales/pos-item/123',status=404)
         self.check('unit aliases do not create ledger movements')
+        from app.pos_drafts import suspend,claim,release,post_claimed
+        from app.posting_transaction import PostingConflict
+        draft=str(uuid4()); claim_a=str(uuid4()); claim_b=str(uuid4())
+        payload=self.invoice_body('sales',self.i1,1,150,'CASH',is_pos=True)
+        snapshot={'price':'150.0000','vat':'0.0000','stock':'0.000'}
+        provider=lambda p:dict(snapshot)
+        held=suspend(self.store,draft,1,self.branch,payload,provider)
+        self.ev.equal('draft suspended without posting',held['status'],'SUSPENDED')
+        self.ev.equal('draft retry idempotent',suspend(self.store,draft,1,self.branch,payload,provider),held)
+        snapshot['price']='151.0000'
+        changed=claim(self.store,draft,1,self.branch,claim_a,1,provider)
+        self.ev.equal('draft changed quote requires explicit review',changed['status'],'CHANGED')
+        resumed=claim(self.store,draft,1,self.branch,claim_a,1,provider,changed['current_digest'])
+        self.ev.equal('draft exclusive claim',resumed['status'],'CLAIMED')
+        try:
+            claim(self.store,draft,1,self.branch,claim_b,1,provider,changed['current_digest'])
+        except PostingConflict:
+            self.ev.equal('draft second claim rejected',True,True)
+        else:
+            raise AssertionError('second claim accepted')
+        try:
+            claim(self.store,draft,2,self.branch,claim_a,1,provider)
+        except KeyError:
+            self.ev.equal('draft different owner denied',True,True)
+        else:
+            raise AssertionError('foreign owner obtained draft')
+        def injected_post(p,actor):
+            raise RuntimeError('synthetic checkout fault')
+        try:
+            post_claimed(self.store,draft,1,self.branch,claim_a,provider,injected_post)
+        except RuntimeError as exc:
+            if str(exc)!='synthetic checkout fault':raise
+        else:
+            raise AssertionError('injected fault not propagated')
+        self.ev.equal('failed draft checkout stays claimed',
+                      claim(self.store,draft,1,self.branch,claim_a,2,provider)['status'],'CLAIMED')
+        self.ev.equal('release draft back to suspended',release(self.store,draft,1,self.branch,claim_a)['status'],'SUSPENDED')
+        self.check('draft state transitions leave GL unchanged')
+
 
         self.journal('opening capital',[(cash,30000),(bank,5000),(cap,-35000)])
         self.invoice('purchasing',self.invoice_body('purchasing',self.i1,100,100,'CASH'),'cash purchase',[(inv,10000),(cash,-10000)],10000)
