@@ -162,6 +162,18 @@ def build_sales_router(
         except Exception as exc:
             raise _map_err(exc)
 
+    @router.get("/pos-search")
+    def search_pos_items(search: str = Query(default="",max_length=100), contains: bool = False,
+                         limit:int=Query(default=40,ge=1,le=40),session=Depends(get_current_session)):
+        enforce_permission(session.permissions,"QuickPOS","view")
+        enforce_permission(session.permissions,"Items","view")
+        from .pos_search import search as find
+        try:
+            return {"items":find(sales_svc.store,search,limit,contains=contains),"limit":limit,
+                    "mode":"CONTAINS" if contains else "PREFIX"}
+        except Exception as exc:
+            raise _map_err(exc)
+
     @router.get("/pos-item/{code}")
     def lookup_pos_item(code: str, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "SalesInvoices", "view")
