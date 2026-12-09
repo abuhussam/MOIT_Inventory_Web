@@ -21,7 +21,7 @@
       const raw = sessionStorage.getItem(pendingKey);
       if (!raw) return null;
       const v = JSON.parse(raw);
-      if (!v || !['sales','purchases'].includes(v.kind) || !Number.isInteger(v.invoice_id) || v.invoice_id <= 0 ||
+      if (!v || !['sales','purchases','distributed-sales'].includes(v.kind) || !Number.isInteger(v.invoice_id) || v.invoice_id <= 0 ||
           !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v.request_id)) throw Error('تعذر التحقق من معرف المرتجع السابق.');
       return v;
     }
@@ -35,7 +35,7 @@
       if (readPending()?.request_id === v.request_id) sessionStorage.removeItem(pendingKey);
     }
     function confirmed(v) {
-      return v && Number(v.return_id) > 0 && v.status === 'POSTED';
+      return v && v.status === 'POSTED' && (Number(v.return_id)>0 || (typeof v.batch_id==='string' && Array.isArray(v.documents) && v.documents.length>=2 && v.documents.every(d=>Number(d.return_id)>0&&d.status==='POSTED')));
     }
     async function recoverPending() {
       if (busy) return;
@@ -153,23 +153,25 @@
           try {
             const elig = await apiFetch(`/api/returns/${isSales ? 'sales' : 'purchases'}/eligible/${invId}`);
             if (sequence !== viewSequence || !box.isConnected || Number(container.querySelector('#retOrigInvSelect')?.value) !== invId) return;
+            const tenders=isSales&&elig.payment_type==='MIXED'?(elig.payments||[]):[];
+            const isMixed=isSales&&elig.payment_type==='MIXED';
+            const methodLabel=m=>({CASH:'نقدي',BANK:'بنكي',CREDIT:'إشعار دائن'})[m]||m;
+            if(isMixed&&!tenders.length)throw Error('لا توجد أدلة تخصيص أصلية؛ يلزم التدقيق.');
             const rows = (elig.lines || []).map((ln) => `
               <tr>
                 <td>${escapeHtml(ln.item_name)}</td>
                 <td class="mono">${fmtNum(ln.original_quantity)}</td>
                 <td class="mono">${fmtNum(ln.already_returned_quantity)}</td>
                 <td class="mono" style="font-weight:700;">${fmtNum(ln.remaining_quantity)}</td>
-                <td>
-                  <input type="number" step="0.001" min="0" max="${ln.remaining_quantity}" value="0"
-                    class="input ret-qty-input" data-orig-line="${ln.original_line_id}" style="width:110px;">
-                </td>
+                ${isMixed?tenders.map((p,i)=>`<td><input type="number" step="0.001" min="0" max="${ln.remaining_quantity}" value="0" class="input ret-qty-input" data-tender="${i}" data-orig-line="${ln.original_line_id}" aria-label="كمية ${escapeHtml(methodLabel(p.method))}" style="width:100px;"></td>`).join(''):`<td><input type="number" step="0.001" min="0" max="${ln.remaining_quantity}" value="0" class="input ret-qty-input" data-orig-line="${ln.original_line_id}" style="width:110px;"></td>`}
               </tr>
             `).join('');
 
             box.innerHTML = `
+              ${isMixed?'<p>حدد كمية كل وسيلة من وسائل الدفع الأصلية. المبلغ الظاهر هو التخصيص الأصلي وليس المتاح للرد؛ الخادم يتحقق من السقف والكمية والتسويات. التوزيع يسجل مستندات مترابطة ذريًا دون تأكيد مصرفي.</p>':''}
               <div style="overflow-x:auto;margin-bottom:10px;">
                 <table class="table" style="width:100%;">
-                  <thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>مرتجع سابقًا</th><th>المتبقي للإرجاع</th><th>كمية المرتجع الآن</th></tr></thead>
+                  <thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>مرتجع سابقًا</th><th>المتبقي للإرجاع</th>${isMixed?tenders.map(p=>`<th>${escapeHtml(methodLabel(p.method))}<div>جهة #${escapeHtml(String(p.target_id))} — أصلي ${escapeHtml(String(p.amount_base))}</div></th>`).join(''):'<th>كمية المرتجع الآن</th>'}</tr></thead>
                   <tbody>${rows}</tbody>
                 </table>
               </div>
@@ -191,7 +193,9 @@
               const lines = inputs.filter(inp => Number(inp.value) > 0)
                 .map(inp => ({ original_line_id: Number(inp.dataset.origLine), quantity: inp.value }));
               if (!lines.length) { toast('أدخل كمية مرتجعة أكبر من صفر.', 'warning'); return; }
-              const kind = isSales ? 'sales' : 'purchases';
+              const parts=isMixed?tenders.map((p,i)=>({refund_type:p.method==='CREDIT'?'CREDIT_NOTE':p.method,cash_box_id:p.method==='CASH'?p.target_id:null,bank_account_id:p.method==='BANK'?p.target_id:null,lines:inputs.filter(inp=>Number(inp.value)>0&&Number(inp.dataset.tender)===i).map(inp=>({original_line_id:Number(inp.dataset.origLine),quantity:inp.value}))})).filter(p=>p.lines.length):[];
+              if(isMixed && parts.length>1 && !elig.distributed_enabled){toast('المرتجع الموزع غير مفعّل.','warning');return;}
+              const kind = isMixed&&parts.length>1?'distributed-sales':isSales?'sales':'purchases';
               busy = true;
               button.disabled = true;
               let pending;
@@ -199,12 +203,10 @@
                 pending = readPending();
                 if (pending && (pending.kind !== kind || pending.invoice_id !== invId)) throw Error('تحقق من المرتجع السابق أولاً.');
                 if (!window.GlassModalPro?.askConfirm) throw Error('تعذر فتح تأكيد الترحيل.');
-                const body = {
-                  original_invoice_id: invId,
-                  refund_type: container.querySelector('#retRefundType').value,
-                  reason: (box.querySelector('#retReasonInput').value || '').trim(),
-                  lines,
-                };
+                const reason=(box.querySelector('#retReasonInput').value||'').trim();
+                if(kind==='distributed-sales'&&!reason)throw Error('سبب المرتجع الموزع مطلوب.');
+                const body=kind==='distributed-sales'?{original_invoice_id:invId,return_date:elig.return_date,reason,parts}:
+                  {original_invoice_id:invId,reason,...(isMixed?parts[0]:{refund_type:container.querySelector('#retRefundType').value,lines})};
                 const ok = await window.GlassModalPro.askConfirm({
                   title: 'تأكيد ترحيل المرتجع',
                   message: pending ? 'أعد إرسال نفس بيانات المرتجع السابق بالمعرف نفسه فقط. إذا كان مرحلاً ستستعاد نتيجته دون تكرار.' : 'سيتم عكس الكمية والقيد والضريبة. هل تريد المتابعة؟',
@@ -216,7 +218,7 @@
                 rememberPending(identity);
                 let result;
                 try {
-                  result = await apiFetch(retEndpoint, {method: 'POST', body: JSON.stringify({...body, request_id: identity.request_id})});
+                  result = await apiFetch(kind==='distributed-sales'?'/api/returns/distributed-sales':retEndpoint, {method: 'POST', body: JSON.stringify({...body, request_id: identity.request_id})});
                 } catch (err) {
                   // Only a known first-request rejection may discard the identifier.
                   // An earlier unknown outcome or a conflict must retain it.
