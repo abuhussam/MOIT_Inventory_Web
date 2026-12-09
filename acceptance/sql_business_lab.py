@@ -572,6 +572,32 @@ class BusinessCycle:
                 query=query.replace('dbo.'+original,replacement)
             self.ev.equal('asset GL residual retains 0.0001 and excludes disposed asset',
                           self.query(fixture+query)[0][0],1)
+            # Exact reversal multiset: one correct pair and one balanced but
+            # altered amount by 0.0001, which header balance alone cannot detect.
+            fixture = """
+                WITH TestHeaders AS (
+                    SELECT JournalId,ReversedByJournalId,Status
+                    FROM (VALUES (1,2,N'REVERSED'),(2,NULL,N'POSTED'),
+                                 (3,4,N'REVERSED'),(4,NULL,N'POSTED'))
+                         V(JournalId,ReversedByJournalId,Status)
+                ), TestLines AS (
+                    SELECT JournalId,AccountId,CAST(NULL AS INT) CostCenterId,1 CurrencyId,
+                           CAST(1 AS DECIMAL(18,6)) ExchangeRate,
+                           CAST(Debit AS DECIMAL(18,4)) DebitForeign,
+                           CAST(Credit AS DECIMAL(18,4)) CreditForeign,
+                           CAST(Debit AS DECIMAL(18,4)) DebitBase,
+                           CAST(Credit AS DECIMAL(18,4)) CreditBase
+                    FROM (VALUES (1,10,100.0000,0),(1,11,0,100.0000),
+                                 (2,10,0,100.0000),(2,11,100.0000,0),
+                                 (3,10,100.0000,0),(3,11,0,100.0000),
+                                 (4,10,0,99.9999),(4,11,99.9999,0))
+                         V(JournalId,AccountId,Debit,Credit)
+                ),
+            """
+            query=CHECKS["journal_reversal_exact_lines"].replace("WITH Pairs AS","Pairs AS",1)
+            query=query.replace("dbo.JournalHeaders","TestHeaders").replace("dbo.JournalLines","TestLines")
+            self.ev.equal("reversal multiset detects balanced but incorrect 0.0001",
+                          self.query(fixture+query)[0][0],1)
             with self.store._connect() as connection:
                 audit=audit_cursor(connection.cursor())
             self.ev.data['independent_reconciliation']=audit
