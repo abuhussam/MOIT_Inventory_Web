@@ -232,6 +232,23 @@ class BusinessCycle:
         self.refresh();a=self.codes;cash=self.box['account_id'];bank=self.bank['account_id'];ap=self.sup['account_id'];ar=self.cus['account_id'];inv=a['1105'];cap=a['3101'];rev=a['4101'];ret=a['4102'];cogs=a['5101']
         self.policies(mod_vat=False,mod_returns=True,mod_cheques=True,mod_fixed_assets=True,mod_maker_checker=False)
         self.check('empty opening ledger')
+        # Unit aliases must resolve the specific unit, not the default or
+        # numerically similar code; catalogue operations must not touch GL.
+        pack=master.create_unit('UAT pack',1)['unit_id']
+        pack_link=master.add_item_unit(self.i1,pack,6,False,1)['item_unit_id']
+        alias_path=f'/api/master/items/units/{pack_link}/barcodes'
+        self.item(alias_path,barcode='000123')
+        self.item(alias_path,barcode='123')
+        self.ev.equal('unit barcode leading zero preserves identity',self.get('/api/sales/pos-item/000123')['item']['barcode'],'000123')
+        self.ev.equal('unit barcode returns exact pack',self.get('/api/sales/pos-item/000123')['item']['barcode_unit_id'],pack)
+        self.ev.equal('unit barcode distinct numeric code',self.get('/api/sales/pos-item/123')['item']['barcode'],'123')
+        self.call('POST',alias_path,status=400,json={'barcode':'000123'})
+        self.call('POST',alias_path,status=400,json={'barcode':'bad/code'})
+        self.ev.equal('unit barcode list count',len(self.get(alias_path)['items']),2)
+        self.call('DELETE',alias_path+'/123',status=200)
+        self.call('GET','/api/sales/pos-item/123',status=404)
+        self.check('unit aliases do not create ledger movements')
+
         self.journal('opening capital',[(cash,30000),(bank,5000),(cap,-35000)])
         self.invoice('purchasing',self.invoice_body('purchasing',self.i1,100,100,'CASH'),'cash purchase',[(inv,10000),(cash,-10000)],10000)
         self.stock(self.i1,{self.s1:100,self.s2:0},10000,100)
