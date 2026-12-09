@@ -251,6 +251,10 @@ def shift_report(store,shift_id,owner):
                     totals[method]=totals.get(method,Decimal(0))+decimal_value(leg["amount_base"])
             posted=sum(1 for i in invoices if i["status"]=="POSTED")
             cancelled=sum(1 for i in invoices if i["status"]=="CANCELLED")
+            posted_ids={i["invoice_id"] for i in invoices if i["status"]=="POSTED"}
+            returns=[r for r in store.sales_returns if r["original_invoice_id"] in posted_ids and r["status"]=="POSTED"]
+            return_count=len(returns)
+            return_total=sum((decimal_value(r["net_total_base"]) for r in returns),Decimal(0))
         else:
             cur=unit.cursor()
             cur.execute("""SELECT I.Status,COUNT_BIG(*) FROM dbo.PosShiftInvoices S
@@ -271,12 +275,23 @@ def shift_report(store,shift_id,owner):
                  SELECT Method,SUM(AmountBase) FROM Amounts GROUP BY Method""",(sid,sid))
             totals=dict(cur.fetchall())
             finish_sql_cursor(cur)
+            cur=unit.cursor()
+            cur.execute("""SELECT COUNT_BIG(*),COALESCE(SUM(R.NetTotalBase),0)
+                 FROM dbo.PosShiftInvoices S JOIN dbo.SalesInvoices I ON I.InvoiceId=S.InvoiceId
+                 JOIN dbo.SalesReturns R ON R.OriginalInvoiceId=I.InvoiceId
+                 WHERE S.ShiftId=? AND I.Status=N'POSTED' AND R.Status=N'POSTED'""",(sid,))
+            rr=cur.fetchone()
+            finish_sql_cursor(cur)
+            return_count=int(rr[0]);return_total=decimal_value(rr[1])
         cash=decimal_value(totals.get("CASH",0))
         bank=decimal_value(totals.get("BANK",0))
         credit=decimal_value(totals.get("CREDIT",0))
         return {"shift":_public(sid,row),"posted_count":posted,"cancelled_count":cancelled,
                 "cash_sales_gross":str(cash),"bank_sales_gross":str(bank),"credit_sales_gross":str(credit),
                 "gross_posted_sales":str(cash+bank+credit),
+                "attributed_return_count":return_count,"attributed_return_total":str(return_total),
+                "attributed_net_sales":str(cash+bank+credit-return_total),
+                "return_scope":"CURRENT_POSTED_RETURNS_ATTRIBUTED_TO_ORIGINAL_SALE_SHIFT_NOT_REFUND_TIME",
                 "scope":"CURRENT_STATUS_ORIGINAL_TENDER_BEFORE_RETURNS",
                 "cash_close_scope":"IMMUTABLE_RECORDED_GL_DELTA" if row["status"]=="CLOSED" else "NOT_CLOSED",
                 "bank_authorization":"NOT_VERIFIED"}
