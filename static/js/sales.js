@@ -1041,11 +1041,9 @@
         const q = posSearchEl.value.trim();
         if (!q) return;
         try {
-          const rows = await lookup(q);
-          let exact = rows.find(it => String(it.item_code).toLowerCase() === q.toLowerCase());
-          if (!exact) {
-            exact = (await apiFetch(`/api/sales/pos-item/${encodeURIComponent(q)}`)).item;
-          }
+          // Search pages are not a proof of uniqueness. Use the authoritative
+          // exact lookup for every scan, including leading-zero codes.
+          const exact = (await apiFetch(`/api/sales/pos-item/${encodeURIComponent(q)}`)).item;
           await addItem(exact);
         } catch (err) { toast(arErr(err,'تعذر إضافة الصنف.'), 'error'); }
       });
