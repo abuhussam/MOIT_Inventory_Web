@@ -489,7 +489,7 @@ class TreasuryService:
 
             out: List[Dict[str, Any]] = []
             for inv in invs:
-                if inv.get("status") != "POSTED" or inv.get("payment_type") != "CREDIT":
+                if inv.get("status") != "POSTED" or inv.get("payment_type") not in (("CREDIT","MIXED") if inv_type=="SALES" else ("CREDIT",)):
                     continue
                 iid = int(inv["invoice_id"])
                 cid = int(inv["currency_id"])
@@ -502,7 +502,13 @@ class TreasuryService:
                 net_f = legacy_exact_number(inv["net_total_foreign"])
                 inv_rate = legacy_exact_number(inv["exchange_rate"], 6)
                 alloc_f = alloc_map.get(iid, 0.0)
-                if alloc_f <= 0 and float(inv.get("paid_amount_base") or 0.0) > 0 and inv_rate > 0:
+                if inv.get("payment_type")=="MIXED":
+                    from .pos_mixed_store import evidence
+                    credit=[r for r in evidence(self.store,iid) if r["method"]=="CREDIT"]
+                    if not credit or credit[0]["account_id"]!=p_acc:
+                        continue
+                    alloc_f=legacy_exact_number(inv["paid_amount_base"])
+                elif alloc_f <= 0 and float(inv.get("paid_amount_base") or 0.0) > 0 and inv_rate > 0:
                     alloc_f = legacy_exact_number(decimal_value(inv["paid_amount_base"]) / decimal_value(inv_rate))
                 # v19.0.1 Fix 2: Deduct active POSTED Credit/Debit Note returns on this invoice
                 ret_list = getattr(s, "sales_returns", []) if inv_type == "SALES" else getattr(s, "purchase_returns", [])
@@ -545,13 +551,14 @@ class TreasuryService:
                     SELECT I.InvoiceId, I.InvoiceNo, CONVERT(NVARCHAR(10), I.InvoiceDate, 23),
                            I.CustomerId, C.CustomerName, C.AccountId,
                            I.CurrencyId, I.ExchangeRate, I.NetTotalForeign, I.PaidAmountBase,
-                           ISNULL((SELECT SUM(A.AllocatedForeign) FROM dbo.InvoiceSettlementAllocations A
-                                   WHERE A.InvoiceType = N'SALES' AND A.InvoiceId = I.InvoiceId AND A.IsReversed = 0), 0),
+                           CASE WHEN I.PaymentType=N'MIXED' THEN I.PaidAmountBase ELSE ISNULL((SELECT SUM(A.AllocatedForeign) FROM dbo.InvoiceSettlementAllocations A
+                                   WHERE A.InvoiceType = N'SALES' AND A.InvoiceId = I.InvoiceId AND A.IsReversed = 0), 0) END,
                            ISNULL((SELECT SUM(R.NetTotalForeign) FROM dbo.SalesReturns R
                                    WHERE R.OriginalInvoiceId=I.InvoiceId AND R.Status=N'POSTED' AND R.RefundType=N'CREDIT_NOTE'),0)
                     FROM dbo.SalesInvoices I
                     INNER JOIN dbo.Customers C ON C.CustomerId = I.CustomerId
-                    WHERE I.Status = N'POSTED' AND I.PaymentType = N'CREDIT'
+                    WHERE I.Status = N'POSTED' AND I.PaymentType IN (N'CREDIT',N'MIXED')
+                      AND (I.PaymentType=N'CREDIT' OR EXISTS (SELECT 1 FROM dbo.PosInvoicePayments P WHERE P.InvoiceId=I.InvoiceId AND P.Method=N'CREDIT' AND P.AccountId=C.AccountId AND P.TargetId=I.CustomerId))
                       AND (? IS NULL OR I.CurrencyId = ?)
                       AND (? IS NULL OR C.AccountId = ?)
                     ORDER BY I.InvoiceDate ASC, I.InvoiceId ASC;
