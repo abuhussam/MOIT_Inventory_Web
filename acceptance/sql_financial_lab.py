@@ -512,6 +512,53 @@ def run(server, evidence=None):
     require(lookup_evidence["p95_ms"]<=500,"C02 POS 100k prefix P95 exceeds 500ms")
     print("PASS C02 100k bounded indexed POS search",flush=True)
 
+    # G3 portfolio scaling: existing 100k-item catalogue plus actual posted
+    # documents in the isolated lab store. Do not invent financial movements.
+    # This measures sparse activity, not a fully populated 100k-SKU sales history.
+    portfolio_results={}
+    with TestClient(app) as portfolio_client:
+        require(portfolio_client.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'G3 portfolio login')
+        for mode in ('profit','fast','idle'):
+            observations=[]
+            baseline=None
+            for iteration in range(33):
+                start=perf_counter()
+                resp=portfolio_client.get('/api/kpi/inventory-insight/portfolio',params={
+                    'store_id':sid,'date_from':today,'date_to':today,'mode':mode,'limit':50})
+                elapsed=(perf_counter()-start)*1000
+                require(resp.status_code==200,'G3 portfolio HTTP '+mode+' '+str(resp.status_code))
+                data=resp.json()
+                require(data['store_id']==sid and data['mode']==mode and len(data['items'])<=50,
+                        'G3 portfolio scope or cap')
+                require(data['posting'] is False and data['historical_coverage_verified'] is False,
+                        'G3 portfolio not an audited historical statement')
+                if baseline is None:baseline=data
+                require(data==baseline,'G3 portfolio stable repeated result '+mode)
+                if mode=='profit':
+                    require(all(r['gross_profit'] is not None for r in data['items']),'G3 missing cost evidence')
+                    values=[Decimal(r['gross_profit']) for r in data['items']]
+                    require(values==sorted(values,reverse=True),'G3 profit ordering')
+                elif mode=='fast':
+                    values=[r['sale_lines'] for r in data['items']]
+                    require(all(v>0 for v in values) and values==sorted(values,reverse=True),'G3 activity ordering')
+                else:
+                    require(all(r['stock_quantity'] is not None and Decimal(r['stock_quantity'])>0 and r['sale_lines']==0
+                                for r in data['items']),'G3 idle recorded positive stock only')
+                if iteration>=3:observations.append({"ms":elapsed,"bytes":len(resp.content)})
+            times=sorted(r['ms'] for r in observations)
+            result={"samples":observations,"p50_ms":median(times),"p95_ms":times[math.ceil(len(times)*.95)-1],
+                    "max_ms":max(times),"returned_rows":len(baseline['items']),"threshold_p95_ms":1000}
+            portfolio_results[mode]=result
+            require(result['p95_ms']<=1000,'G3 portfolio 100k P95 > 1000ms '+mode)
+    portfolio_evidence={"fixture_items":int(count),"store_id":sid,"modes":portfolio_results,
+        "scope":"isolated SQL HTTP TestClient, 100k additional catalogue items, existing sparse posted activity, 3 warmup + 30 sequential per mode"}
+    if evidence:
+        saved=json.loads(Path(evidence).read_text(encoding='utf-8'))
+        saved["g3_portfolio_100k"]=portfolio_evidence
+        Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
+    print("PASS G3 portfolio 100k",json.dumps(portfolio_evidence),flush=True)
+
+
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
