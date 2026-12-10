@@ -436,7 +436,33 @@ class BusinessCycle:
             other=self.get(ipath,**dict(args,store_id=self.s2))
             self.ev.equal('G3 other store no observed sale',other['movement_status'],'NO_SALE_OBSERVED_IN_SELECTED_PERIOD')
             self.ev.equal('G3 other store no fabricated suggestion',other['suggested_order_quantity'],None)
-            self.check('G3 analysis leaves independent ledger unchanged')
+            self.ev.amount('G3 observed daily gross sale',info['observed_daily_sales'],40)
+            self.ev.amount('G3 stock cover days',info['indicative_stock_cover_days'],'4.25')
+            rule_path=ipath+'/rule'
+            alerts_path=ipath+'/alerts'
+            rule=dict(item_code=code,store_id=self.s1,minimum='180',target='220',enabled=True,revision=0)
+            self.ev.equal('G3 saved rule revision',self.call('PUT',rule_path,json=rule)['rule']['revision'],1)
+            self.call('PUT',rule_path,status=409,json=rule)
+            saved=self.get(ipath,**args)
+            self.ev.equal('G3 saved threshold source',saved['threshold_source'],'SAVED')
+            self.ev.amount('G3 saved suggestion',saved['suggested_order_quantity'],50)
+            self.ev.equal('G3 store rule isolated',self.get(ipath,**dict(args,store_id=self.s2))['saved_rule'],None)
+            other_code=self.query("SELECT ItemCode FROM dbo.Items WHERE ItemId=?",self.i2)[0][0]
+            self.call('PUT',rule_path,json=dict(rule,item_code=other_code))
+            first=self.get(alerts_path,store_id=self.s1,limit=1)
+            self.ev.equal('G3 alert page bounded',len(first['items']),1)
+            self.ev.equal('G3 configured low stock',first['items'][0]['stock_status'],'BELOW_MINIMUM')
+            second=self.get(alerts_path,store_id=self.s1,limit=1,after_item_id=first['next_after_item_id'])
+            self.ev.equal('G3 missing stock not zero',second['items'][0]['stock_status'],'NOT_RECORDED')
+            self.ev.equal('G3 missing stock no order',second['items'][0]['suggested_order_quantity'],None)
+            self.ev.equal('G3 keyset end',second['next_after_item_id'],None)
+            self.call('PUT',rule_path,json=dict(rule,revision=1,enabled=False))
+            self.ev.equal('G3 disabled rule not applied',self.get(ipath,**args)['threshold_source'],'NOT_CONFIGURED')
+            self.ev.equal('G3 disabled rule removed from alert',len(self.get(alerts_path,store_id=self.s1)['items']),1)
+            self.call('PUT',rule_path,status=400,json=dict(rule,revision=2,minimum='1.0001'))
+            self.call('PUT',rule_path,json=dict(rule,revision=2))
+            self.ev.equal('G3 reenabled rule revision',self.get(ipath,**args)['saved_rule']['revision'],3)
+            self.check('G3 analysis and rule changes leave independent ledger unchanged')
         # Existing cash POS accounting checks are preserved, now also exercising
         # the opt-in shift/draft HTTP path on the same independently valued sale.
         import os
@@ -506,6 +532,9 @@ class BusinessCycle:
                 self.call('GET','/api/audit/financial-integrity/export',client=limited,status=403)
                 self.call('GET','/api/sales/pos-search',client=limited,status=403)
                 self.call('GET','/api/kpi/inventory-insight/stores',client=limited,status=403)
+                self.call('PUT','/api/kpi/inventory-insight/rule',client=limited,status=403,
+                          json=dict(item_code='000',store_id=self.s1,minimum='1',target='2',enabled=True,revision=0))
+                self.call('GET','/api/kpi/inventory-insight/alerts',client=limited,status=403,params=dict(store_id=self.s1))
                 self.call('GET','/api/kpi/inventory-insight',client=limited,status=403,
                           params=dict(item_code='000',store_id=self.s1,date_from=self.today,date_to=self.today))
             self.check('limited POS requests leave all GL unchanged')

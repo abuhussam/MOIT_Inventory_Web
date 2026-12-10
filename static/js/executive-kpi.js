@@ -212,9 +212,33 @@
             <label>حد الطلب (اختياري) <input name="minimum" class="input mono" inputmode="decimal" maxlength="20"></label>
             <label>الكمية المستهدفة (اختياري) <input name="target" class="input mono" inputmode="decimal" maxlength="20"></label>
             <button class="btn btn-primary" type="submit">تحليل الصنف</button>
-          </form><div id="kpiInsightResult" role="status" aria-live="polite"></div>`;
+            <button class="btn" type="button" id="kpiReorderAlerts">تنبيهات حدود الطلب للمخزن</button>
+          </form><div id="kpiInsightResult" role="status" aria-live="polite"></div><div id="kpiReorderResult"></div>`;
           const form=insightBody.querySelector('form'), result=insightBody.querySelector('#kpiInsightResult');
-          let insightVersion=0;
+          let insightVersion=0, alertVersion=0;
+          const alertBox=insightBody.querySelector('#kpiReorderResult');
+          const show=v=>escapeHtml(v==null?'غير متاح':String(v));
+          const labels={NOT_RECORDED:'رصيد غير مسجل',NEGATIVE_REVIEW:'رصيد سالب يحتاج مراجعة',ZERO:'رصيد صفر',BELOW_MINIMUM:'أقل من حد الطلب',OBSERVED:'رصيد مرصود'};
+          async function loadAlerts(after=0){
+            const storeId=form.elements.store_id.value, seq=++alertVersion;
+            if(!storeId){alertBox.textContent='اختر المخزن أولاً.';return;}
+            alertBox.textContent='جاري قراءة التنبيهات...';
+            try{
+              const d=await apiFetch('/api/kpi/inventory-insight/alerts?'+new URLSearchParams({store_id:storeId,after_item_id:after,limit:50}));
+              if(!isActive()||version!==loadVersion||seq!==alertVersion||form.elements.store_id.value!==storeId)return;
+              alertBox.innerHTML=`<h4>تنبيهات الأصناف ذات حدود الطلب المفعّلة</h4><p>هذه الصفحة لا تشمل الأصناف التي لم تضبط لها حدود الطلب.</p><div class="table-wrap"><table><thead><tr><th>الصنف</th><th>الرصيد</th><th>الحد</th><th>الهدف</th><th>الحالة</th><th>مقترح التوريد</th><th>التفاصيل</th></tr></thead><tbody>${d.items.map((r,i)=>`<tr><td>${show(r.item_name)}</td><td>${show(r.stock_quantity)}</td><td>${show(r.minimum)}</td><td>${show(r.target)}</td><td>${show(labels[r.stock_status])}</td><td>${show(r.suggested_order_quantity)}</td><td><button type="button" class="btn btn-sm kpiAlertDetail" data-idx="${i}">تحليل</button></td></tr>`).join('')||'<tr><td colspan="7">لا توجد تنبيهات في هذه الصفحة.</td></tr>'}</tbody></table></div>
+                ${after?'<button type="button" class="btn" id="kpiAlertFirst">أول صفحة</button>':''}${d.next_after_item_id!=null?'<button type="button" class="btn" id="kpiAlertNext">التالي</button>':''}`;
+              alertBox.querySelectorAll('.kpiAlertDetail').forEach(b=>b.onclick=()=>{
+                form.elements.item_code.value=d.items[Number(b.dataset.idx)].item_code;
+                form.elements.minimum.value='';form.elements.target.value='';form.requestSubmit();
+              });
+              alertBox.querySelector('#kpiAlertFirst')?.addEventListener('click',()=>loadAlerts());
+              alertBox.querySelector('#kpiAlertNext')?.addEventListener('click',()=>loadAlerts(d.next_after_item_id));
+            }catch(err){if(isActive()&&version===loadVersion&&seq===alertVersion)alertBox.textContent=arErr(err,'تعذر تحميل التنبيهات.');}
+          }
+          insightBody.querySelector('#kpiReorderAlerts').onclick=()=>loadAlerts();
+          form.elements.store_id.onchange=()=>{++alertVersion;alertBox.textContent='';};
+          form.addEventListener('input',()=>{++insightVersion;result.textContent='';});
           form.onsubmit=async e=>{
             e.preventDefault();
             const seq=++insightVersion, params=new URLSearchParams(new FormData(form));
@@ -223,17 +247,38 @@
             try{
               const d=await apiFetch('/api/kpi/inventory-insight?'+params.toString());
               if(!isActive()||version!==loadVersion||seq!==insightVersion)return;
-              const show=v=>escapeHtml(v==null?'غير متاح':String(v));
-              const status=({NOT_RECORDED:'رصيد غير مسجل',NEGATIVE_REVIEW:'رصيد سالب يحتاج مراجعة',ZERO:'رصيد صفر',BELOW_MINIMUM:'أقل من حد الطلب',OBSERVED:'رصيد مرصود'})[d.stock_status]||'غير متاح';
+              const status=labels[d.stock_status]||'غير متاح';
               const rows=[['الصنف',d.item_name],['المخزن',d.store_name],['الوحدة الأساسية',d.unit_name],
                 ['الرصيد الحالي',d.stock_quantity],['حالة الرصيد',status],['كمية التوريد المقترحة',d.suggested_order_quantity],
                 ['صافي الكمية المباعة في الفترة',d.net_sold_quantity],['آخر بيع مرصود في الفترة',d.last_sale_in_period],
+                ['متوسط المبيعات اليومي المرصود',d.observed_daily_sales],['أيام تغطية الرصيد التقديرية',d.indicative_stock_cover_days],
+                ['مصدر الحد',({SAVED:'محفوظ',REQUEST:'مؤقت',NOT_CONFIGURED:'غير مضبوط'})[d.threshold_source]],
                 ['صافي المبيعات دون ضريبة',d.net_sales_excluding_tax],['صافي التكلفة التاريخية',d.net_cogs],
                 ['مجمل الربح من المستندات',d.gross_profit],['الصلاحية','غير متتبعة؛ لا يمكن تحديد المنتهي'],
                 ['حالة الربحية',d.profit_status==='REVIEW_REQUIRED'?'تحتاج مراجعة التكلفة أو الضريبة':d.profit_status==='NO_ACTIVITY'?'لا نشاط مسجل':'مستندات مرحلة حالياً فقط']];
               result.innerHTML=`<div class="table-wrap"><table><tbody>${rows.map(([k,v])=>`<tr><th>${show(k)}</th><td class="mono">${show(v)}</td></tr>`).join('')}</tbody></table></div>
                 <p>${d.sale_lines?'يوجد بيع مرصود في الفترة.':'لا بيع مرصود في الفترة؛ لا يثبت الركود التاريخي.'} | الرصيد الحالي وليس رصيد نهاية الفترة.</p>
-                <p>اقتراح التوريد = الهدف − الرصيد عند النزول عن حد الطلب؛ لا يتضمن حجوزات أو توريدات قادمة. الربحية ليست مطابقة تاريخية مع الأستاذ العام.</p><p>وقت القراءة: ${show(d.generated_at)}</p>`;
+                <p>اقتراح التوريد = الهدف − الرصيد عند النزول عن حد الطلب؛ لا يتضمن حجوزات أو توريدات قادمة. الربحية ليست مطابقة تاريخية مع الأستاذ العام.</p><p>وقت القراءة: ${show(d.generated_at)}</p>
+                ${stores.can_edit_rules?`<div><label>حد الطلب للحفظ <input id="kpiRuleMin" class="input mono" inputmode="decimal" value="${show(d.minimum??'')}"></label>
+                <label>الهدف <input id="kpiRuleTarget" class="input mono" inputmode="decimal" value="${show(d.target??'')}"></label>
+                <label><input id="kpiRuleEnabled" type="checkbox" ${d.saved_rule?.enabled===false?'':'checked'}> تفعيل التنبيه</label>
+                <button type="button" class="btn" id="kpiRuleSave">حفظ إعداد الصنف والمخزن</button></div>`:''}`;
+              const save=result.querySelector('#kpiRuleSave');
+              if(save)save.onclick=async()=>{
+                if(!isActive()||version!==loadVersion||seq!==insightVersion)return;
+                const body={item_code:d.item_code,store_id:d.store_id,minimum:result.querySelector('#kpiRuleMin').value.trim(),
+                  target:result.querySelector('#kpiRuleTarget').value.trim(),enabled:result.querySelector('#kpiRuleEnabled').checked,revision:d.saved_rule?.revision||0};
+                if(!body.minimum||!body.target){toast('حدد الحد والهدف أولاً.','error');return;}
+                save.disabled=true;
+                try{
+                  await apiFetch('/api/kpi/inventory-insight/rule',{method:'PUT',body:JSON.stringify(body)});
+                  if(!isActive()||version!==loadVersion||seq!==insightVersion)return;
+                  form.elements.minimum.value='';form.elements.target.value='';form.requestSubmit();
+                  toast('تم حفظ إعداد الطلب دون ترحيل.','success');
+                  if(alertBox.textContent)void loadAlerts();
+                }catch(err){if(isActive()&&version===loadVersion&&seq===insightVersion){toast(arErr(err,'تعذر حفظ الإعداد؛ أعد التحليل.'),'error');}}
+                finally{save.disabled=false;}
+              };
             }catch(err){if(isActive()&&version===loadVersion&&seq===insightVersion)result.textContent=arErr(err,'تعذر تحليل الصنف.');}
           };
         }catch(err){if(isActive()&&version===loadVersion)insightBody.textContent=arErr(err,'تعذر تحميل المخازن.');}
