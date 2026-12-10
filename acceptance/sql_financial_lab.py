@@ -518,6 +518,31 @@ def run(server, evidence=None):
     portfolio_results={}
     with TestClient(app) as portfolio_client:
         require(portfolio_client.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'G3 portfolio login')
+        # Real financial activity on the same store, with independent expected values.
+        # Retain an unsold positive item and create two sold items with distinct profit.
+        branch=next(b for b in state.acct_svc.list_branches() if b.get("is_main"))["branch_id"]
+        cc=state.acct_svc.list_cost_centers(include_inactive=False)
+        if cc:
+            ccid=cc[0]["cost_center_id"]
+        else:
+            r=portfolio_client.post("/api/accounting/cost-centers",json=dict(center_name="G3 portfolio lab",center_code="G3PORT",branch_id=branch))
+            require(r.status_code==200,"G3 cost center "+r.text[:300])
+            ccid=r.json()["item"]["cost_center_id"]
+        r=portfolio_client.post("/api/sales/customers",json=dict(customer_name="G3 portfolio lab customer"))
+        require(r.status_code==200,"G3 customer "+r.text[:300])
+        customer=r.json()["item"]["customer_id"]
+        expected={}
+        for n,qty,price in ((1,2,15),(2,1,14)):
+            product=store.create_item("G3 active portfolio "+str(n),category,uid,1)["item_id"]
+            r=portfolio_client.post("/api/purchasing/invoices",json=dict(request_id=str(uuid4()),supplier_id=supplier,
+                store_id=sid,invoice_date=today,payment_type="CREDIT",
+                lines=[dict(item_id=product,unit_id=uid,quantity=5,unit_price_foreign=10)]))
+            require(r.status_code==200,"G3 receipt "+r.text[:300])
+            r=portfolio_client.post("/api/sales/invoices",json=dict(request_id=str(uuid4()),customer_id=customer,branch_id=branch,
+                store_id=sid,cost_center_id=ccid,invoice_date=today,payment_type="CREDIT",
+                lines=[dict(item_id=product,unit_id=uid,quantity=qty,unit_price_foreign=price)]))
+            require(r.status_code==200,"G3 sale "+r.text[:300])
+            expected[product]=Decimal(qty*(price-10))
         for mode in ('profit','fast','idle'):
             observations=[]
             baseline=None
@@ -538,12 +563,15 @@ def run(server, evidence=None):
                     require(all(r['gross_profit'] is not None for r in data['items']),'G3 missing cost evidence')
                     values=[Decimal(r['gross_profit']) for r in data['items']]
                     require(values==sorted(values,reverse=True),'G3 profit ordering')
+                    require({r['item_id']:Decimal(r['gross_profit']) for r in data['items'] if r['item_id'] in expected}==expected,'G3 actual posted profit evidence')
                 elif mode=='fast':
                     values=[r['sale_lines'] for r in data['items']]
                     require(all(v>0 for v in values) and values==sorted(values,reverse=True),'G3 activity ordering')
+                    require(set(expected)<=set(r['item_id'] for r in data['items']),'G3 active items returned')
                 else:
                     require(all(r['stock_quantity'] is not None and Decimal(r['stock_quantity'])>0 and r['sale_lines']==0
                                 for r in data['items']),'G3 idle recorded positive stock only')
+                    require(iid in {r['item_id'] for r in data['items']},'G3 idle fixture returned')
                 if iteration>=3:observations.append({"ms":elapsed,"bytes":len(resp.content)})
             times=sorted(r['ms'] for r in observations)
             result={"samples":observations,"p50_ms":median(times),"p95_ms":times[math.ceil(len(times)*.95)-1],
