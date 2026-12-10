@@ -168,6 +168,7 @@
         const labels={DONE:'مكتملة',FAILED:'فشلت',QUEUED:'في الانتظار',RUNNING:'قيد التنفيذ',CHECKS_PASSED:'اجتازت الفحوص المسجلة',DIFFERENCES:'فروق تحتاج تدقيقاً',REVIEW_REQUIRED:'تحتاج مراجعة',EVIDENCE_UNAVAILABLE:'الأدلة غير متوفرة',PASS:'ناجح',DIFFERENCE:'فرق'};
         target.innerHTML=`<p>النسخة: ${escapeHtml(r.target)} | المحرك: ${escapeHtml(r.engine)} | ليس اعتمادًا لقاعدة الإنتاج.</p>`+
           (r.jobs||[]).map((j,i)=>`<details ${i===0?'open':''}><summary>${escapeHtml(labels[j.state]||'غير معروف')} — ${escapeHtml(labels[j.outcome]||'لا توجد نتيجة')} — ${escapeHtml(new Date(j.created*1000).toLocaleString('ar'))}</summary>
+            <p>تغطية الفحوص الحالية: ${j.coverage==='ALL_CURRENT_CHECK_NAMES_PRESENT'?'جميع الأسماء موجودة؛ إصدار الاستعلامات غير متحقق':j.coverage==='MISSING_CURRENT_CHECK_NAMES'?'فحوص غير موجودة في الدليل: '+j.missing_current_checks.length:'غير متحققة'}.</p>
             <p>المحاولات: ${escapeHtml(String(j.attempts))} | الفروق: ${j.checks.filter(x=>x.status==='DIFFERENCE').length} | المراجعة: ${j.checks.filter(x=>x.status==='REVIEW_REQUIRED').length}</p>
             <div class="table-wrap"><table><thead><tr><th>الفحص</th><th>الحالة</th><th>عدد السجلات</th></tr></thead><tbody>${j.checks.map(x=>`<tr><td>${escapeHtml(x.name)}</td><td>${escapeHtml(labels[x.status]||'غير معروف')}</td><td>${escapeHtml(String(x.count))}</td></tr>`).join('')}</tbody></table></div></details>`).join('')+
           (!(r.jobs||[]).length?'<p>لا توجد مهام تدقيق محفوظة.</p>':'');
