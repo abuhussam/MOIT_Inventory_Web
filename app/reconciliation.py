@@ -577,6 +577,31 @@ CHECKS["live_lot_movement_quantity"] = """
  WHEN A.StoreId=T.ToStoreId AND T.TransType IN(N'IN',N'TRANSFER') THEN L.Qty ELSE 0 END
 """
 
+for kind in ("Sales","Purchase"):
+    CHECKS["live_lot_"+kind.lower()+"_return_cap"] = f"""
+    WITH R AS (
+      SELECT H.OriginalInvoiceId,M.StoreId,M.ItemId,M.LotId,SUM(ABS(M.DeltaQty)) Qty
+      FROM dbo.{kind}Returns H JOIN dbo.InventoryLotMovements M ON M.TransId=H.StockTransId
+      WHERE H.Status=N'POSTED'
+      GROUP BY H.OriginalInvoiceId,M.StoreId,M.ItemId,M.LotId)
+    SELECT COUNT_BIG(*) FROM R JOIN dbo.{kind}Invoices I ON I.InvoiceId=R.OriginalInvoiceId
+    LEFT JOIN dbo.InventoryLotMovements O ON O.TransId=I.StockTransId AND O.StoreId=R.StoreId
+      AND O.ItemId=R.ItemId AND O.LotId=R.LotId
+    WHERE O.TransId IS NULL OR R.Qty>ABS(O.DeltaQty)
+    """
+    CHECKS["live_lot_"+kind.lower()+"_return_reversal"] = f"""
+    WITH Events AS (
+      SELECT H.ReturnId,M.StoreId,M.ItemId,M.LotId,M.DeltaQty
+      FROM dbo.{kind}Returns H JOIN dbo.InventoryLotMovements M ON M.TransId=H.StockTransId
+      WHERE H.Status=N'REVERSED'
+      UNION ALL
+      SELECT H.ReturnId,M.StoreId,M.ItemId,M.LotId,M.DeltaQty
+      FROM dbo.{kind}Returns H JOIN dbo.InventoryLotMovements M ON M.TransId=H.ReversalStockTransId
+      WHERE H.Status=N'REVERSED')
+    SELECT COUNT_BIG(*) FROM (SELECT ReturnId,StoreId,ItemId,LotId FROM Events
+     GROUP BY ReturnId,StoreId,ItemId,LotId HAVING SUM(DeltaQty)<>0) X
+    """
+
 def audit_cursor(cur):
     """Counts only; no row-level personal data persisted in audit job results.
 

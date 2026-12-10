@@ -988,7 +988,24 @@ class BusinessCycle:
             self.check('FEFO replay unchanged')
             self.call('POST','/api/returns/sales',status=400,json=dict(original_invoice_id=sold['invoice_id'],return_date=self.today,
                 refund_type='CREDIT_NOTE',reason='blocked until original lot linkage',lines=[dict(original_line_id=sold['lines'][0]['line_id'],quantity=1)]))
-            self.check('unsupported return blocked without GL')
+            self.check('missing original batch declaration blocked without GL')
+            rbody=dict(request_id=str(uuid4()),original_invoice_id=sold['invoice_id'],return_date=self.today,
+                refund_type='CREDIT_NOTE',reason='UAT physical returned batch',
+                lines=[dict(original_line_id=sold['lines'][0]['line_id'],quantity=1)],
+                lot_returns=[dict(item_id=bulk_item,batch_code='NEW',quantity='1')])
+            self.call('POST','/api/returns/sales',status=400,json=rbody)
+            self.check('wrong original return batch rejected')
+            rbody['lot_returns'][0]['batch_code']='EARLY'
+            sr=self.item('/api/returns/sales',**rbody)
+            self.check('tracked sales return',[(ret,15),(ar,-15),(inv,10),(cogs,-10)])
+            self.ev.equal('sales return exact original batch',balances(self.s1)['EARLY'],D(1))
+            self.ev.equal('sales return replay',self.item('/api/returns/sales',**rbody),sr)
+            self.check('tracked return replay unchanged')
+            self.call('POST',f"/api/sales/invoices/{sold['invoice_id']}/cancel",status=400,
+                      json=dict(cancel_date=self.today,reason='must reverse return first'))
+            self.post(f"/api/returns/sales/{sr['return_id']}/reverse",reversal_date=self.today,reason='UAT reverse original batch')
+            self.check('tracked sales return reversal',[(ret,-15),(ar,15),(inv,-10),(cogs,10)])
+            self.ev.equal('sales return reversal exact original batch',balances(self.s1)['EARLY'],D(0))
             self.post(f"/api/sales/invoices/{sold['invoice_id']}/cancel",cancel_date=self.today,reason='UAT exact lot cancellation')
             self.check('tracked sale cancellation',[(ar,-60),(rev,60),(cogs,-40),(inv,40)])
             self.ev.equal('tracked cancellation exact original lot',balances(self.s1)['EARLY'],D(3))
@@ -999,6 +1016,18 @@ class BusinessCycle:
             self.ev.equal('tracked transfer reversal',balances(self.s1)['EARLY'],D(3))
             self.ev.equal('tracked transfer reversal destination',balances(self.s2)['EARLY'],D(0))
             self.check('tracked transfer and reversal no GL')
+            pbody=dict(request_id=str(uuid4()),original_invoice_id=received['invoice_id'],return_date=self.today,
+                refund_type='DEBIT_NOTE',reason='UAT physical purchase return',
+                lines=[dict(original_line_id=received['lines'][0]['line_id'],quantity=1)],
+                lot_returns=[dict(item_id=bulk_item,batch_code='NEW',quantity='1')])
+            pr=self.item('/api/returns/purchases',**pbody)
+            self.check('tracked purchase return',[(inv,-10),(ap,10)])
+            self.ev.equal('purchase return original lot',balances(self.s1)['NEW'],D(1))
+            self.post(f"/api/returns/purchases/{pr['return_id']}/reverse",reversal_date=self.today,reason='UAT reverse purchase return')
+            self.check('tracked purchase return reversal',[(inv,10),(ap,-10)])
+            self.ev.equal('purchase return reverse original lot',balances(self.s1)['NEW'],D(2))
+            alerts=self.get(lotpath+'/expiry-alerts',store_id=self.s1,near_days=10)
+            self.ev.equal('tracked expiry alert scoped only',[(x['batch_code'],x['status']) for x in alerts['items']],[('EARLY','NEAR_EXPIRY')])
             self.post(f"/api/purchasing/invoices/{received['invoice_id']}/cancel",cancel_date=self.today,reason='UAT exact lot cancellation')
             self.check('tracked receipt cancellation',[(inv,-20),(ap,20)])
             self.ev.equal('tracked receipt reverse exact lot',balances(self.s1)['NEW'],D(0))

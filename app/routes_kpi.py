@@ -5,7 +5,7 @@ from typing import Callable, Optional
 from datetime import date
 from .inventory_insight import insight, save_rule, reorder_alerts
 from .inventory_lot_observation import record_count, inspect_count
-from .inventory_lot_live import activate, live_status
+from .inventory_lot_live import activate, live_status, expiry_alerts
 from .posting_transaction import PostingConflict
 from pydantic import BaseModel, Field, StrictBool
 
@@ -176,6 +176,19 @@ def build_kpi_router(
         except ValueError as exc:raise HTTPException(status_code=409,detail=str(exc))
         except KeyError:raise HTTPException(status_code=404,detail="الصنف أو المخزن غير متاح.")
         except Exception:raise HTTPException(status_code=500,detail="تعذر قراءة التشغيلات الحية.")
+
+    @router.get("/inventory-insight/lots/expiry-alerts")
+    def lot_expiry_alerts(store_id:int=Query(gt=0),near_days:int=Query(default=30,ge=0,le=365),
+                           after_lot_id:int=Query(default=0,ge=0),limit:int=Query(default=50,ge=1,le=100),
+                           session=Depends(get_current_session)):
+        enforce_permission(session.permissions,"ExecutiveKPIs","view")
+        enforce_permission(session.permissions,"Reports","view")
+        if kpi_svc.sales.is_demo:raise HTTPException(status_code=409,detail="التتبع الحي يتطلب SQL.")
+        if not any(s["store_id"]==store_id and s["is_leaf"] for s in kpi_svc.sales.master.list_stores(include_inactive=False)):
+            raise HTTPException(status_code=404,detail="المخزن الطرفي غير متاح.")
+        try:return expiry_alerts(kpi_svc.store,store_id,near_days,after_lot_id,limit)
+        except ValueError as exc:raise HTTPException(status_code=409,detail=str(exc))
+        except Exception:raise HTTPException(status_code=500,detail="تعذر قراءة تنبيهات الصلاحية.")
 
     @router.get("/export-excel")
     def api_export_executive_excel(

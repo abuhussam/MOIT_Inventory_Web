@@ -25,6 +25,11 @@ class ReturnLinePayload(BaseModel):
         return legacy_input_number(value)
 
 
+class LotReturnRow(BaseModel):
+    item_id: int = Field(gt=0)
+    batch_code: Optional[str] = Field(default=None,max_length=100)
+    quantity: str = Field(max_length=20)
+
 class SalesReturnPayload(BaseModel):
     request_id: Optional[str] = Field(None, max_length=36)
     original_invoice_id: int
@@ -34,6 +39,7 @@ class SalesReturnPayload(BaseModel):
     bank_account_id: Optional[int] = None
     reason: str = ""
     lines: List[ReturnLinePayload]
+    lot_returns: Optional[List[LotReturnRow]] = Field(default=None,max_length=200)
 
 
 class DistributedReturnPart(BaseModel):
@@ -41,6 +47,7 @@ class DistributedReturnPart(BaseModel):
     cash_box_id: Optional[int] = None
     bank_account_id: Optional[int] = None
     lines: List[ReturnLinePayload] = Field(min_length=1,max_length=100)
+    lot_returns: Optional[List[LotReturnRow]] = Field(default=None,max_length=200)
 
 
 class DistributedReturnPayload(BaseModel):
@@ -65,6 +72,7 @@ class PurchaseReturnPayload(BaseModel):
     bank_account_id: Optional[int] = None
     reason: str = ""
     lines: List[ReturnLinePayload]
+    lot_returns: Optional[List[LotReturnRow]] = Field(default=None,max_length=200)
 
 
 def _map_err(exc: Exception) -> HTTPException:
@@ -127,7 +135,7 @@ def build_returns_router(
     ):
         enforce_permission(session.permissions, "PartialReturns", "add")
         try:
-            return {"ok": True, "item": returns_svc.create_sales_return(body.dict(), session.user_id)}
+            return {"ok": True, "item": returns_svc.create_sales_return(body.model_dump(exclude={"lot_returns"} if body.lot_returns is None else set()), session.user_id)}
         except Exception as exc:
             raise _map_err(exc)
 
@@ -138,7 +146,10 @@ def build_returns_router(
         if os.environ.get("MOIT_POS_MIXED_PILOT","0")!="1" or os.environ.get("MOIT_POS_WORKSPACE_PILOT","0")!="1":
             raise HTTPException(status_code=404,detail="مسار المرتجع الموزع التجريبي غير مفعّل.")
         try:
-            return {"ok":True,"item":returns_svc.create_distributed_sales_return(body.model_dump(),session.user_id)}
+            data=body.model_dump()
+            for part in data["parts"]:
+                if part["lot_returns"] is None:part.pop("lot_returns")
+            return {"ok":True,"item":returns_svc.create_distributed_sales_return(data,session.user_id)}
         except Exception as exc:
             raise _map_err(exc)
 
@@ -168,7 +179,7 @@ def build_returns_router(
     ):
         enforce_permission(session.permissions, "PartialReturns", "add")
         try:
-            return {"ok": True, "item": returns_svc.create_purchase_return(body.dict(), session.user_id)}
+            return {"ok": True, "item": returns_svc.create_purchase_return(body.model_dump(exclude={"lot_returns"} if body.lot_returns is None else set()), session.user_id)}
         except Exception as exc:
             raise _map_err(exc)
 

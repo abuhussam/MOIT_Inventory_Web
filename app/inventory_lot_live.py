@@ -2,7 +2,7 @@
 Unsupported tracked paths fail closed; WAC is not recalculated here.
 """
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from contextlib import contextmanager
 from .inventory_insight import _scope, quantity_input, exact
@@ -89,13 +89,17 @@ def existing_scopes(conn,tid):
 def preflight(conn,tt,from_id,to_id,lines,payload,trans_date):
     scopes=scopes_for(conn,from_id,to_id,lines)
     receipts=payload.get("_lot_receipts")
+    return_rows=payload.get("_lot_return_rows")
+    origin=payload.get("_lot_origin")
+    reversal=payload.get("_lot_reverse_trans")
     if not scopes:
-        if receipts:raise ValueError("التشغيلات المحددة تتطلب تفعيل الصنف والمخزن.")
+        if receipts or return_rows:raise ValueError("التشغيلات المحددة تتطلب تفعيل الصنف والمخزن.")
         return scopes
     if payload.get("_lot_unsupported"):raise ValueError("هذا المسار لا يدعم بعد منشأ التشغيلات.")
     if str(trans_date)!=date.today().isoformat():raise ValueError("المسار التجريبي للتشغيلات يدعم الحركات بتاريخ اليوم فقط.")
-    if tt=="IN" and not receipts:raise ValueError("حدد تشغيلات التوريد وكمياتها الأساسية.")
-    if tt=="OUT" and not payload.get("_lot_sale"):raise ValueError("الصرف المدعوم للتشغيلات هو فاتورة البيع فقط.")
+    if origin and not return_rows:raise ValueError("حدد التشغيلات الفعلية المرتجعة وكمياتها الأساسية.")
+    if tt=="IN" and not (receipts or origin or reversal):raise ValueError("حدد تشغيلات التوريد وكمياتها الأساسية.")
+    if tt=="OUT" and not (payload.get("_lot_sale") or origin or reversal):raise ValueError("الصرف المدعوم للتشغيلات هو فاتورة البيع أو المرتجع الموثق.")
     if tt=="TRANSFER":
         for _,iid in scopes:
             if (int(from_id),iid) not in scopes or (int(to_id),iid) not in scopes:
@@ -137,6 +141,68 @@ def _fefo(cur,sid,iid,qty):
     if qty:raise ValueError("التشغيلات ذات الصلاحية المعروفة لا تكفي للصرف.")
     return plan
 
+def _original_return_allocations(cur,origin,rows,scopes,quantities,tt):
+    """Explicit actual batch, capped by original movement and all posted returns.
+    Original invoice lines must be unique per tracked item: current lot evidence
+    is aggregated by transaction/item, not document line. Never guess provenance.
+    """
+    kind=origin["kind"]
+    if kind not in ("Sales","Purchase") or tt!=("IN" if kind=="Sales" else "OUT"):
+        raise ValueError("نوع مرجع التشغيل غير صالح.")
+    inv_id=int(origin["invoice_id"])
+    cur.execute(f"""SELECT StockTransId FROM dbo.{kind}Invoices WHERE InvoiceId=? AND Status=N'POSTED'""",(inv_id,))
+    head=cur.fetchone()
+    if not head or head[0] is None:raise ValueError("لا يوجد سند مخزون أصلي موثق.")
+    cur.execute(f"SELECT ItemId,COUNT(*) FROM dbo.{kind}InvoiceLines WHERE InvoiceId=? GROUP BY ItemId",(inv_id,))
+    multiplicity=dict(cur.fetchall())
+    if any(multiplicity.get(iid)!=1 for _,iid in scopes):
+        raise ValueError("لا تتوفر أدلة تشغيل على مستوى سطور الصنف المكرر في الفاتورة.")
+    cur.execute("""SELECT M.StoreId,M.ItemId,M.LotId,M.DeltaQty,L.BatchCode
+       FROM dbo.InventoryLotMovements M JOIN dbo.InventoryLiveLots L ON L.LotId=M.LotId
+       WHERE M.TransId=?""",(head[0],))
+    original={(s,i,l):(abs(q),c) for s,i,l,q,c in cur.fetchall()
+              if (s,i) in scopes and ((q<0)==(tt=="IN"))}
+    cur.execute(f"""SELECT M.StoreId,M.ItemId,M.LotId,SUM(M.DeltaQty)
+       FROM dbo.{kind}Returns H JOIN dbo.InventoryLotMovements M ON M.TransId=H.StockTransId
+       WHERE H.OriginalInvoiceId=? AND H.Status=N'POSTED'
+       GROUP BY M.StoreId,M.ItemId,M.LotId""",(inv_id,))
+    prior={(s,i,l):abs(q) for s,i,l,q in cur.fetchall()}
+    # A historical return without provenance must not expand the original cap.
+    cur.execute(f"""SELECT DISTINCT L.ItemId FROM dbo.{kind}Returns H
+       JOIN dbo.{kind}ReturnLines L ON L.ReturnId=H.ReturnId
+       WHERE H.OriginalInvoiceId=? AND H.Status=N'POSTED'
+       AND NOT EXISTS(SELECT 1 FROM dbo.InventoryLotMovements M
+         WHERE M.TransId=H.StockTransId AND M.ItemId=L.ItemId AND M.StoreId=H.StoreId)""",(inv_id,))
+    if {r[0] for r in cur.fetchall()} & {iid for _,iid in scopes}:
+        raise ValueError("مرتجع سابق دون دليل تشغيل؛ يلزم التدقيق.")
+    index={(s,i,(c.casefold() if c is not None else None)):l for (s,i,l),(_,c) in original.items()}
+    totals=defaultdict(Decimal); allocations={}
+    for row in rows:
+        iid=int(row["item_id"]); code=row.get("batch_code")
+        code=code.strip().casefold() if code is not None else None
+        qty=quantity_input(row["quantity"])
+        matches=[(s,i) for s,i in scopes if i==iid]
+        if len(matches)!=1 or qty is None or qty<=0:raise ValueError("كمية أو نطاق التشغيل المرتجع غير صالح.")
+        sid,_=matches[0]; lid=index.get((sid,iid,code)); key=(sid,iid,lid)
+        if lid is None or key in allocations or qty>original[key][0]-prior.get(key,ZERO):
+            raise ValueError("التشغيل غير مرتبط بالمستند الأصلي أو تجاوز الكمية المتبقية.")
+        allocations[key]=qty if tt=="IN" else -qty
+        totals[iid]+=qty
+    if totals!={iid:quantities[iid] for _,iid in scopes}:
+        raise ValueError("مجموع التشغيلات المرتجعة لا يطابق الكمية الأساسية.")
+    return allocations
+
+def _reverse_allocations(cur,original,scopes,quantities,tt):
+    cur.execute("SELECT StoreId,ItemId,LotId,DeltaQty FROM dbo.InventoryLotMovements WHERE TransId=?",(original,))
+    allocations={(s,i,l):-q for s,i,l,q in cur.fetchall() if (s,i) in scopes}
+    totals=defaultdict(Decimal)
+    for (s,i,l),q in allocations.items():
+        if (q>0)!=(tt=="IN"):raise ValueError("إشارة عكس التشغيل غير صالحة.")
+        totals[i]+=abs(q)
+    if totals!={iid:quantities[iid] for _,iid in scopes}:
+        raise ValueError("لا تتوفر حركة تشغيل أصلية كاملة لعكس المرتجع.")
+    return allocations
+
 def post_movement(conn,tid,tt,from_id,to_id,scopes,payload):
     if not scopes:return
     cur=conn.cursor()
@@ -144,7 +210,11 @@ def post_movement(conn,tid,tt,from_id,to_id,scopes,payload):
         cur.execute("SELECT ItemId,SUM(BaseQuantity) FROM dbo.TransactionLines WHERE TransId=? GROUP BY ItemId",(tid,))
         quantities={int(i):q for i,q in cur.fetchall()}
         allocations=defaultdict(Decimal)
-        if tt=="IN":
+        if payload.get("_lot_origin"):
+            allocations=_original_return_allocations(cur,payload["_lot_origin"],payload["_lot_return_rows"],scopes,quantities,tt)
+        elif payload.get("_lot_reverse_trans"):
+            allocations=_reverse_allocations(cur,payload["_lot_reverse_trans"],scopes,quantities,tt)
+        elif tt=="IN":
             seen=set(); sums=defaultdict(Decimal)
             for r in payload["_lot_receipts"]:
                 iid=int(r["item_id"]); code=r["batch_code"].strip(); expiry=date.fromisoformat(str(r["expiry_date"]));qty=quantity_input(r["quantity"])
@@ -176,6 +246,12 @@ def cancel_preflight(conn,tid,document_cancel):
     cur=conn.cursor()
     try:
         _verify(cur,scopes)
+        # Do not cancel an invoice while any of its returns remains posted.
+        for kind in ("Sales","Purchase"):
+            cur.execute(f"""SELECT TOP(1) R.ReturnId FROM dbo.{kind}Returns R
+              JOIN dbo.{kind}Invoices I ON I.InvoiceId=R.OriginalInvoiceId
+              WHERE I.StockTransId=? AND R.Status=N'POSTED'""",(tid,))
+            if cur.fetchone():raise ValueError("اعكس المرتجعات المرحلة قبل إلغاء الفاتورة الأصلية.")
         cur.execute("SELECT DISTINCT StoreId,ItemId FROM dbo.InventoryLotMovements WHERE TransId=?",(tid,))
         if set((int(s),int(i)) for s,i in cur.fetchall())!=scopes:
             raise ValueError("الحركة سابقة لتفعيل التشغيلات أو أدلتها غير مكتملة.")
@@ -209,3 +285,25 @@ def live_status(store,item_code,sid):
                 {"batch_code":c,"expiry_date":e.isoformat() if e else None,"quantity":exact(q)} for c,e,q in cur.fetchall()],
                 "cost_method":"UNCHANGED_WAC","pilot":True}
         finally:finish_sql_cursor(cur)
+
+def expiry_alerts(store,sid,near_days,after_lot_id=0,limit=50):
+    """One bounded page of nonzero tracked live lots only."""
+    today=date.today()
+    with store._connect() as conn:
+        cur=conn.cursor()
+        try:
+            cur.execute("""SELECT TOP (?) B.LotId,B.ItemId,I.ItemCode,I.ItemName,L.BatchCode,L.ExpiryDate,B.Quantity
+              FROM dbo.InventoryLotBalances B JOIN dbo.InventoryLiveLots L ON L.LotId=B.LotId
+              JOIN dbo.Items I ON I.ItemId=B.ItemId JOIN dbo.Stores S ON S.StoreId=B.StoreId
+              WHERE B.StoreId=? AND B.LotId>? AND B.Quantity>0 AND I.IsActive=1 AND S.IsActive=1
+                AND (L.ExpiryDate IS NULL OR L.ExpiryDate<=?)
+              ORDER BY B.LotId""",(limit+1,sid,after_lot_id,today+timedelta(days=near_days)))
+            rows=cur.fetchall()
+            _verify(cur,{(sid,r[1]) for r in rows})
+        finally:finish_sql_cursor(cur)
+    return {"store_id":sid,"as_of":today.isoformat(),"near_days":near_days,"scope":"ACTIVE_TRACKED_LOTS_ONLY",
+      "items":[{"lot_id":l,"item_id":i,"item_code":c,"item_name":n,"batch_code":b,
+                "expiry_date":e.isoformat() if e else None,"quantity":exact(q),
+                "status":"UNKNOWN" if e is None else "EXPIRED_OR_DUE_TODAY" if e<=today else "NEAR_EXPIRY"}
+               for l,i,c,n,b,e,q in rows[:limit]],
+      "next_after_lot_id":rows[limit-1][0] if len(rows)>limit else None,"posting":False}

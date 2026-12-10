@@ -302,7 +302,7 @@ class PartialReturnsService:
                 "cash_box_id":target if method=="CASH" else None,
                 "bank_account_id":target if method=="BANK" else None,
                 "reason":reason+" | مجموعة "+str(key)+" / "+str(index+1),
-                "lines":p["lines"]})
+                "lines":p["lines"], **({"lot_returns":p["lot_returns"]} if p.get("lot_returns") is not None else {})})
         documents=[]
         for p in prepared:
             documents.append(self.create_sales_return(p,actor_id))
@@ -509,7 +509,9 @@ class PartialReturnsService:
             "trans_type": "IN",
             "trans_date": ret_date,
             "to_store_id": store_id,
-            "_skip_gl_autopost": True, "_lot_unsupported": True,
+            "_skip_gl_autopost": True,
+            "_lot_origin": {"kind":"Sales","invoice_id":orig_inv_id},
+            "_lot_return_rows": data.get("lot_returns"),
             "notes": f"مرتجع مبيعات آلي للفاتورة ({inv['invoice_no']}) {reason}".strip(),
             "lines": [
                 {"item_id": pl["item_id"], "unit_id": pl["unit_id"], "quantity": pl["quantity"]}
@@ -850,7 +852,9 @@ class PartialReturnsService:
             "trans_type": "OUT",
             "trans_date": ret_date,
             "from_store_id": store_id,
-            "_skip_gl_autopost": True, "_lot_unsupported": True,
+            "_skip_gl_autopost": True,
+            "_lot_origin": {"kind":"Purchase","invoice_id":orig_inv_id},
+            "_lot_return_rows": data.get("lot_returns"),
             "notes": f"مرتجع مشتريات آلي للفاتورة ({inv['invoice_no']}) {reason}".strip(),
             "lines": [
                 {"item_id": pl["item_id"], "unit_id": pl["unit_id"], "quantity": pl["quantity"]}
@@ -1127,7 +1131,7 @@ class PartialReturnsService:
         try:
             cur = conn.cursor()
             cur.execute(
-                "SELECT ReturnNo, CONVERT(NVARCHAR(10), ReturnDate, 23), StoreId, JournalId, Status FROM dbo.SalesReturns WITH (UPDLOCK, HOLDLOCK) WHERE ReturnId=?;",
+                "SELECT ReturnNo, CONVERT(NVARCHAR(10), ReturnDate, 23), StoreId, JournalId, Status, StockTransId FROM dbo.SalesReturns WITH (UPDLOCK, HOLDLOCK) WHERE ReturnId=?;",
                 (int(return_id),),
             )
             r = cur.fetchone()
@@ -1145,7 +1149,7 @@ class PartialReturnsService:
             st_res = self.ops.save_transaction(
                 {
                     "trans_type": "OUT", "trans_date": rdate, "from_store_id": int(r[2]),
-                    "_skip_gl_autopost": True, "_lot_unsupported": True, "notes": f"عكس مرتجع مبيعات {r[0]}: {clean_reason}",
+                    "_skip_gl_autopost": True, "_lot_reverse_trans": r[5], "_lot_unsupported": not r[5], "notes": f"عكس مرتجع مبيعات {r[0]}: {clean_reason}",
                     "lines": [{"item_id": int(l[0]), "unit_id": int(l[1]), "quantity": float(l[2])} for l in rlines],
                 },
                 actor_id=actor_id,
@@ -1249,7 +1253,7 @@ class PartialReturnsService:
         try:
             cur = conn.cursor()
             cur.execute(
-                "SELECT ReturnNo, CONVERT(NVARCHAR(10), ReturnDate, 23), StoreId, JournalId, Status FROM dbo.PurchaseReturns WITH (UPDLOCK, HOLDLOCK) WHERE ReturnId=?;",
+                "SELECT ReturnNo, CONVERT(NVARCHAR(10), ReturnDate, 23), StoreId, JournalId, Status, StockTransId FROM dbo.PurchaseReturns WITH (UPDLOCK, HOLDLOCK) WHERE ReturnId=?;",
                 (int(return_id),),
             )
             r = cur.fetchone()
@@ -1273,7 +1277,7 @@ class PartialReturnsService:
             st_res = self.ops.save_transaction(
                 {
                     "trans_type": "IN", "trans_date": rdate, "to_store_id": int(r[2]),
-                    "_skip_gl_autopost": True, "_lot_unsupported": True, "notes": f"عكس مرتجع مشتريات {r[0]}: {clean_reason}",
+                    "_skip_gl_autopost": True, "_lot_reverse_trans": r[5], "_lot_unsupported": not r[5], "notes": f"عكس مرتجع مشتريات {r[0]}: {clean_reason}",
                     "lines": [{"item_id": int(l[0]), "unit_id": int(l[1]), "quantity": float(l[2])} for l in rlines],
                 },
                 actor_id=actor_id,
