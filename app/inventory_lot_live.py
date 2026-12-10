@@ -425,3 +425,27 @@ def apply_annual(conn,inventory_id,scopes,allocations):
             if dict(actual)!=expected:raise ValueError("تسوية التشغيلات لا تطابق سند الجرد.")
         _verify(cur,scopes)
     finally:finish_sql_cursor(cur)
+
+def annual_lot_template(store,inventory_id):
+    """Read-only physical count template. Never prefill actual quantities."""
+    with store._connect() as conn:
+        cur=conn.cursor()
+        try:
+            cur.execute("SELECT StoreId FROM dbo.AnnualInventorySessions WHERE InventoryId=?",(inventory_id,))
+            head=cur.fetchone()
+            if head is None:raise KeyError("جلسة الجرد غير موجودة.")
+            cur.execute("""SELECT TOP(1001) S.ItemId,I.ItemName,I.ItemCode
+              FROM dbo.AnnualInventoryLines A JOIN dbo.InventoryLotScopes S ON S.ItemId=A.ItemId
+              JOIN dbo.Items I ON I.ItemId=S.ItemId WHERE A.InventoryId=? AND S.StoreId=? ORDER BY S.ItemId""",(inventory_id,head[0]))
+            items=cur.fetchall()
+            if len(items)>1000:raise ValueError("عدد الأصناف المفعلة يتجاوز حد الجرد التجريبي.")
+            cur.execute("""SELECT TOP(1001) B.ItemId,L.BatchCode,L.ExpiryDate,B.Quantity
+              FROM dbo.AnnualInventoryLines A JOIN dbo.InventoryLotBalances B ON B.ItemId=A.ItemId
+              JOIN dbo.InventoryLiveLots L ON L.LotId=B.LotId
+              WHERE A.InventoryId=? AND B.StoreId=? AND B.Quantity>0 ORDER BY B.ItemId,L.LotId""",(inventory_id,head[0]))
+            rows=cur.fetchall()
+            if len(rows)>1000:raise ValueError("عدد التشغيلات يتجاوز حد الجرد التجريبي.")
+            return {"items":[{"item_id":i,"item_name":n,"item_code":c} for i,n,c in items],
+                    "rows":[{"item_id":i,"batch_code":c,"expiry_date":e.isoformat() if e else None,
+                             "recorded_quantity":exact(q)} for i,c,e,q in rows],"posting":False}
+        finally:finish_sql_cursor(cur)

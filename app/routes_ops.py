@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 from .amounts import stock_quantity, exact_stock_input
 
 from .ops_store import OperationsService
+from .inventory_lot_live import annual_lot_template
 from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission, has_permission
 from .security import build_content_disposition
@@ -265,6 +266,14 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
             return {"item": ops_svc.get_annual_session_detail(inventory_id)}
         except Exception as exc:
             raise _map_err(exc)
+
+    @router.get("/annual-inventory/{inventory_id}/lot-template")
+    def api_annual_lot_template(inventory_id:int,session=Depends(get_current_session)):
+        enforce_permission(session.permissions,"AnnualInventory","view")
+        enforce_permission(session.permissions,"AnnualInventory","edit")
+        if ops_svc.is_demo:return {"items":[],"rows":[],"posting":False}
+        try:return annual_lot_template(ops_svc.store,inventory_id)
+        except Exception as exc:raise _map_err(exc)
 
     @router.put("/annual-inventory/lines/{line_id}")
     def api_save_annual_line(line_id: int, body: SaveAnnualLinePayload, session=Depends(get_current_session)):
