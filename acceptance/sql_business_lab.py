@@ -217,7 +217,7 @@ class BusinessCycle:
         lab_config(cfg.sql.server,cfg.sql.database)
         tables=("InventoryReorderRules","InventoryLotCounts","InventoryLotCountLines",
                 "InventoryLotScopes","InventoryLiveLots","InventoryLotBalances",
-                "InventoryLotMovements","InventoryLotCancellations","AnnualInventorySessions",
+                "InventoryLotMovements","InventoryLotCancellations","InventoryLotReclassifications","AnnualInventorySessions",
                 "AnnualInventoryLines","AnnualInventoryAudit","StockBalances","Transactions",
                 "TransactionLines","SalesInvoices","SalesInvoiceLines","PurchaseInvoices",
                 "PurchaseInvoiceLines","SalesReturns","SalesReturnLines","PurchaseReturns",
@@ -232,7 +232,7 @@ class BusinessCycle:
                     "\\n".join(sorted(rows)).encode("utf-8")).hexdigest()}
             return result
         before=snapshot()
-        for table in tables[:8]:
+        for table in tables[:9]:
             self.ev.equal("lot restore populated "+table,before[table]["rows"]>0,True)
         svc=BackupRestoreService(cfg,self.store)
         start=perf_counter()
@@ -1140,6 +1140,14 @@ class BusinessCycle:
             self.post(f"/api/sales/invoices/{p_sale['invoice_id']}/cancel",cancel_date=self.today,reason='UAT reverse physical lot sale')
             self.check('POS physical confirmation reversal',[(cash,-15),(rev,15),(cogs,-10),(inv,10)])
             self.ev.equal('POS exact original lot restored',balances(self.s1)['EARLY'],D(3))
+            # Independent second tracked item demonstrates pure zero-net redistribution.
+            other_code=self.query('SELECT ItemCode FROM dbo.Items WHERE ItemId=?',self.i2)[0][0]
+            other_count=self.post(lotpath+'/count',request_id=str(uuid4()),item_code=other_code,store_id=self.s1,
+                evidence_ref='UAT zero-net physical count',lines=[
+                    dict(batch_code='A',expiry_date=early,quantity='2'),
+                    dict(batch_code='B',expiry_date=late,quantity='3')])
+            with patch.dict(os.environ,{"MOIT_LIVE_LOT_PILOT":"1"}):
+                self.post(lotpath+'/activate',item_code=other_code,store_id=self.s1,count_id=other_count['count_id'])
             # Separate year/store session; existing S2 annual count is already closed.
             # S1 tracked item shortage, all other current quantities unchanged.
             count=self.item('/api/ops/annual-inventory',inventory_year=self.year,store_id=self.s1,inventory_date=self.today)
@@ -1149,15 +1157,27 @@ class BusinessCycle:
             aid=count['inventory_id']
             self.call('POST',f'/api/ops/annual-inventory/{aid}/approve',status=400,json={'notes':'missing physical lots'})
             self.check('tracked annual missing evidence rollback')
-            rows=[dict(item_id=bulk_item,batch_code='EARLY',expiry_date=early,quantity='2'),
-                  dict(item_id=bulk_item,batch_code='LATE',expiry_date=late,quantity='5')]
+            rows=[dict(item_id=bulk_item,batch_code='EARLY',expiry_date=early,quantity='1'),
+                  dict(item_id=bulk_item,batch_code='LATE',expiry_date=late,quantity='6'),
+                  dict(item_id=self.i2,batch_code='A',expiry_date=early,quantity='1'),
+                  dict(item_id=self.i2,batch_code='B',expiry_date=late,quantity='4')]
             body=dict(notes='UAT actual shortage',lot_evidence='UAT physical batch recount',lot_counts=rows)
             with patch.object(self.app.state.ops_svc,'_post_inventory_variance_journal',side_effect=RuntimeError('injected lot variance GL failure')):
                 self.call('POST',f'/api/ops/annual-inventory/{aid}/approve',status=500,json=body)
             self.ev.equal('tracked annual rollback exact lot',balances(self.s1)['EARLY'],D(3))
             self.check('tracked annual GL failure rollback')
+            self.ev.equal('tracked reclassification rollback rows',
+                self.query('SELECT COUNT(*) FROM dbo.InventoryLotReclassifications WHERE InventoryId=?',aid)[0][0],0)
             self.item(f'/api/ops/annual-inventory/{aid}/approve',**body)
-            self.ev.equal('tracked annual actual shortage lot',balances(self.s1)['EARLY'],D(2))
+            self.ev.equal('tracked annual mixed shortage lot',balances(self.s1)['EARLY'],D(1))
+            self.ev.equal('tracked annual mixed increase lot',balances(self.s1)['LATE'],D(6))
+            self.ev.equal('tracked annual redistribution zero sum per item',
+                self.query('SELECT ItemId,SUM(DeltaQty) FROM dbo.InventoryLotReclassifications WHERE InventoryId=? GROUP BY ItemId ORDER BY ItemId',aid),
+                [(i,D(0)) for i in sorted([bulk_item,self.i2])])
+            self.ev.equal('tracked annual pure redistribution quantities',
+                {x['batch_code']:dec(x['quantity']) for x in self.get(lotpath+'/live',item_code=other_code,store_id=self.s1)['items']},
+                {'A':D(1),'B':D(4)})
+            self.stock(self.i2,{self.s1:5,self.s2:0},500,100)
             self.check('tracked annual variance',[(cogs,10),(inv,-10)])
             self.stock(bulk_item,{self.s1:7,self.s2:2},90,10)
             self.verify_populated_lot_restore(password,code,bulk_item,lotpath,balances(self.s1))

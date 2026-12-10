@@ -344,8 +344,9 @@ def expiry_alerts(store,sid,near_days,after_lot_id=0,limit=50):
 
 def prepare_annual(conn,inventory_id,rows,evidence_ref):
     """Validate full physical counts for tracked items before legacy approval.
-    The existing procedure produces one signed adjustment per item. Mixed-sign
-    reclassification is not representable and must be refused, not netted away.
+    The existing procedure produces one signed adjustment per item. Split
+    opposite physical differences into an independent zero-sum evidence ledger
+    and residual net variance; do not invent a physical lot-to-lot transfer.
     """
     cur=conn.cursor()
     try:
@@ -398,19 +399,42 @@ def prepare_annual(conn,inventory_id,rows,evidence_ref):
                     if qty==0:raise ValueError("لا حاجة لإنشاء تشغيل جديد برصيد صفري.")
                     lid=_lot(cur,iid,code,expiry);old_qty=ZERO
                 if qty!=old_qty:changes[(sid,iid,lid)]=qty-old_qty
-            if any(q>0 for q in changes.values()) and any(q<0 for q in changes.values()):
-                raise ValueError("إعادة تصنيف التشغيلات ذات الزيادة والنقص المتزامنين تحتاج حركة مستقلة موثقة.")
             allocations.update(changes)
         return scopes,allocations
     finally:finish_sql_cursor(cur)
 
-def apply_annual(conn,inventory_id,scopes,allocations):
+def split_annual_allocations(allocations):
+    """Deterministic quantity-only offset; no assumed physical provenance."""
+    residual=dict(allocations); reclass={}
+    grouped=defaultdict(list)
+    for key in sorted(allocations):grouped[key[:2]].append(key)
+    for keys in grouped.values():
+        pos=[k for k in keys if allocations[k]>0]
+        neg=[k for k in keys if allocations[k]<0]
+        i=j=0
+        while i<len(pos) and j<len(neg):
+            p,n=pos[i],neg[j]
+            take=min(residual[p],-residual[n])
+            reclass[p]=reclass.get(p,ZERO)+take
+            reclass[n]=reclass.get(n,ZERO)-take
+            residual[p]-=take;residual[n]+=take
+            if residual[p]==0:i+=1
+            if residual[n]==0:j+=1
+    return {k:q for k,q in residual.items() if q},reclass
+
+def apply_annual(conn,inventory_id,scopes,allocations,evidence_ref,actor_id):
     if not scopes:return
     cur=conn.cursor()
     try:
         cur.execute("SELECT AdjustmentInTransId,AdjustmentOutTransId FROM dbo.AnnualInventorySessions WHERE InventoryId=?",(inventory_id,))
         inc,out=cur.fetchone()
-        for (sid,iid,lid),qty in sorted(allocations.items()):
+        residual,reclass=split_annual_allocations(allocations)
+        for (sid,iid,lid),qty in sorted(reclass.items()):
+            _delta(cur,sid,iid,lid,qty)
+            cur.execute("""INSERT dbo.InventoryLotReclassifications
+                (InventoryId,StoreId,ItemId,LotId,DeltaQty,EvidenceRef,ActorId)
+                VALUES(?,?,?,?,?,?,?)""",(inventory_id,sid,iid,lid,qty,evidence_ref.strip(),actor_id))
+        for (sid,iid,lid),qty in sorted(residual.items()):
             tid=inc if qty>0 else out
             if tid is None:raise ValueError("لا يوجد سند تسوية مطابق لتشغيل الجرد.")
             _delta(cur,sid,iid,lid,qty)
@@ -420,7 +444,7 @@ def apply_annual(conn,inventory_id,scopes,allocations):
             cur.execute("SELECT ItemId,SUM(BaseQuantity) FROM dbo.TransactionLines WHERE TransId=? GROUP BY ItemId",(tid,))
             expected={int(i):q for i,q in cur.fetchall() if any(i==iid for _,iid in scopes)}
             actual=defaultdict(Decimal)
-            for (_,iid,_),qty in allocations.items():
+            for (_,iid,_),qty in residual.items():
                 if (qty>0)==(tid==inc):actual[iid]+=abs(qty)
             if dict(actual)!=expected:raise ValueError("تسوية التشغيلات لا تطابق سند الجرد.")
         _verify(cur,scopes)

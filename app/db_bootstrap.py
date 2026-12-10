@@ -74,6 +74,7 @@ MIGRATIONS = (
     "036_InventoryReorderRules.sql",
     "037_InventoryLotCounts.sql",
     "038_InventoryLiveLots.sql",
+    "039_InventoryLotReclassification.sql",
 )
 
 
@@ -181,7 +182,9 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
                 IF COL_LENGTH(N'dbo.InventoryLotCounts',N'MovementHash') IS NULL OR OBJECT_ID(N'dbo.InventoryLotCountLines',N'U') IS NULL
                     THROW 51037,N'مخطط أدلة جرد التشغيلات غير مكتمل.',1;
                 IF OBJECT_ID(N'dbo.InventoryLotMovements',N'U') IS NULL OR NOT EXISTS(SELECT 1 FROM sys.triggers WHERE object_id=OBJECT_ID(N'dbo.TR_StockBalances_LotGuard') AND is_disabled=0)
-                    THROW 51038,N'مخطط ترحيل التشغيلات أو الحماية غير مكتمل.',1;""")
+                    THROW 51038,N'مخطط ترحيل التشغيلات أو الحماية غير مكتمل.',1;
+                IF OBJECT_ID(N'dbo.InventoryLotReclassifications',N'U') IS NULL
+                    THROW 51039,N'مخطط إعادة تصنيف التشغيلات غير مكتمل.',1;""")
             return {"status": "already_initialized", "database": database,
                     "verified_migrations": sorted(verified), "legacy_unverified": sorted(already - verified)}
         conn.autocommit = False
@@ -222,7 +225,9 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
                 IF COL_LENGTH(N'dbo.InventoryLotCounts',N'MovementHash') IS NULL OR OBJECT_ID(N'dbo.InventoryLotCountLines',N'U') IS NULL
                     THROW 51037,N'مخطط أدلة جرد التشغيلات غير مكتمل.',1;
                 IF OBJECT_ID(N'dbo.InventoryLotMovements',N'U') IS NULL OR NOT EXISTS(SELECT 1 FROM sys.triggers WHERE object_id=OBJECT_ID(N'dbo.TR_StockBalances_LotGuard') AND is_disabled=0)
-                    THROW 51038,N'مخطط ترحيل التشغيلات أو الحماية غير مكتمل.',1;""")
+                    THROW 51038,N'مخطط ترحيل التشغيلات أو الحماية غير مكتمل.',1;
+                IF OBJECT_ID(N'dbo.InventoryLotReclassifications',N'U') IS NULL
+                    THROW 51039,N'مخطط إعادة تصنيف التشغيلات غير مكتمل.',1;""")
             conn.commit()
         except Exception:
             conn.rollback()

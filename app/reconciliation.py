@@ -564,9 +564,23 @@ CHECKS["live_lot_opening_and_movement_balance"] = """
  UNION ALL
  SELECT M.StoreId,M.ItemId,M.LotId,M.DeltaQty FROM dbo.InventoryLotMovements M
  LEFT JOIN dbo.InventoryLotCancellations C ON C.TransId=M.TransId WHERE C.TransId IS NULL
+ UNION ALL
+ SELECT R.StoreId,R.ItemId,R.LotId,R.DeltaQty FROM dbo.InventoryLotReclassifications R
  ), Totals AS (SELECT StoreId,ItemId,LotId,SUM(Qty) Qty FROM Events GROUP BY StoreId,ItemId,LotId)
  SELECT COUNT_BIG(*) FROM Totals E FULL JOIN dbo.InventoryLotBalances B ON B.StoreId=E.StoreId AND B.ItemId=E.ItemId AND B.LotId=E.LotId
  WHERE COALESCE(E.Qty,0)<>COALESCE(B.Quantity,0)
+"""
+CHECKS["live_lot_reclassification_zero_sum"] = """
+ SELECT COUNT_BIG(*) FROM (
+ SELECT InventoryId,StoreId,ItemId FROM dbo.InventoryLotReclassifications
+ GROUP BY InventoryId,StoreId,ItemId HAVING SUM(DeltaQty)<>0
+ ) X
+"""
+CHECKS["live_lot_reclassification_closed_scope"] = """
+ SELECT COUNT_BIG(*) FROM dbo.InventoryLotReclassifications R
+ JOIN dbo.AnnualInventorySessions H ON H.InventoryId=R.InventoryId
+ LEFT JOIN dbo.AnnualInventoryLines L ON L.InventoryId=R.InventoryId AND L.ItemId=R.ItemId
+ WHERE H.Status<>N'CLOSED' OR H.StoreId<>R.StoreId OR L.ItemId IS NULL
 """
 CHECKS["live_lot_movement_quantity"] = """
  WITH Actual AS (SELECT TransId,StoreId,ItemId,SUM(DeltaQty) Qty FROM dbo.InventoryLotMovements GROUP BY TransId,StoreId,ItemId)

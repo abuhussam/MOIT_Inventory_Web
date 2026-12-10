@@ -1467,7 +1467,7 @@ class OperationsService:
                     cur=conn.cursor()
                     cur.execute("EXEC dbo.usp_AnnualInventory_ApproveAndClose @InventoryId=?, @UserId=?, @CloseNotes=?;", (inventory_id, actor_id, notes or None))
                     finish_sql_cursor(cur)
-                    lots.apply_annual(conn,inventory_id,tracked,allocations)
+                    lots.apply_annual(conn,inventory_id,tracked,allocations,lot_evidence,actor_id)
                 if tracked:
                     self.store.write_audit_log("AnnualInventory",inventory_id,"APPROVE",f"Lot count evidence: {lot_evidence}; tracked scopes={len(tracked)}",actor_id,conn=conn)
                 cur = conn.cursor()
