@@ -696,7 +696,7 @@ def run(server, output):
                             row.locator('input[aria-label="الصلاحية"]').fill(later)
                             row.locator('input[aria-label="الكمية الأساسية"]').fill("1")
                             row.scroll_into_view_if_needed()
-                            box=form.locator("xpath=ancestor::div[contains(@class,'erp-glass-modal')]")
+                            box=form.locator("xpath=ancestor::div[contains(concat(' ',normalize-space(@class),' '),' erp-glass-modal ')][1]")
                             assert box.bounding_box()["width"]>=900,("purchase dialog constrained by legacy CSS",box.bounding_box())
                             page.screenshot(path=str(Path(output).parent/("g3-"+engine+"-purchase.png")),full_page=False)
                             click_request(page,form.locator('button[type="submit"]'),"POST","/api/purchasing/invoices")
