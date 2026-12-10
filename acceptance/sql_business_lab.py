@@ -208,6 +208,92 @@ class BusinessCycle:
         self.ev.equal(name+' BS flag',bs['is_balanced'],True)
         return pnl
 
+    def verify_populated_pos_restore(self,password,scope,body,did,cid,posted,mixed,mi,report):
+        import hashlib
+        from time import perf_counter
+        from app.backup_store import BackupRestoreService, backup_digest, verify_backup_manifest
+        from app.db_bootstrap import ensure_database_initialized
+        cfg=self.app.state.settings
+        # Revalidate the existing lab guard and actual database identity before
+        # any restore. No production name, server or caller-supplied path.
+        lab_config(cfg.sql.server,cfg.sql.database)
+        with self.store._connect() as db:
+            verify_engine(db,database=True)
+            self.ev.equal('POS restore isolated database identity',
+                          db.cursor().execute('SELECT DB_NAME()').fetchone()[0],cfg.sql.database)
+        tables=('SalesInvoices','SalesInvoiceLines','PosDrafts','PosShifts',
+                'PosInvoicePayments','PosShiftInvoices','PostingRequests',
+                'JournalHeaders','JournalLines','Transactions','TransactionLines',
+                'StockBalances','ItemCosts','SalesReturns','SchemaMigrations')
+        def snapshot():
+            result={}
+            for table in tables:
+                rows=[repr(tuple(bytes(v) if isinstance(v,bytearray) else v for v in row))
+                      for row in self.query('SELECT * FROM dbo.'+table)]
+                result[table]={'rows':len(rows),'sha256':hashlib.sha256(
+                    '\\n'.join(sorted(rows)).encode('utf-8')).hexdigest()}
+            return result
+        before=snapshot()
+        for table in ('SalesInvoices','SalesInvoiceLines','PosDrafts','PosShifts',
+                      'PosInvoicePayments','PosShiftInvoices','PostingRequests','JournalLines','StockBalances'):
+            self.ev.equal('POS restore populated '+table,before[table]['rows']>0,True)
+        svc=BackupRestoreService(cfg,self.store)
+        start=perf_counter()
+        backup=svc.create_backup(1)
+        backup_seconds=perf_counter()-start
+        target=svc.backup_dir/backup['file_name']
+        verify_backup_manifest(target,cfg.sql.database)
+        self.ev.equal('POS backup digest',backup_digest(target),backup['sha256'])
+        self.ev.equal('POS backup not yet restore-tested',backup['restore_tested'],False)
+        spath='/api/sales/pos/shifts/'+scope['shift_id']
+        # A real post-backup suspended draft is a harmless, observable change.
+        # It must disappear after restore; it must never post to GL/stock.
+        mutation_id=str(uuid4())
+        mutation=dict(body,request_id=mutation_id)
+        self.ev.equal('POS post-backup mutation suspended',
+                      self.post(spath+'/drafts',**mutation)['draft']['status'],'SUSPENDED')
+        mutated=snapshot()
+        self.ev.equal('POS post-backup draft count',mutated['PosDrafts']['rows'],before['PosDrafts']['rows']+1)
+        self.ev.equal('POS mutation no financial changes',
+                      {k:v for k,v in mutated.items() if k!='PosDrafts'},
+                      {k:v for k,v in before.items() if k!='PosDrafts'})
+        start=perf_counter()
+        self.ev.equal('POS physical restore',svc.restore_backup(str(target),'RESTORE',1)['ok'],True)
+        restore_seconds=perf_counter()-start
+        self.ev.equal('POS restored exact table digests',snapshot(),before)
+        with self.store._connect() as db:
+            verify_engine(db,database=True)
+            cur=db.cursor()
+            cur.execute('DBCC CHECKDB WITH NO_INFOMSGS, ALL_ERRORMSGS, TABLERESULTS;')
+            errors=[]
+            while True:
+                if cur.description: errors.extend(cur.fetchall())
+                if not cur.nextset(): break
+            self.ev.equal('POS restored CHECKDB error count',len(errors),0)
+            self.ev.equal('POS restored MULTI_USER',cur.execute(
+                'SELECT user_access_desc FROM sys.databases WHERE name=DB_NAME()').fetchone()[0],'MULTI_USER')
+        ensure_database_initialized(cfg)
+        self.post('/api/auth/login',username='admin',password=password)
+        self.ev.equal('POS restore shift report exact parity',self.get(spath+'/report'),report)
+        terminal=self.post(spath+'/drafts/'+did+'/status',claim_id=cid)['draft']
+        self.ev.equal('POS restore posted draft status',terminal['status'],'POSTED')
+        self.ev.equal('POS restore posted draft invoice',terminal['invoice_id'],posted['invoice_id'])
+        receipt=self.get('/api/sales/invoices/request-status/'+mixed['request_id'])
+        self.ev.equal('POS restore mixed receipt committed',receipt['state'],'COMMITTED')
+        self.ev.equal('POS restore mixed invoice identity',receipt['invoice']['invoice_id'],mi['invoice_id'])
+        self.ev.equal('POS restore original mixed allocations',receipt['invoice']['payments'],mi['payments'])
+        self.ev.equal('POS restore original tender receipt',receipt['invoice']['pos_receipt'],mi['pos_receipt'])
+        self.ev.equal('POS restore replay returns original invoice',
+                      self.post(spath+'/sales',**mixed)['invoice']['invoice_id'],mi['invoice_id'])
+        self.ev.equal('POS restore replay no financial or draft mutation',snapshot(),before)
+        self.check('POS restore exact independent ledger')
+        self.ev.data['populated_pos_restore']={'status':'PASS','backup_seconds':round(backup_seconds,3),
+            'restore_seconds':round(restore_seconds,3),'backup_sha256':backup['sha256'],
+            'backup_bytes':target.stat().st_size,'table_digests':before,'checkdb_errors':0,
+            'scope':'isolated synthetic SQL business cycle, not production RPO/RTO or physical device certification'}
+        self.ev.save()
+        print('PASS populated POS restore',json.dumps(self.ev.data['populated_pos_restore']),flush=True)
+
     def run(self,password):
         self.call('POST','/api/auth/login',json=dict(username='admin',password=password))
         from app.permissions import SCREEN_CATALOG
@@ -428,6 +514,10 @@ class BusinessCycle:
             report=self.get(spath+'/report')
             for k,v in [('cash_sales_gross',850),('bank_sales_gross',100),('credit_sales_gross',100),('gross_posted_sales',1050)]:self.ev.amount('shift '+k,report[k],v)
             self.ev.equal('shift posted count',report['posted_count'],2)
+            if self.sql:
+                # Exercise the real restore path with nonempty, posted POS data,
+                # not just an empty POS schema in the earlier financial lab.
+                self.verify_populated_pos_restore(password, scope, body, did, cid, posted, mixed, mi, report)
             def check_mixed_open(expected,age_expected):
                 rows=self.get('/api/treasury/open-invoices',voucher_type='RECEIPT',counter_account_id=ar,currency_id=self.base)['items']
                 row=next((r for r in rows if r['invoice_id']==mi['invoice_id']),None)
