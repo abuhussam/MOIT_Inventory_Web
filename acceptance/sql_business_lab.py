@@ -1161,6 +1161,37 @@ class BusinessCycle:
             self.check('tracked annual variance',[(cogs,10),(inv,-10)])
             self.stock(bulk_item,{self.s1:7,self.s2:2},90,10)
             self.verify_populated_lot_restore(password,code,bulk_item,lotpath,balances(self.s1))
+        if self.sql:
+            from datetime import timedelta
+            from decimal import localcontext
+            path='/api/kpi/inventory-insight/ledger-turnover'
+            # All preceding lab events were posted on today's date.
+            turnover=self.get(path,date_from=self.today,date_to=self.today)
+            self.ev.equal('GL turnover no fabricated opening',turnover['opening_inventory_base'],None)
+            self.ev.equal('GL turnover no fabricated ratio',turnover['turnover_times'],None)
+            self.ev.amount('GL turnover closing exact independent ledger',turnover['closing_inventory_base'],self.expected[inv])
+            self.ev.amount('GL turnover net cost exact independent ledger',turnover['period_cogs_base'],self.expected[cogs])
+            self.call('GET',path,status=400,params=dict(date_from=self.today,date_to=(date.today()+timedelta(days=1)).isoformat()))
+            if date.today().month!=1 or date.today().day!=1:
+                yesterday=(date.today()-timedelta(days=1)).isoformat()
+                historical=master.create_item('UAT turnover dated history',cat,self.unit,1)['item_id']
+                historical_invoice=self.invoice('purchasing',self.invoice_body('purchasing',historical,5,20,'CREDIT',invoice_date=yesterday,due_date=self.today),
+                    'historical turnover opening purchase',[(inv,100),(ap,-100)],100)
+                data=self.get(path,date_from=self.today,date_to=self.today)
+                self.ev.amount('GL turnover historical opening',data['opening_inventory_base'],100)
+                self.ev.amount('GL turnover historical closing',data['closing_inventory_base'],self.expected[inv])
+                self.ev.amount('GL turnover period net cost',data['period_cogs_base'],self.expected[cogs])
+                with localcontext() as ctx:
+                    ctx.prec=48
+                    avg=(D(100)+dec(self.expected[inv]))/D(2)
+                    ratio=(dec(self.expected[cogs])/avg).quantize(D('0.000001'))
+                self.ev.amount('GL turnover average independent',data['average_inventory_base'],avg)
+                self.ev.amount('GL turnover ratio independent',data['turnover_times'],ratio)
+                self.post(f"/api/purchasing/invoices/{historical_invoice['invoice_id']}/cancel",cancel_date=self.today,reason='UAT historical turnover reversal')
+                self.check('historical opening purchase reversed',[(inv,-100),(ap,100)])
+                after=self.get(path,date_from=self.today,date_to=self.today)
+                self.ev.amount('GL turnover preserves opening after later reversal',after['opening_inventory_base'],100)
+                self.ev.amount('GL turnover closing after later reversal',after['closing_inventory_base'],self.expected[inv])
         pnl=self.reports('pre-close')
         prev=self.get('/api/closing/year-end/preview',fiscal_year_id=self.fy);self.ev.amount('closing preview',prev['net_income_base'],pnl)
         close_entries=[(aid,-amt) for aid,amt in self.expected.items() if amt and self.roots[aid] in ('REVENUE','EXPENSE')]+[(a['3103'],-pnl)]

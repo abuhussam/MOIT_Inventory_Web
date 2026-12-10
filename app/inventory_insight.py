@@ -239,3 +239,65 @@ def portfolio(store,store_id,start,end,mode,limit=50):
                 "gross_profit":exact(profit if count else ZERO) if not missing else None,
                 "profit_status":"REVIEW_REQUIRED" if missing else "RECORDED_DOCUMENTS_ONLY" if count else "NO_ACTIVITY"}
                for i,c,n,u,q,s,net,revenue,cost,profit,missing,count in data[:limit]]}
+
+def ledger_turnover(store,start,end):
+    """Company-wide GL valuation, by current configured inventory/COGS accounts.
+    Opening: posted and reversed original entries before start; closing: all
+    such entries through end. Period COGS excludes fiscal closing and its reversal.
+    Not item/store historical WAC; no missing opening evidence assumed zero.
+    """
+    if start>end or end>date.today() or (end-start).days>366:
+        raise ValueError("حدد فترة صحيحة لا تتجاوز 367 يوماً.")
+    from .posting_transaction import transaction
+    with transaction(store) as conn:
+        cur=conn.cursor()
+        try:
+            cur.execute("""SELECT S.SettingKey,S.AccountId FROM dbo.AccountingSettings S
+              WHERE S.SettingKey IN(N'INVENTORY_ASSET',N'COGS')""")
+            settings=dict(cur.fetchall())
+            inv=settings.get("INVENTORY_ASSET");cogs=settings.get("COGS")
+            if not inv or not cogs or inv==cogs:raise ValueError("راجع حسابات المخزون وتكلفة المبيعات أولاً.")
+            cur.execute("""SELECT COUNT_BIG(CASE WHEN L.AccountId=? AND H.JournalDate<? THEN 1 END),
+                COUNT_BIG(CASE WHEN L.AccountId=? THEN 1 END),
+                SUM(CASE WHEN L.AccountId=? AND H.JournalDate<? THEN L.DebitBase END),
+                SUM(CASE WHEN L.AccountId=? AND H.JournalDate<? THEN L.CreditBase END),
+                SUM(CASE WHEN L.AccountId=? THEN L.DebitBase END),
+                SUM(CASE WHEN L.AccountId=? THEN L.CreditBase END),
+                COUNT_BIG(CASE WHEN L.AccountId=? AND H.JournalDate>=? AND
+                 COALESCE(H.SourceModule,N'')<>N'YEAR_CLOSE' AND
+                 COALESCE(O.SourceModule,N'')<>N'YEAR_CLOSE' THEN 1 END),
+                SUM(CASE WHEN L.AccountId=? AND H.JournalDate>=? AND
+                 COALESCE(H.SourceModule,N'')<>N'YEAR_CLOSE' AND
+                 COALESCE(O.SourceModule,N'')<>N'YEAR_CLOSE' THEN L.DebitBase END),
+                SUM(CASE WHEN L.AccountId=? AND H.JournalDate>=? AND
+                 COALESCE(H.SourceModule,N'')<>N'YEAR_CLOSE' AND
+                 COALESCE(O.SourceModule,N'')<>N'YEAR_CLOSE' THEN L.CreditBase END)
+              FROM dbo.JournalLines L JOIN dbo.JournalHeaders H ON H.JournalId=L.JournalId
+              LEFT JOIN dbo.JournalHeaders O ON H.SourceModule=N'REVERSAL' AND O.JournalId=H.SourceRefId
+              WHERE H.Status IN(N'POSTED',N'REVERSED') AND H.JournalDate<=? AND L.AccountId IN(?,?)""",
+              (inv,start,inv,inv,start,inv,start,inv,inv,cogs,start,cogs,start,cogs,start,end,inv,cogs))
+            opening_rows,closing_rows,od,oc,cd,cc,cost_rows,kd,kc=cur.fetchone()
+        finally:finish_sql_cursor(cur)
+    with localcontext() as ctx:
+        ctx.prec=48
+        opening=od-oc if opening_rows else None
+        closing=cd-cc if closing_rows else None
+        net_cost=kd-kc if cost_rows else None
+        avg=ratio=None
+        if opening is None or closing is None or net_cost is None:
+            status="INSUFFICIENT_RECORDED_HISTORY"
+        elif opening<0 or closing<0 or net_cost<0:
+            status="REVIEW_NEGATIVE_BALANCE_OR_COST"
+        else:
+            avg=(opening+closing)/Decimal(2)
+            if avg<=0:status="ZERO_AVERAGE"
+            else:
+                ratio=(net_cost/avg).quantize(Decimal("0.000001"))
+                status="RECORDED_LEDGER_ONLY"
+        return {"scope":"COMPANY_WIDE","date_from":start.isoformat(),"date_to":end.isoformat(),
+            "inventory_account_id":inv,"cogs_account_id":cogs,"opening_inventory_base":exact(opening),
+            "closing_inventory_base":exact(closing),"average_inventory_base":exact(avg),
+            "period_cogs_base":exact(net_cost),"turnover_times":exact(ratio),"status":status,
+            "opening_evidence_lines":int(opening_rows),"closing_evidence_lines":int(closing_rows),
+            "cogs_evidence_lines":int(cost_rows),"basis":"GL_CURRENT_ACCOUNT_MAPPING_OPENING_CLOSING_AVERAGE_EXCLUDES_YEAR_CLOSE",
+            "historical_coverage_verified":False,"posting":False}

@@ -216,6 +216,7 @@
             <button class="btn" type="button" id="kpiExpiryAlerts">تنبيهات صلاحية التشغيلات الحية</button>
             <label>تحليل الأصناف <select id="kpiPortfolioMode" class="select"><option value="profit">ترتيب مجمل الربح</option><option value="fast">الأكثر نشاطاً (سطور البيع)</option><option value="idle">رصيد موجب بلا بيع مرصود</option></select></label>
             <button class="btn" type="button" id="kpiPortfolio">عرض تحليل الأصناف</button>
+            <button class="btn" type="button" id="kpiLedgerTurnover">دوران المخزون المالي — المنشأة ككل</button>
           </form><div id="kpiInsightResult" role="status" aria-live="polite"></div><div id="kpiReorderResult"></div>`;
           const form=insightBody.querySelector('form'), result=insightBody.querySelector('#kpiInsightResult');
           let insightVersion=0, alertVersion=0;
@@ -259,6 +260,18 @@
               alertBox.querySelector('#kpiExpiryNext')?.addEventListener('click',()=>loadExpiry(l.next_after_lot_id));
             }catch(err){if(isActive()&&version===loadVersion&&seq===alertVersion)alertBox.textContent=arErr(err,'تعذر قراءة تنبيهات الصلاحية.');}
           }
+          insightBody.querySelector('#kpiLedgerTurnover').onclick=async()=>{
+            const seq=++alertVersion,from=form.elements.date_from.value,to=form.elements.date_to.value;
+            if(!from||!to){alertBox.textContent='حدد الفترة أولاً.';return;}
+            alertBox.textContent='جاري قراءة دفتر الأستاذ...';
+            try{
+              const d=await apiFetch('/api/kpi/inventory-insight/ledger-turnover?'+new URLSearchParams({date_from:from,date_to:to}));
+              if(!isActive()||version!==loadVersion||seq!==alertVersion||form.elements.date_from.value!==from||form.elements.date_to.value!==to)return;
+              const statuses={INSUFFICIENT_RECORDED_HISTORY:'بيانات تاريخية غير كافية',REVIEW_NEGATIVE_BALANCE_OR_COST:'رصيد أو تكلفة سالبة تتطلب مراجعة',ZERO_AVERAGE:'متوسط المخزون صفري؛ لا نسبة',RECORDED_LEDGER_ONLY:'نسبة محسوبة من دفتر الأستاذ المسجل'};
+              const rows=[['قيمة المخزون قبل الفترة',d.opening_inventory_base],['قيمة المخزون بنهاية الفترة',d.closing_inventory_base],['متوسط القيمتين',d.average_inventory_base],['تكلفة المبيعات في الفترة',d.period_cogs_base],['معدل الدوران (مرة)',d.turnover_times],['الحالة',statuses[d.status]]];
+              alertBox.innerHTML=`<h4>دوران المخزون المالي — المنشأة ككل</h4><p>ليس خاصاً بالمخزن المحدد؛ يعتمد على الحسابات الحالية المسجلة في دفتر الأستاذ، بما فيها القيود العكسية، مع استبعاد الإقفال السنوي وعكسه من التكلفة. لا يُفترض رصيد افتتاحي مفقود. لا يشهد على اكتمال التاريخ المستورد أو ثبات إعداد الحسابات.</p><div class="table-wrap"><table><tbody>${rows.map(([k,v])=>`<tr><th>${show(k)}</th><td class="mono">${show(v)}</td></tr>`).join('')}</tbody></table></div>`;
+            }catch(err){if(isActive()&&version===loadVersion&&seq===alertVersion)alertBox.textContent=arErr(err,'تعذر قراءة دوران المخزون.');}
+          };
           insightBody.querySelector('#kpiPortfolio').onclick=async()=>{
             const seq=++alertVersion,sid=form.elements.store_id.value,from=form.elements.date_from.value,to=form.elements.date_to.value;
             if(!sid||!from||!to){alertBox.textContent='حدد المخزن والفترة أولاً.';return;}
