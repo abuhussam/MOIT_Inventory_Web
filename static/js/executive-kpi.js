@@ -214,6 +214,8 @@
             <button class="btn btn-primary" type="submit">تحليل الصنف</button>
             <button class="btn" type="button" id="kpiReorderAlerts">تنبيهات حدود الطلب للمخزن</button>
             <button class="btn" type="button" id="kpiExpiryAlerts">تنبيهات صلاحية التشغيلات الحية</button>
+            <label>تحليل الأصناف <select id="kpiPortfolioMode" class="select"><option value="profit">ترتيب مجمل الربح</option><option value="fast">الأكثر نشاطاً (سطور البيع)</option><option value="idle">رصيد موجب بلا بيع مرصود</option></select></label>
+            <button class="btn" type="button" id="kpiPortfolio">عرض تحليل الأصناف</button>
           </form><div id="kpiInsightResult" role="status" aria-live="polite"></div><div id="kpiReorderResult"></div>`;
           const form=insightBody.querySelector('form'), result=insightBody.querySelector('#kpiInsightResult');
           let insightVersion=0, alertVersion=0;
@@ -257,6 +259,25 @@
               alertBox.querySelector('#kpiExpiryNext')?.addEventListener('click',()=>loadExpiry(l.next_after_lot_id));
             }catch(err){if(isActive()&&version===loadVersion&&seq===alertVersion)alertBox.textContent=arErr(err,'تعذر قراءة تنبيهات الصلاحية.');}
           }
+          insightBody.querySelector('#kpiPortfolio').onclick=async()=>{
+            const seq=++alertVersion,sid=form.elements.store_id.value,from=form.elements.date_from.value,to=form.elements.date_to.value;
+            if(!sid||!from||!to){alertBox.textContent='حدد المخزن والفترة أولاً.';return;}
+            const mode=insightBody.querySelector('#kpiPortfolioMode').value;
+            alertBox.textContent='جاري تحليل الأصناف...';
+            try{
+              const d=await apiFetch('/api/kpi/inventory-insight/portfolio?'+new URLSearchParams({store_id:sid,date_from:from,date_to:to,mode,limit:50}));
+              if(!isActive()||version!==loadVersion||seq!==alertVersion||form.elements.store_id.value!==sid||form.elements.date_from.value!==from||form.elements.date_to.value!==to)return;
+              const title={profit:'ترتيب مجمل الربح من المستندات الموثقة',fast:'الأكثر نشاطاً بحسب عدد سطور البيع',idle:'رصيد موجب بلا بيع مرصود في الفترة'}[mode];
+              alertBox.innerHTML=`<h4>${show(title)}</h4><p>الرصيد حالي؛ النشاط من المستندات المرحلة حالياً. لا يمثل دوراناً تاريخياً أو إثبات ركود. ترتيب الربح يستبعد أدلة التكلفة والضريبة الناقصة.</p>
+                ${d.truncated?'<p>عرض أول 50 نتيجة؛ ضيق نطاق الفترة عند الحاجة.</p>':''}
+                <div class="table-wrap"><table><thead><tr><th>الصنف</th><th>الرصيد</th><th>الوحدة</th><th>سطور البيع</th><th>صافي الكمية</th><th>صافي المبيعات</th><th>مجمل الربح</th><th></th></tr></thead><tbody>
+                ${d.items.map((r,i)=>`<tr><td>${show(r.item_name)}</td><td>${show(r.stock_quantity)}</td><td>${show(r.unit_name)}</td><td>${show(r.sale_lines)}</td><td>${show(r.net_sold_quantity)}</td><td>${show(r.net_sales_excluding_tax)}</td><td>${show(r.gross_profit)}</td><td><button type="button" class="btn btn-sm kpiPortfolioDetail" data-idx="${i}">تحليل</button></td></tr>`).join('')||'<tr><td colspan="8">لا توجد نتائج مطابقة.</td></tr>'}</tbody></table></div>`;
+              alertBox.querySelectorAll('.kpiPortfolioDetail').forEach(b=>b.onclick=()=>{
+                form.elements.item_code.value=d.items[Number(b.dataset.idx)].item_code;
+                form.elements.minimum.value='';form.elements.target.value='';form.requestSubmit();
+              });
+            }catch(err){if(isActive()&&version===loadVersion&&seq===alertVersion)alertBox.textContent=arErr(err,'تعذر تحليل الأصناف.');}
+          };
           insightBody.querySelector('#kpiExpiryAlerts').onclick=()=>loadExpiry();
           insightBody.querySelector('#kpiReorderAlerts').onclick=()=>loadAlerts();
           form.elements.store_id.onchange=()=>{++alertVersion;alertBox.textContent='';};

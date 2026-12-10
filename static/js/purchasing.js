@@ -459,6 +459,12 @@
             </table>
           </div>
 
+          <details style="margin-bottom:12px;">
+            <summary>تشغيلات التوريد والصلاحية (للأصناف المفعلة فقط)</summary>
+            <p>أدخل الكمية بالوحدة الأساسية لكل تشغيل فعلي. الخادم يطابق مجموعها مع الفاتورة.</p>
+            <div class="table-wrap"><table><thead><tr><th>الصنف</th><th>التشغيل</th><th>الصلاحية</th><th>الكمية الأساسية</th><th></th></tr></thead><tbody id="piLotRows"></tbody></table></div>
+            <button type="button" id="piLotAdd" class="btn btn-sm">إضافة تشغيل</button>
+          </details>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
             <strong style="color:#FCD34D;">تكاليف التوريد الإضافية (شحن · جمارك · نقل — تُوزّع آلياً على تكلفة الأصناف)</strong>
             <button type="button" id="piAddLcBtn" class="btn btn-sm">+ تكلفة توريد</button>
@@ -503,6 +509,13 @@
           });
         }
         if (!lines.length) throw new Error('يجب إضافة صنف واحد على الأقل للفاتورة.');
+        const lot_receipts=Array.from(form.querySelectorAll('#piLotRows tr')).map(tr=>{
+          const [item,code,expiry,qty]=tr.querySelectorAll('select,input');
+          const row={item_id:Number(item.value),batch_code:code.value.trim(),expiry_date:expiry.value,quantity:qty.value.trim()};
+          if(!lines.some(l=>l.item_id===row.item_id)||!row.batch_code||!row.expiry_date||!/^\d{1,14}(\.\d{1,3})?$/.test(row.quantity)||!/[1-9]/.test(row.quantity))
+            throw Error('تحقق من بيانات التشغيل والكمية الأساسية والصنف الموجود في الفاتورة.');
+          return row;
+        });
         const landed_costs = [];
         for (const tr of Array.from(form.querySelectorAll('#piLcBody tr'))) {
           const ct = tr.querySelector('.lc-type').value.trim();
@@ -536,6 +549,7 @@
             exchange_rate: fd.get('exchange_rate') ? window.ErpInputPro.requireFinancialDecimal(form.querySelector('[name="exchange_rate"]'), 6, 0.000001, 'سعر الصرف') : null,
             lines,
             landed_costs,
+            ...(lot_receipts.length?{lot_receipts}:{}),
           }),
         });
         toast(`تم ترحيل فاتورة المشتريات ${resp.invoice ? resp.invoice.invoice_no : ''} وتحديث المخزون و WAC.`, 'success');
@@ -543,6 +557,17 @@
         load();
       }, 980);
 
+      bd.querySelector('#piLotAdd').onclick=()=>{
+        const tbody=bd.querySelector('#piLotRows');
+        if(tbody.children.length>=200)return;
+        const selected=new Map();
+        bd.querySelectorAll('#piLinesBody .pi-it').forEach(el=>{if(el.value)selected.set(el.value,el.selectedOptions[0]?.textContent||el.value);});
+        if(!selected.size){toast('اختر صنفاً في الفاتورة أولاً.','warning');return;}
+        const row=document.createElement('tr');
+        row.innerHTML='<td><select class="input" aria-label="صنف التشغيل"></select></td><td><input class="input" maxlength="100" aria-label="رمز التشغيل"></td><td><input type="date" class="input" aria-label="الصلاحية"></td><td><input class="input mono" inputmode="decimal" maxlength="20" aria-label="الكمية الأساسية"></td><td><button type="button" class="btn btn-sm">حذف</button></td>';
+        for(const [id,label] of selected)row.querySelector('select').add(new Option(label,id));
+        row.querySelector('button').onclick=()=>row.remove();tbody.appendChild(row);
+      };
       const pSel = bd.querySelector('#piPayType');
       pSel.addEventListener('change', () => {
         bd.querySelector('#piBoxW').style.display = pSel.value === 'CASH' ? 'block' : 'none';

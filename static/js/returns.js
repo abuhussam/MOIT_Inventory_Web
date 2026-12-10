@@ -175,12 +175,29 @@
                   <tbody>${rows}</tbody>
                 </table>
               </div>
+              <details style="margin-bottom:10px;"><summary>التشغيلات المرتجعة فعلياً (للأصناف المفعلة)</summary>
+                <p>حدد التشغيل الأصلي والكمية الأساسية؛ في الدفع المختلط حدد جهة التسوية لكل تشغيل. لا يُفترض رمز التشغيل تلقائياً.</p>
+                <div class="table-wrap"><table><thead><tr><th>الصنف</th><th>التشغيل (فارغ للمجهول)</th><th>الكمية الأساسية</th><th>التخصيص</th><th></th></tr></thead><tbody id="retLotRows"></tbody></table></div>
+                <button id="retLotAdd" type="button" class="btn btn-sm">إضافة تشغيل مرتجع</button>
+              </details>
               <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
                 <input id="retReasonInput" class="input" type="text" placeholder="سبب المرتجع (اختياري)" style="flex:1;min-width:200px;">
                 <button id="retSubmitBtn" class="btn btn-primary" type="button">ترحيل المرتجع وعكس القيد</button>
               </div>
             `;
 
+            box.querySelector('#retLotAdd').onclick=()=>{
+              const tbody=box.querySelector('#retLotRows');
+              if(tbody.children.length>=200)return;
+              const row=document.createElement('tr');
+              row.innerHTML='<td><select class="input" aria-label="الصنف"></select></td><td><input class="input" maxlength="100" aria-label="التشغيل"></td><td><input class="input mono" inputmode="decimal" maxlength="20" aria-label="الكمية الأساسية"></td><td><select class="input" aria-label="التخصيص"></select></td><td><button class="btn btn-sm" type="button">حذف</button></td>';
+              const [item,method]=row.querySelectorAll('select');
+              const unique=new Map((elig.lines||[]).map(l=>[l.item_id,l.item_name]));
+              for(const [id,name] of unique)item.add(new Option(name,id));
+              if(isMixed)tenders.forEach((p,i)=>method.add(new Option(methodLabel(p.method),i)));
+              else{method.add(new Option('تسوية المرتجع','0'));method.disabled=true;}
+              row.querySelector('button').onclick=()=>row.remove();tbody.appendChild(row);
+            };
             document.getElementById('retSubmitBtn').addEventListener('click', async () => {
               if (busy || sequence !== viewSequence || !box.isConnected ||
                   Number(container.querySelector('#retOrigInvSelect')?.value) !== invId) return;
@@ -193,7 +210,22 @@
               const lines = inputs.filter(inp => Number(inp.value) > 0)
                 .map(inp => ({ original_line_id: Number(inp.dataset.origLine), quantity: inp.value }));
               if (!lines.length) { toast('أدخل كمية مرتجعة أكبر من صفر.', 'warning'); return; }
+              const lotRows=Array.from(box.querySelectorAll('#retLotRows tr')).map(tr=>{
+                const [item,code,qty,method]=tr.querySelectorAll('select,input');
+                return {item_id:Number(item.value),batch_code:code.value.trim()||null,quantity:qty.value.trim(),tender:Number(method.value)};
+              });
+              if(lotRows.some(r=>!r.item_id||!/^\d{1,14}(\.\d{1,3})?$/.test(r.quantity)||!/[1-9]/.test(r.quantity))){
+                toast('صحح كميات التشغيلات الأساسية أولاً.','warning');return;
+              }
               const parts=isMixed?tenders.map((p,i)=>({refund_type:p.method==='CREDIT'?'CREDIT_NOTE':p.method,cash_box_id:p.method==='CASH'?p.target_id:null,bank_account_id:p.method==='BANK'?p.target_id:null,lines:inputs.filter(inp=>Number(inp.value)>0&&Number(inp.dataset.tender)===i).map(inp=>({original_line_id:Number(inp.dataset.origLine),quantity:inp.value}))})).filter(p=>p.lines.length):[];
+              if(isMixed){
+                for(const r of lotRows){
+                  const p=tenders[r.tender],method=p?.method==='CREDIT'?'CREDIT_NOTE':p?.method;
+                  const part=parts.find(x=>x.refund_type===method&&(method!=='CASH'||x.cash_box_id===p.target_id)&&(method!=='BANK'||x.bank_account_id===p.target_id));
+                  if(!part){toast('التشغيل المرتجع يتطلب كمية في جهة التسوية المحددة.','warning');return;}
+                  (part.lot_returns ||= []).push({item_id:r.item_id,batch_code:r.batch_code,quantity:r.quantity});
+                }
+              }
               if(isMixed && parts.length>1 && !elig.distributed_enabled){toast('المرتجع الموزع غير مفعّل.','warning');return;}
               const kind = isMixed&&parts.length>1?'distributed-sales':isSales?'sales':'purchases';
               busy = true;
@@ -206,7 +238,7 @@
                 const reason=(box.querySelector('#retReasonInput').value||'').trim();
                 if(kind==='distributed-sales'&&!reason)throw Error('سبب المرتجع الموزع مطلوب.');
                 const body=kind==='distributed-sales'?{original_invoice_id:invId,return_date:elig.return_date,reason,parts}:
-                  {original_invoice_id:invId,reason,...(isMixed?parts[0]:{refund_type:container.querySelector('#retRefundType').value,lines})};
+                  {original_invoice_id:invId,reason,...(isMixed?parts[0]:{refund_type:container.querySelector('#retRefundType').value,lines,...(lotRows.length?{lot_returns:lotRows.map(({item_id,batch_code,quantity})=>({item_id,batch_code,quantity}))}:{})})};
                 const ok = await window.GlassModalPro.askConfirm({
                   title: 'تأكيد ترحيل المرتجع',
                   message: pending ? 'أعد إرسال نفس بيانات المرتجع السابق بالمعرف نفسه فقط. إذا كان مرحلاً ستستعاد نتيجته دون تكرار.' : 'سيتم عكس الكمية والقيد والضريبة. هل تريد المتابعة؟',

@@ -182,3 +182,60 @@ def insight(store, item_code, store_id, start, end, minimum=None, target=None):
                 "net_cogs":exact(cost) if not missing else None,"gross_profit":exact(profit),
                 "expiry_status":"NOT_TRACKED","basis":"CURRENT_POSTED_DOCUMENTS_BY_DOCUMENT_DATE_NOT_AS_OF",
                 "historical_coverage_verified":False,"posting":False}
+
+def portfolio(store,store_id,start,end,mode,limit=50):
+    """Bounded observed sales ranking, not accounting-period historical valuation.
+    Fast: number of posted sales lines (comparable across units, not unique invoices).
+    Idle: positive recorded stock, no posted sale in interval; not certified dead stock.
+    Profit: persisted tax and cost evidence only, with deterministic tie break.
+    """
+    if start>end or end>date.today() or (end-start).days>366:
+        raise ValueError("حدد فترة صحيحة لا تتجاوز 367 يوماً.")
+    filters={"profit":"A.N>0 AND A.Missing=0",
+             "fast":"A.SaleLines>0",
+             "idle":"B.Quantity>0 AND COALESCE(A.SaleLines,0)=0"}
+    orders={"profit":"A.Profit DESC,I.ItemId","fast":"A.SaleLines DESC,I.ItemId","idle":"I.ItemId"}
+    if mode not in filters:raise ValueError("نوع التحليل غير صالح.")
+    with store._connect() as conn:
+        cur=conn.cursor()
+        try:
+            cur.execute("""WITH Events AS (
+             SELECT L.ItemId,L.BaseQuantity Qty,CAST(L.LineTaxableBase AS DECIMAL(28,4)) Revenue,
+              CAST(L.LineCogsBase AS DECIMAL(28,4)) Cost,
+              CASE WHEN L.VatSnapshotRecorded=1 AND L.LineTaxableBase IS NOT NULL
+                   AND L.LineCogsBase>0 THEN 0 ELSE 1 END Missing,1 SaleLine
+             FROM dbo.SalesInvoiceLines L JOIN dbo.SalesInvoices H ON H.InvoiceId=L.InvoiceId
+             WHERE H.StoreId=? AND H.Status=N'POSTED' AND H.InvoiceDate BETWEEN ? AND ?
+             UNION ALL
+             SELECT R.ItemId,-R.BaseQuantity,-CAST(R.LineTaxableBase AS DECIMAL(28,4)),
+              -CAST(R.LineCogsReversedBase AS DECIMAL(28,4)),
+              CASE WHEN O.VatSnapshotRecorded=1 AND R.LineTaxableBase IS NOT NULL
+                   AND R.LineCogsReversedBase>0 THEN 0 ELSE 1 END,0
+             FROM dbo.SalesReturnLines R JOIN dbo.SalesReturns H ON H.ReturnId=R.ReturnId
+             JOIN dbo.SalesInvoiceLines O ON O.LineId=R.OriginalLineId
+             WHERE H.StoreId=? AND H.Status=N'POSTED' AND H.ReturnDate BETWEEN ? AND ?
+             ), Activity AS (
+             SELECT ItemId,COUNT_BIG(*) N,SUM(CAST(Missing AS BIGINT)) Missing,
+              SUM(CAST(SaleLine AS BIGINT)) SaleLines,SUM(Qty) NetQty,
+              SUM(Revenue) Revenue,SUM(Cost) Cost,SUM(Revenue-Cost) Profit
+             FROM Events GROUP BY ItemId
+             )
+             SELECT TOP (?) I.ItemId,I.ItemCode,I.ItemName,U.UnitName,B.Quantity,
+              COALESCE(A.SaleLines,0),A.NetQty,A.Revenue,A.Cost,A.Profit,COALESCE(A.Missing,0),COALESCE(A.N,0)
+             FROM dbo.Items I JOIN dbo.Units U ON U.UnitId=I.UnitId
+             LEFT JOIN dbo.StockBalances B ON B.ItemId=I.ItemId AND B.StoreId=?
+             LEFT JOIN Activity A ON A.ItemId=I.ItemId
+             WHERE I.IsActive=1 AND """+filters[mode]+" ORDER BY "+orders[mode],
+             (store_id,start,end,store_id,start,end,limit+1,store_id))
+            data=cur.fetchall()
+        finally:finish_sql_cursor(cur)
+    return {"mode":mode,"store_id":store_id,"date_from":start.isoformat(),"date_to":end.isoformat(),
+      "basis":"CURRENT_POSTED_DOCUMENTS_AND_CURRENT_STOCK","historical_coverage_verified":False,
+      "truncated":len(data)>limit,"posting":False,
+      "items":[{"item_id":i,"item_code":c,"item_name":n,"unit_name":u,"stock_quantity":exact(q),
+                "sale_lines":int(s),"net_sold_quantity":exact(net if count else ZERO),
+                "net_sales_excluding_tax":exact(revenue if count else ZERO) if not missing else None,
+                "net_cogs":exact(cost if count else ZERO) if not missing else None,
+                "gross_profit":exact(profit if count else ZERO) if not missing else None,
+                "profit_status":"REVIEW_REQUIRED" if missing else "RECORDED_DOCUMENTS_ONLY" if count else "NO_ACTIVITY"}
+               for i,c,n,u,q,s,net,revenue,cost,profit,missing,count in data[:limit]]}

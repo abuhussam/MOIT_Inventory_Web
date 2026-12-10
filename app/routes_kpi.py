@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 from datetime import date
-from .inventory_insight import insight, save_rule, reorder_alerts
+from .inventory_insight import insight, save_rule, reorder_alerts, portfolio
 from .inventory_lot_observation import record_count, inspect_count
 from .inventory_lot_live import activate, live_status, expiry_alerts
 from .posting_transaction import PostingConflict
@@ -190,6 +190,19 @@ def build_kpi_router(
         try:return expiry_alerts(kpi_svc.store,store_id,near_days,after_lot_id,limit)
         except ValueError as exc:raise HTTPException(status_code=409,detail=str(exc))
         except Exception:raise HTTPException(status_code=500,detail="تعذر قراءة تنبيهات الصلاحية.")
+
+    @router.get("/inventory-insight/portfolio")
+    def inventory_portfolio(store_id:int=Query(gt=0),date_from:date=Query(),date_to:date=Query(),
+                            mode:str=Query(default="profit",max_length=10),limit:int=Query(default=50,ge=1,le=100),
+                            session=Depends(get_current_session)):
+        enforce_permission(session.permissions,"ExecutiveKPIs","view")
+        enforce_permission(session.permissions,"Reports","view")
+        if kpi_svc.sales.is_demo:raise HTTPException(status_code=409,detail="تحليل المحفظة يتطلب SQL.")
+        if not any(s["store_id"]==store_id and s["is_leaf"] for s in kpi_svc.sales.master.list_stores(include_inactive=False)):
+            raise HTTPException(status_code=404,detail="المخزن الطرفي غير متاح.")
+        try:return portfolio(kpi_svc.store,store_id,date_from,date_to,mode,limit)
+        except ValueError as exc:raise HTTPException(status_code=400,detail=str(exc))
+        except Exception:raise HTTPException(status_code=500,detail="تعذر قراءة تحليل الأصناف.")
 
     @router.get("/export-excel")
     def api_export_executive_excel(
