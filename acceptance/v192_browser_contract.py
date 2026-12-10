@@ -74,10 +74,16 @@ with sync_playwright() as p:
           window.newPostingId=()=>crypto.randomUUID();
           window.showToast=()=>{};
           window.postCalls=0;
+          window.lotPlanCalls=0;
+          window.posPostingPayload=null;
           window.scanLookups=[];
           window.scanGate=new Promise(resolve=>{window.scanRelease=resolve;});
           const fixture = async (url,opts={})=>{
-            if(opts.method==='POST') { window.postCalls++; throw Error('posting prohibited in fixture'); }
+            if(url==='/api/sales/pos/lot-plan'&&opts.method==='POST'){
+              window.lotPlanCalls++;
+              return {required:true,items:[{item_name:'Fixture item',batch_code:'B-EARLY',expiry_date:'2099-01-01',quantity:'100'}],confirmation:'a'.repeat(64),posting:false};
+            }
+            if(opts.method==='POST') { window.postCalls++;window.posPostingPayload=JSON.parse(opts.body);throw Error('posting prohibited in fixture'); }
             if(url.includes('/customers')) return {items:[{customer_id:1,customer_name:'Fixture customer'}]};
             if(url.includes('/stores')) return {items:[{store_id:1,store_name:'Fixture store',is_leaf:true,is_active:true}]};
             if(url.includes('/units')) return {items:[{unit_id:1,unit_name:'Unit'}]};
@@ -147,6 +153,21 @@ with sync_playwright() as p:
         assert page.locator('#posPayCash').is_enabled()
         assert page.evaluate('window.postCalls') == 0
         results.append({'browser':name,'case':'v20 POS FIFO 100 valid scans + one rejection, actual DOM with synthetic API','status':'PASS'})
+        # The physical FEFO confirmation must await a real affirmative click.
+        page.locator('#posPayCash').click()
+        page.locator('#gcNo').wait_for()
+        assert 'B-EARLY' in page.locator('#glassConfirmBackdrop').inner_text()
+        assert page.evaluate('window.postCalls')==0
+        page.locator('#gcNo').click()
+        page.wait_for_function("!document.querySelector('#posPayCash').disabled")
+        assert page.evaluate('window.postCalls')==0
+        page.locator('#posPayCash').click()
+        page.locator('#gcYes').wait_for()
+        assert page.evaluate('window.postCalls')==0
+        page.locator('#gcYes').click()
+        page.wait_for_function('window.postCalls===1')
+        assert page.evaluate('window.posPostingPayload.lot_confirmation')=='a'*64
+        results.append({'browser':name,'case':'G3 POS FEFO operator cancel/confirm gates actual posting call','status':'PASS'})
 
         # Actual shared paste preview UI, deliberately no backend writes.
         page.reload()
@@ -175,12 +196,12 @@ with sync_playwright() as p:
         # Real returns screen, simulated lost response after a committed write.
         page.reload()
         page.set_content('<main id="masterView"></main>')
+        page.add_script_tag(content=excerpt(source('app.js'), '  window.openGlassConfirmModal = function', '  window.validateDateRangeUI'))
         page.add_script_tag(content=source('returns.js'))
         page.evaluate("""async () => {
           sessionStorage.clear();
           window.newPostingId=()=>crypto.randomUUID();
           window.showToast=()=>{};
-          window.GlassModalPro={askConfirm:async()=>true};
           window.returnWrites=[];
           window.fixture=async(url,opts={})=>{
             if(opts.method==='POST') { window.returnWrites.push(JSON.parse(opts.body)); throw Error('response lost'); }
@@ -195,6 +216,15 @@ with sync_playwright() as p:
         page.locator('#retLoadLinesBtn').click()
         page.locator('.ret-qty-input').fill('0.125')
         page.locator('#retSubmitBtn').click()
+        page.locator('#gcNo').wait_for()
+        assert page.evaluate('returnWrites.length')==0
+        page.locator('#gcNo').click()
+        page.wait_for_function("!document.querySelector('#retSubmitBtn').disabled")
+        assert page.evaluate('returnWrites.length')==0
+        page.locator('#retSubmitBtn').click()
+        page.locator('#gcYes').wait_for()
+        assert page.evaluate('returnWrites.length')==0
+        page.locator('#gcYes').click()
         page.locator('#retCheckPending').wait_for()
         assert page.evaluate('returnWrites.length')==1
         assert page.evaluate('returnWrites[0].lines[0].quantity')=='0.125'
