@@ -208,6 +208,74 @@ class BusinessCycle:
         self.ev.equal(name+' BS flag',bs['is_balanced'],True)
         return pnl
 
+    def verify_populated_lot_restore(self,password,code,item_id,lotpath,expected_balances):
+        import hashlib
+        from time import perf_counter
+        from app.backup_store import BackupRestoreService,backup_digest,verify_backup_manifest
+        from app.db_bootstrap import ensure_database_initialized
+        cfg=self.app.state.settings
+        lab_config(cfg.sql.server,cfg.sql.database)
+        tables=("InventoryReorderRules","InventoryLotCounts","InventoryLotCountLines",
+                "InventoryLotScopes","InventoryLiveLots","InventoryLotBalances",
+                "InventoryLotMovements","InventoryLotCancellations","AnnualInventorySessions",
+                "AnnualInventoryLines","AnnualInventoryAudit","StockBalances","Transactions",
+                "TransactionLines","SalesInvoices","SalesInvoiceLines","PurchaseInvoices",
+                "PurchaseInvoiceLines","SalesReturns","SalesReturnLines","PurchaseReturns",
+                "PurchaseReturnLines","JournalHeaders","JournalLines","ItemCosts",
+                "PostingRequests","SchemaMigrations")
+        def snapshot():
+            result={}
+            for table in tables:
+                rows=[repr(tuple(bytes(v) if isinstance(v,bytearray) else v for v in row))
+                      for row in self.query("SELECT * FROM dbo."+table)]
+                result[table]={"rows":len(rows),"sha256":hashlib.sha256(
+                    "\\n".join(sorted(rows)).encode("utf-8")).hexdigest()}
+            return result
+        before=snapshot()
+        for table in tables[:8]:
+            self.ev.equal("lot restore populated "+table,before[table]["rows"]>0,True)
+        svc=BackupRestoreService(cfg,self.store)
+        start=perf_counter()
+        backup=svc.create_backup(1)
+        backup_seconds=perf_counter()-start
+        target=svc.backup_dir/backup["file_name"]
+        verify_backup_manifest(target,cfg.sql.database)
+        self.ev.equal("lot backup verified digest",backup_digest(target),backup["sha256"])
+        path="/api/kpi/inventory-insight/rule"
+        self.call("PUT",path,json=dict(item_code=code,store_id=self.s1,minimum="8",target="10",enabled=True,revision=0))
+        changed=snapshot()
+        self.ev.equal("lot restore actual post backup mutation",changed["InventoryReorderRules"]["rows"],before["InventoryReorderRules"]["rows"]+1)
+        self.ev.equal("lot restore configuration mutation no financial effect",
+                      {k:v for k,v in changed.items() if k!="InventoryReorderRules"},
+                      {k:v for k,v in before.items() if k!="InventoryReorderRules"})
+        start=perf_counter()
+        self.ev.equal("lot physical restore",svc.restore_backup(str(target),"RESTORE",1)["ok"],True)
+        restore_seconds=perf_counter()-start
+        self.ev.equal("lot restore exact table digests",snapshot(),before)
+        with self.store._connect() as db:
+            verify_engine(db,database=True)
+            cur=db.cursor()
+            cur.execute("DBCC CHECKDB WITH NO_INFOMSGS, ALL_ERRORMSGS, TABLERESULTS;")
+            errors=[]
+            while True:
+                if cur.description:errors.extend(cur.fetchall())
+                if not cur.nextset():break
+            self.ev.equal("lot restore CHECKDB",len(errors),0)
+            self.ev.equal("lot restore MULTI_USER",cur.execute(
+                "SELECT user_access_desc FROM sys.databases WHERE name=DB_NAME()").fetchone()[0],"MULTI_USER")
+        ensure_database_initialized(cfg)
+        self.post("/api/auth/login",username="admin",password=password)
+        actual={r["batch_code"]:dec(r["quantity"]) for r in self.get(lotpath+"/live",item_code=code,store_id=self.s1)["items"]}
+        self.ev.equal("lot restore live balance parity",actual,expected_balances)
+        self.ev.equal("lot restore bootstrap table digests",snapshot(),before)
+        self.check("lot restore exact independent ledger")
+        self.ev.data["populated_lot_restore"]={"status":"PASS","backup_seconds":round(backup_seconds,3),
+            "restore_seconds":round(restore_seconds,3),"backup_bytes":target.stat().st_size,
+            "backup_sha256":backup["sha256"],"table_digests":before,"checkdb_errors":0,
+            "scope":"isolated synthetic SQL lab only"}
+        self.ev.save()
+        print("PASS populated lot restore",json.dumps(self.ev.data["populated_lot_restore"]),flush=True)
+
     def verify_populated_pos_restore(self,password,scope,body,did,cid,posted,mixed,mi,report):
         import hashlib
         from time import perf_counter
@@ -1078,6 +1146,7 @@ class BusinessCycle:
             self.ev.equal('tracked annual actual shortage lot',balances(self.s1)['EARLY'],D(2))
             self.check('tracked annual variance',[(cogs,10),(inv,-10)])
             self.stock(bulk_item,{self.s1:7,self.s2:2},90,10)
+            self.verify_populated_lot_restore(password,code,bulk_item,lotpath,balances(self.s1))
         pnl=self.reports('pre-close')
         prev=self.get('/api/closing/year-end/preview',fiscal_year_id=self.fy);self.ev.amount('closing preview',prev['net_income_base'],pnl)
         close_entries=[(aid,-amt) for aid,amt in self.expected.items() if amt and self.roots[aid] in ('REVENUE','EXPENSE')]+[(a['3103'],-pnl)]
