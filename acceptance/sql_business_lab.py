@@ -1126,6 +1126,20 @@ class BusinessCycle:
             self.check('tracked race reversal exact',[(ar,-120),(rev,120),(cogs,-80),(inv,80)])
             self.stock(bulk_item,{self.s1:8,self.s2:2},100,10)
             self.ev.equal('tracked race restoration exact',balances(self.s1)['EARLY'],D(3))
+            pos_body=self.invoice_body('sales',bulk_item,1,15,'CASH',is_pos=True)
+            plan=self.post('/api/sales/pos/lot-plan',store_id=self.s1,lines=pos_body['lines'])
+            self.ev.equal('POS physical confirmation required',plan['required'],True)
+            self.ev.equal('POS physical first lot',plan['items'][0]['batch_code'],'EARLY')
+            self.call('POST','/api/sales/invoices',status=400,json=pos_body)
+            self.check('POS missing physical confirmation no GL')
+            self.call('POST','/api/sales/invoices',status=400,json=dict(pos_body,lot_confirmation='0'*64))
+            self.check('POS wrong physical confirmation no GL')
+            pos_body['lot_confirmation']=plan['confirmation']
+            p_sale=self.invoice('sales',pos_body,'POS physically confirmed lot',[(cash,15),(rev,-15),(cogs,10),(inv,-10)],15,10)
+            self.ev.equal('POS confirmed exact lot decrement',balances(self.s1)['EARLY'],D(2))
+            self.post(f"/api/sales/invoices/{p_sale['invoice_id']}/cancel",cancel_date=self.today,reason='UAT reverse physical lot sale')
+            self.check('POS physical confirmation reversal',[(cash,-15),(rev,15),(cogs,-10),(inv,10)])
+            self.ev.equal('POS exact original lot restored',balances(self.s1)['EARLY'],D(3))
             # Separate year/store session; existing S2 annual count is already closed.
             # S1 tracked item shortage, all other current quantities unchanged.
             count=self.item('/api/ops/annual-inventory',inventory_year=self.year,store_id=self.s1,inventory_date=self.today)

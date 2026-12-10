@@ -1341,16 +1341,31 @@
         if (!pendingStorageReady) { toast('تعذر تأمين سجل طلب البيع؛ لا يمكن بدء الدفع.', 'error'); return; }
         if (!cart.length) { toast('السلة فارغة — أضف صنفاً أولاً.', 'error'); return; }
         if (!validateCart()) return;
+        let submitted=false;
         try {
           paying = true;
           container.querySelectorAll('#posMixCash,#posMixBank,#posMixBankId,#posMixReceived,#posMixConfirm,#posMixHold,#posMixCancel').forEach(el=>el.disabled=true);
           container.querySelectorAll('#posPayCash, #posPayBank, #posPayMixed, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
-          rememberPending();
-          const resp = activeDraft ? await postJson(shiftPath()+'/drafts/'+encodeURIComponent(activeDraft.draft_id)+'/post',{claim_id:activeDraft.claim_id})
-            : await postJson(pilot.enabled?shiftPath()+'/sales':'/api/sales/invoices',mixedBody || invoiceBody(payType));
+          const body=mixedBody || invoiceBody(payType);
+          const planBody=activeDraft?activeDraft.payload:body;
+          const plan=await postJson('/api/sales/pos/lot-plan',{store_id:planBody.store_id,lines:planBody.lines});
+          let confirmed={};
+          if(plan.required){
+            const message=plan.items.map(r=>String(r.item_name)+' | '+String(r.batch_code)+' | '+String(r.expiry_date)+' | '+String(r.quantity)+' وحدة أساسية').join('\n');
+            if(!window.GlassModalPro?.askConfirm)throw Error('تعذر عرض تأكيد التشغيلات.');
+            const ok=await window.GlassModalPro.askConfirm({title:'تأكيد التشغيلات المصروفة فعلياً',message:'طابق التشغيلات التالية مع العبوات الفعلية قبل إتمام البيع:\n'+message,confirmText:'تمت المطابقة',cancelText:'إلغاء'});
+            if(!ok||!isCurrent())return;
+            confirmed={lot_confirmation:plan.confirmation};
+          }
+          if(!isCurrent())return;
+          rememberPending();submitted=true;
+          const resp = activeDraft ? await postJson(shiftPath()+'/drafts/'+encodeURIComponent(activeDraft.draft_id)+'/post',{claim_id:activeDraft.claim_id,...confirmed})
+            : await postJson(pilot.enabled?shiftPath()+'/sales':'/api/sales/invoices',{...body,...confirmed});
           if (!applyConfirmedInvoice(resp.invoice)) throw new Error('نتيجة الحفظ غير مؤكدة.');
         } catch (err) {
-          if (!err.httpStatus || err.httpStatus >= 500 || err.httpStatus === 409) {
+          if (!submitted) {
+            toast(arErr(err,'تعذر تجهيز أو مطابقة التشغيلات؛ لم يبدأ الترحيل.'),'error');
+          } else if (!err.httpStatus || err.httpStatus >= 500 || err.httpStatus === 409) {
             outcomeUnknown = true;
             mixedQuote=null;
             toast('نتيجة البيع غير مؤكدة — تحقق من الطلب قبل أي إعادة للدفع.', 'error');
