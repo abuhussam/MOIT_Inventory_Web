@@ -491,6 +491,93 @@ class BusinessCycle:
             self.call('POST',spath+'/sales',status=409,json=dict(body,request_id=str(uuid4())))
             self.check('shift closing preserves ledger without automatic adjustment')
 
+            # One real stock unit in an independently scoped store; two distinct
+            # authenticated cashiers and distinct cash accounts. Restore the
+            # original fixture by normal reversals, never direct stock edits.
+            self.item('/api/ops/transactions',request_id=str(uuid4()),trans_type='TRANSFER',
+                      from_store_id=self.s1,to_store_id=self.s2,trans_date=self.today,
+                      lines=[dict(item_id=self.i1,unit_id=self.unit,quantity=1)])
+            self.check('last-unit race transfer no ledger change')
+            self.stock(self.i1,{self.s1:164,self.s2:1},18150,110)
+            second_box=self.item('/api/treasury/cash-boxes',box_name='UAT Race Cash',branch_id=self.branch,currency_id=self.base)
+            second_cash=second_box['account_id']
+            self.ev.equal('race independent cash accounts',second_cash!=cash,True)
+            self.refresh()
+            # limited user from the earlier RBAC fixture has QuickPOS and
+            # SalesInvoices add but no edit; matching cash counts require no edit.
+            def race(calls):
+                barrier=Barrier(len(calls),timeout=15)
+                def issue(spec):
+                    client,url,payload=spec
+                    barrier.wait()
+                    response=client.post(url,json=payload)
+                    return response.status_code,response.json()
+                with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+                    return list(pool.map(issue,calls))
+            sid_a,sid_b=str(uuid4()),str(uuid4())
+            sa,sb=path+'/'+sid_a,path+'/'+sid_b
+            opening_a=str(self.expected[cash]); opening_b='0.0000'
+            opened_a=self.post(path,shift_id=sid_a,branch_id=self.branch,store_id=self.s2,
+                               cash_box_id=self.box['cash_box_id'],opening_count=opening_a,device_label='UAT race A')['shift']
+            with TestClient(self.app) as cashier_b:
+                self.call('POST','/api/auth/login',client=cashier_b,json={'username':'uat_pos_limited','password':limited_pw})
+                opened_b=self.call('POST',path,client=cashier_b,json=dict(shift_id=sid_b,branch_id=self.branch,store_id=self.s2,
+                    cash_box_id=second_box['cash_box_id'],opening_count=opening_b,device_label='UAT race B'))['shift']
+                self.ev.equal('race different owners',opened_a['owner_id']!=opened_b['owner_id'],True)
+                for iteration in range(3):
+                    ba=self.invoice_body('sales',self.i1,1,150,'CASH',is_pos=True,store_id=self.s2)
+                    bb=dict(ba,request_id=str(uuid4()),cash_box_id=second_box['cash_box_id'])
+                    replies=race([(self.client,sa+'/sales',ba),(cashier_b,sb+'/sales',bb)])
+                    self.ev.equal('last unit exactly one committed sale '+str(iteration),sorted(x[0] for x in replies),[200,400])
+                    winner=next(i for i,r in enumerate(replies) if r[0]==200)
+                    win=replies[winner][1]['invoice'];win_account=(cash,second_cash)[winner]
+                    win_client=(self.client,cashier_b)[winner];win_path=(sa,sb)[winner];win_body=(ba,bb)[winner]
+                    self.check('last-unit single journal and stock issue',[(win_account,150),(rev,-150),(cogs,110),(inv,-110)])
+                    self.stock(self.i1,{self.s1:164,self.s2:0},18040,110)
+                    replay=self.call('POST',win_path+'/sales',client=win_client,json=win_body)['invoice']
+                    self.ev.equal('last-unit winner exact replay',replay['invoice_id'],win['invoice_id'])
+                    self.check('last-unit replay leaves all balances unchanged')
+                    if self.sql:
+                        losing_id=(bb,ba)[winner]['request_id']
+                        self.ev.equal('losing request no committed posting record',len(self.query(
+                            "SELECT RequestId FROM dbo.PostingRequests WHERE Operation=N'create_sales_invoice' AND RequestId=?",losing_id)),0)
+                    self.post(f"/api/sales/invoices/{win['invoice_id']}/cancel",cancel_date=self.today,reason='UAT reverse last-unit winner')
+                    self.check('last-unit normal reversal',[(win_account,-150),(rev,150),(cogs,-110),(inv,110)])
+                    self.stock(self.i1,{self.s1:164,self.s2:1},18150,110)
+                self.call('POST',sb+'/close',client=cashier_b,json=dict(request_id=str(uuid4()),counted=opening_b,reason=''))
+            # Concurrent close and sale, same owner but independently authenticated
+            # sessions. Either linearization is valid, never a sale outside close.
+            race_body=self.invoice_body('sales',self.i1,1,150,'CASH',is_pos=True,store_id=self.s2)
+            race_close=dict(request_id=str(uuid4()),counted=opening_a,reason='UAT concurrent close physical declaration')
+            with TestClient(self.app) as peer:
+                self.call('POST','/api/auth/login',client=peer,json={'username':'admin','password':password})
+                sale_reply,close_reply=race([(self.client,sa+'/sales',race_body),(peer,sa+'/close',race_close)])
+            self.ev.equal('race close succeeds',close_reply[0],200)
+            self.ev.equal('race sale either commits before close or conflicts',sale_reply[0] in (200,409),True)
+            close_evidence=close_reply[1]['shift']
+            self.ev.equal('race shift closed',close_evidence['status'],'CLOSED')
+            sold=sale_reply[0]==200
+            expected_cash=dec(opening_a)+(dec(150) if sold else ZERO)
+            self.ev.amount('race close includes only committed cash',close_evidence['expected_cash'],expected_cash)
+            self.ev.amount('race close exact difference',close_evidence['difference'],dec(opening_a)-expected_cash)
+            self.call('POST',sa+'/sales',status=409,json=dict(race_body,request_id=str(uuid4())))
+            if sold:
+                race_invoice=sale_reply[1]['invoice']
+                self.check('sale won close race',[(cash,150),(rev,-150),(cogs,110),(inv,-110)])
+                self.stock(self.i1,{self.s1:164,self.s2:0},18040,110)
+                self.post(f"/api/sales/invoices/{race_invoice['invoice_id']}/cancel",cancel_date=self.today,reason='UAT reverse close-race sale')
+                self.check('race sale normal reversal',[(cash,-150),(rev,150),(cogs,-110),(inv,110)])
+            else:
+                self.check('close won race no sale effect')
+            self.ev.equal('race close evidence immutable after reversal',self.get(sa+'/report')['shift'],close_evidence)
+            self.ev.equal('race close replay exact',self.post(sa+'/close',**race_close)['shift'],close_evidence)
+            self.stock(self.i1,{self.s1:164,self.s2:1},18150,110)
+            self.item('/api/ops/transactions',request_id=str(uuid4()),trans_type='TRANSFER',
+                      from_store_id=self.s2,to_store_id=self.s1,trans_date=self.today,
+                      lines=[dict(item_id=self.i1,unit_id=self.unit,quantity=1)])
+            self.check('POS races final ledger restored by normal documents')
+            self.stock(self.i1,{self.s1:165,self.s2:0},18150,110)
+
         self.stock(self.i1,{self.s1:165,self.s2:0},18150,110)
         tables=('SalesInvoices','SalesInvoiceLines','Transactions','JournalHeaders','JournalLines','ItemCosts','PostingRequests','AuditLog')
         before=[self.query('SELECT COUNT(*) FROM dbo.'+t)[0][0] for t in tables] if self.sql else None
