@@ -9,7 +9,7 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 from .permissions import enforce_permission, has_permission
 from .posting_transaction import transaction
-from .pos_shifts import open_shift, current_shift, require_open, close_shift, preview_close, list_shifts, shift_report
+from .pos_shifts import open_shift, current_shift, require_open, require_owned, close_shift, preview_close, list_shifts, shift_report
 from .pos_drafts import (suspend,claim,release,discard,recover_claim,post_claimed,
                          list_shift_drafts,assert_draft_scope,edit_claimed,draft_status)
 from .pos_draft_snapshot import live_snapshot
@@ -237,8 +237,12 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
         auth(session)
         try:
             with transaction(store) as unit:
-                shift=scoped_draft(unit,sid,did,session.user_id)
-                return {"draft":draft_status(store,did,session.user_id,shift["branch_id"],sid,body.claim_id)}
+                shift=require_owned(store,unit,sid,session.user_id)
+                result=draft_status(store,did,session.user_id,shift["branch_id"],sid,body.claim_id)
+                if shift["status"]!="OPEN":
+                    result.pop("payload",None)
+                    result.pop("claim_id",None)
+                return {"draft":result,"shift_status":shift["status"]}
         except Exception as exc:
             raise map_error(exc)
 
