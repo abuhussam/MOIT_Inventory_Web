@@ -1352,9 +1352,9 @@
           let confirmed={};
           if(plan.required){
             const message=plan.items.map(r=>String(r.item_name)+' | '+String(r.batch_code)+' | '+String(r.expiry_date)+' | '+String(r.quantity)+' وحدة أساسية').join('\n');
-            if(!window.GlassModalPro?.askConfirm)throw Error('تعذر عرض تأكيد التشغيلات.');
-            const ok=await window.GlassModalPro.askConfirm({title:'تأكيد التشغيلات المصروفة فعلياً',message:'طابق التشغيلات التالية مع العبوات الفعلية قبل إتمام البيع:\n'+message,confirmText:'تمت المطابقة',cancelText:'إلغاء'});
-            if(!ok||!isCurrent())return;
+            if(typeof window.openGlassConfirmModal!=='function')throw Error('تعذر عرض تأكيد التشغيلات.');
+            const ok=await window.openGlassConfirmModal('طابق التشغيلات التالية مع العبوات الفعلية قبل إتمام البيع:\n'+message,'تمت المطابقة');
+            if(ok!==true||!isCurrent())return;
             confirmed={lot_confirmation:plan.confirmation};
           }
           if(!isCurrent())return;

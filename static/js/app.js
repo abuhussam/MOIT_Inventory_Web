@@ -875,7 +875,7 @@
             <h3>تأكيد الإجراء</h3>
             <button id="gcClose" type="button" class="btn btn-ghost btn-sm">✕</button>
           </div>
-          <p style="color:var(--text-2);margin:0 0 18px;line-height:1.65;">${esc(message)}</p>
+          <p style="color:var(--text-2);margin:0 0 18px;line-height:1.65;white-space:pre-line;overflow-wrap:anywhere;max-height:55vh;overflow:auto;">${esc(message)}</p>
           <div style="display:flex;gap:8px;justify-content:flex-end;">
             <button id="gcNo" type="button" class="btn">إلغاء</button>
             <button id="gcYes" type="button" class="btn btn-danger">${esc(confirmText)}</button>

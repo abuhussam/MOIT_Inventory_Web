@@ -234,18 +234,15 @@
               try {
                 pending = readPending();
                 if (pending && (pending.kind !== kind || pending.invoice_id !== invId)) throw Error('تحقق من المرتجع السابق أولاً.');
-                if (!window.GlassModalPro?.askConfirm) throw Error('تعذر فتح تأكيد الترحيل.');
+                if (typeof window.openGlassConfirmModal!=='function') throw Error('تعذر فتح تأكيد الترحيل.');
                 const reason=(box.querySelector('#retReasonInput').value||'').trim();
                 if(kind==='distributed-sales'&&!reason)throw Error('سبب المرتجع الموزع مطلوب.');
                 const body=kind==='distributed-sales'?{original_invoice_id:invId,return_date:elig.return_date,reason,parts}:
                   {original_invoice_id:invId,reason,...(isMixed?parts[0]:{refund_type:container.querySelector('#retRefundType').value,lines,...(lotRows.length?{lot_returns:lotRows.map(({item_id,batch_code,quantity})=>({item_id,batch_code,quantity}))}:{})})};
-                const ok = await window.GlassModalPro.askConfirm({
-                  title: 'تأكيد ترحيل المرتجع',
-                  message: pending ? 'أعد إرسال نفس بيانات المرتجع السابق بالمعرف نفسه فقط. إذا كان مرحلاً ستستعاد نتيجته دون تكرار.' : 'سيتم عكس الكمية والقيد والضريبة. هل تريد المتابعة؟',
-                  confirmText: 'تأكيد الترحيل',
-                  cancelText: 'إلغاء',
-                });
-                if (!ok || sequence !== viewSequence || !box.isConnected) return;
+                const ok = await window.openGlassConfirmModal(
+                  pending ? 'أعد إرسال نفس بيانات المرتجع السابق بالمعرف نفسه فقط. إذا كان مرحلاً ستستعاد نتيجته دون تكرار.' : 'سيتم عكس الكمية والقيد والضريبة. هل تريد المتابعة؟',
+                  'تأكيد الترحيل');
+                if (ok!==true || sequence !== viewSequence || !box.isConnected) return;
                 const identity = pending || {kind, invoice_id: invId, request_id: window.newPostingId()};
                 rememberPending(identity);
                 let result;
