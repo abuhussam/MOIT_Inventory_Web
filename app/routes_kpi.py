@@ -65,7 +65,8 @@ def build_kpi_router(
         enforce_permission(session.permissions,"Reports","view")
         return {"items":[{"store_id":s["store_id"],"store_name":s["store_path"]}
                          for s in kpi_svc.sales.master.list_stores(include_inactive=False) if s["is_leaf"]],
-                "can_edit_rules":has_permission(session.permissions,"ExecutiveKPIs","edit") and has_permission(session.permissions,"Items","edit")}
+                "can_edit_rules":has_permission(session.permissions,"ExecutiveKPIs","edit") and has_permission(session.permissions,"Items","edit"),
+                "can_count_lots":has_permission(session.permissions,"ExecutiveKPIs","edit") and has_permission(session.permissions,"AnnualInventory","edit") and not kpi_svc.sales.is_demo}
 
     @router.get("/inventory-insight")
     def inventory_insight(

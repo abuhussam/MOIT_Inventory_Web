@@ -289,7 +289,7 @@ def live_status(store,item_code,sid):
 def expiry_alerts(store,sid,near_days,after_lot_id=0,limit=50):
     """One bounded page of nonzero tracked live lots only."""
     today=date.today()
-    with store._connect() as conn:
+    with transaction(store) as conn:
         cur=conn.cursor()
         try:
             cur.execute("""SELECT TOP (?) B.LotId,B.ItemId,I.ItemCode,I.ItemName,L.BatchCode,L.ExpiryDate,B.Quantity

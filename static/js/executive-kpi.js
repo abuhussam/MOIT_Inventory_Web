@@ -213,6 +213,7 @@
             <label>الكمية المستهدفة (اختياري) <input name="target" class="input mono" inputmode="decimal" maxlength="20"></label>
             <button class="btn btn-primary" type="submit">تحليل الصنف</button>
             <button class="btn" type="button" id="kpiReorderAlerts">تنبيهات حدود الطلب للمخزن</button>
+            <button class="btn" type="button" id="kpiExpiryAlerts">تنبيهات صلاحية التشغيلات الحية</button>
           </form><div id="kpiInsightResult" role="status" aria-live="polite"></div><div id="kpiReorderResult"></div>`;
           const form=insightBody.querySelector('form'), result=insightBody.querySelector('#kpiInsightResult');
           let insightVersion=0, alertVersion=0;
@@ -236,6 +237,27 @@
               alertBox.querySelector('#kpiAlertNext')?.addEventListener('click',()=>loadAlerts(d.next_after_item_id));
             }catch(err){if(isActive()&&version===loadVersion&&seq===alertVersion)alertBox.textContent=arErr(err,'تعذر تحميل التنبيهات.');}
           }
+          async function loadExpiry(after=0){
+            const sid=form.elements.store_id.value,seq=++alertVersion;
+            if(!sid){alertBox.textContent='اختر المخزن أولاً.';return;}
+            alertBox.textContent='جاري التحقق من صلاحية التشغيلات...';
+            try{
+              const l=await apiFetch('/api/kpi/inventory-insight/lots/expiry-alerts?'+new URLSearchParams({store_id:sid,after_lot_id:after,near_days:30,limit:50}));
+              if(!isActive()||version!==loadVersion||seq!==alertVersion||form.elements.store_id.value!==sid)return;
+              const statuses={UNKNOWN:'غير معروف',EXPIRED_OR_DUE_TODAY:'منتهي أو ينتهي اليوم',NEAR_EXPIRY:'قرب الانتهاء'};
+              alertBox.innerHTML=`<h4>تنبيهات الصلاحية خلال 30 يوماً</h4><p>التشغيلات الحية المفعلة فقط؛ لا يُعد غياب التنبيه شهادة صلاحية للأصناف الأخرى.</p>
+              <div class="table-wrap"><table><thead><tr><th>الصنف</th><th>التشغيل</th><th>الصلاحية</th><th>الكمية</th><th>الحالة</th><th>التفاصيل</th></tr></thead><tbody>
+              ${l.items.map((r,i)=>`<tr><td>${show(r.item_name)}</td><td>${show(r.batch_code)}</td><td>${show(r.expiry_date)}</td><td>${show(r.quantity)}</td><td>${show(statuses[r.status])}</td><td><button type="button" class="btn btn-sm kpiExpiryDetail" data-idx="${i}">تحليل</button></td></tr>`).join('')||'<tr><td colspan="6">لا توجد تنبيهات في هذه الصفحة.</td></tr>'}</tbody></table></div>
+              ${after?'<button type="button" class="btn" id="kpiExpiryFirst">أول صفحة</button>':''}${l.next_after_lot_id!=null?'<button type="button" class="btn" id="kpiExpiryNext">التالي</button>':''}`;
+              alertBox.querySelectorAll('.kpiExpiryDetail').forEach(b=>b.onclick=()=>{
+                form.elements.item_code.value=l.items[Number(b.dataset.idx)].item_code;
+                form.elements.minimum.value='';form.elements.target.value='';form.requestSubmit();
+              });
+              alertBox.querySelector('#kpiExpiryFirst')?.addEventListener('click',()=>loadExpiry());
+              alertBox.querySelector('#kpiExpiryNext')?.addEventListener('click',()=>loadExpiry(l.next_after_lot_id));
+            }catch(err){if(isActive()&&version===loadVersion&&seq===alertVersion)alertBox.textContent=arErr(err,'تعذر قراءة تنبيهات الصلاحية.');}
+          }
+          insightBody.querySelector('#kpiExpiryAlerts').onclick=()=>loadExpiry();
           insightBody.querySelector('#kpiReorderAlerts').onclick=()=>loadAlerts();
           form.elements.store_id.onchange=()=>{++alertVersion;alertBox.textContent='';};
           form.addEventListener('input',()=>{++insightVersion;result.textContent='';});
@@ -260,7 +282,12 @@
                 <p>${d.sale_lines?'يوجد بيع مرصود في الفترة.':'لا بيع مرصود في الفترة؛ لا يثبت الركود التاريخي.'} | الرصيد الحالي وليس رصيد نهاية الفترة.</p>
                 <p>اقتراح التوريد = الهدف − الرصيد عند النزول عن حد الطلب؛ لا يتضمن حجوزات أو توريدات قادمة. الربحية ليست مطابقة تاريخية مع الأستاذ العام.</p><p>وقت القراءة: ${show(d.generated_at)}</p>
                 <label>كمية معاينة FEFO <input id="kpiFefoQty" class="input mono" inputmode="decimal" maxlength="20"></label>
-                <button type="button" class="btn" id="kpiLotsPreview">معاينة الصلاحية وترتيب الصرف</button><div id="kpiLotsResult" role="status"></div>
+                <button type="button" class="btn" id="kpiLotsPreview">معاينة الصلاحية وترتيب الصرف</button>
+                <button type="button" class="btn" id="kpiLiveLots">عرض الأرصدة الحية</button><div id="kpiLotsResult" role="status"></div>
+                ${stores.can_count_lots?`<div><h4>توثيق جرد التشغيلات (دون تسوية)</h4><label>مرجع الجرد الفعلي <input id="kpiLotEvidence" class="input" maxlength="200"></label>
+                <div class="table-wrap"><table><thead><tr><th>رمز التشغيل (فارغ للمجهول)</th><th>الصلاحية</th><th>الكمية الأساسية</th><th></th></tr></thead><tbody id="kpiCountRows"></tbody></table></div>
+                <button type="button" class="btn" id="kpiCountAdd">إضافة تشغيل</button><button type="button" class="btn" id="kpiCountSave">حفظ الجرد الموثق</button>
+                <div id="kpiCountStatus" role="status"></div></div>`:''}
                 ${stores.can_edit_rules?`<div><label>حد الطلب للحفظ <input id="kpiRuleMin" class="input mono" inputmode="decimal" value="${show(d.minimum??'')}"></label>
                 <label>الهدف <input id="kpiRuleTarget" class="input mono" inputmode="decimal" value="${show(d.target??'')}"></label>
                 <label><input id="kpiRuleEnabled" type="checkbox" ${d.saved_rule?.enabled===false?'':'checked'}> تفعيل التنبيه</label>
@@ -286,6 +313,61 @@
                 }catch(err){if(isActive()&&version===loadVersion&&seq===insightVersion)lotBox.textContent=arErr(err,'تعذرت معاينة التشغيلات.');}
                 finally{lots.disabled=false;}
               };
+              result.querySelector('#kpiLiveLots').onclick=async()=>{
+                const btn=result.querySelector('#kpiLiveLots');btn.disabled=true;lotBox.textContent='جاري قراءة الأرصدة الحية...';
+                try{
+                  const l=await apiFetch('/api/kpi/inventory-insight/lots/live?'+new URLSearchParams({item_code:d.item_code,store_id:d.store_id}));
+                  if(!isActive()||version!==loadVersion||seq!==insightVersion)return;
+                  lotBox.innerHTML=l.active?`<p>مسار تشغيلات حي تجريبي؛ الرصيد العام: ${show(l.stock_quantity)}. WAC دون تغيير.</p><div class="table-wrap"><table><thead><tr><th>التشغيل</th><th>الصلاحية</th><th>الرصيد</th></tr></thead><tbody>${l.items.map(r=>`<tr><td>${show(r.batch_code)}</td><td>${show(r.expiry_date)}</td><td>${show(r.quantity)}</td></tr>`).join('')}</tbody></table></div>`:'لم يفعّل التتبع الحي لهذا الصنف والمخزن.';
+                }catch(err){if(isActive()&&version===loadVersion&&seq===insightVersion)lotBox.textContent=arErr(err,'تعذر قراءة الأرصدة الحية.');}
+                finally{btn.disabled=false;}
+              };
+              const countRows=result.querySelector('#kpiCountRows');
+              if(countRows){
+                let pending=null;
+                const add=result.querySelector('#kpiCountAdd'), saveCount=result.querySelector('#kpiCountSave'), countStatus=result.querySelector('#kpiCountStatus');
+                function appendRow(){
+                  if(countRows.children.length>=200)return;
+                  const row=document.createElement('tr');
+                  row.innerHTML='<td><input class="input" maxlength="100" aria-label="التشغيل"></td><td><input type="date" class="input" aria-label="الصلاحية"></td><td><input class="input mono" inputmode="decimal" maxlength="20" aria-label="الكمية الأساسية"></td><td><button type="button" class="btn">حذف</button></td>';
+                  row.querySelector('button').onclick=()=>row.remove();countRows.appendChild(row);
+                }
+                add.onclick=appendRow;appendRow();
+                saveCount.onclick=async()=>{
+                  if(!isActive()||version!==loadVersion||seq!==insightVersion)return;
+                  if(!pending){
+                    const evidence=result.querySelector('#kpiLotEvidence').value.trim();
+                    if(!evidence){countStatus.textContent='أدخل مرجع الجرد الفعلي.';return;}
+                    const lines=Array.from(countRows.children).map(row=>{
+                      const [code,expiry,quantity]=row.querySelectorAll('input');
+                      return {batch_code:code.value.trim()||null,expiry_date:expiry.value||null,quantity:quantity.value.trim()};
+                    });
+                    if(lines.some(r=>!/^\d{1,14}(\.\d{1,3})?$/.test(r.quantity)||!/[1-9]/.test(r.quantity)||(!r.batch_code&&r.expiry_date))){countStatus.textContent='تحقق من التشغيلات والكميات الدقيقة؛ لا صلاحية لتشغيل مجهول.';return;}
+                    if(!window.crypto?.getRandomValues){countStatus.textContent='المتصفح لا يدعم إنشاء معرف آمن.';return;}
+                    const a=crypto.getRandomValues(new Uint8Array(16));a[6]=(a[6]&15)|64;a[8]=(a[8]&63)|128;
+                    const hex=Array.from(a,v=>v.toString(16).padStart(2,'0')).join('');
+                    const id=[hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+                    pending={request_id:id,item_code:d.item_code,store_id:d.store_id,evidence_ref:evidence,lines};
+                  }
+                  saveCount.disabled=true;add.disabled=true;
+                  result.querySelector('#kpiLotEvidence').disabled=true;
+                  countRows.querySelectorAll('input,button').forEach(el=>el.disabled=true);
+                  try{
+                    const saved=await apiFetch('/api/kpi/inventory-insight/lots/count',{method:'POST',body:JSON.stringify(pending)});
+                    if(!isActive()||version!==loadVersion||seq!==insightVersion)return;
+                    countStatus.textContent='تم توثيق الجرد رقم '+saved.count_id+' دون تعديل الأرصدة.';
+                    pending=null;void lots.onclick();
+                  }catch(err){
+                    if(isActive()&&version===loadVersion&&seq===insightVersion){
+                      if(err.httpStatus===400||err.httpStatus===403||err.httpStatus===404||err.httpStatus===409||err.httpStatus===422)pending=null;
+                      countStatus.textContent=arErr(err,'تعذر تأكيد الحفظ.')+(pending?' — أعد الضغط بنفس بيانات الطلب للتحقق دون تكرار.':'');
+                    }
+                  }finally{
+                    saveCount.disabled=false;
+                    if(!pending){add.disabled=false;result.querySelector('#kpiLotEvidence').disabled=false;countRows.querySelectorAll('input,button').forEach(el=>el.disabled=false);}
+                  }
+                };
+              }
               const save=result.querySelector('#kpiRuleSave');
               if(save)save.onclick=async()=>{
                 if(!isActive()||version!==loadVersion||seq!==insightVersion)return;
