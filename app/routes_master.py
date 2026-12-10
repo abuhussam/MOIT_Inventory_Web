@@ -9,7 +9,9 @@ from pydantic import BaseModel, Field
 from .config import SecurityStateStore
 from .pos_barcodes import add_unit_barcode, list_unit_barcodes, delete_unit_barcode
 from .master_store import LOOKUP_TABLES, MasterDataService
-from .permissions import enforce_permission, has_permission
+from .permissions import enforce_permission, has_permission, SCREEN_CATALOG, VALID_ACTIONS
+from .posting_transaction import transaction, finish_sql_cursor
+from contextlib import nullcontext
 
 
 class StorePayload(BaseModel):
@@ -78,10 +80,12 @@ class PermissionRowPayload(BaseModel):
 
 
 class SavePermissionsPayload(BaseModel):
-    permissions: List[PermissionRowPayload]
+    permissions: List[PermissionRowPayload] = Field(max_length=len(SCREEN_CATALOG))
 
 
 def _handle_domain_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, HTTPException):
+        return exc
     if isinstance(exc, KeyError):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc).strip("'\""))
     if isinstance(exc, ValueError):
@@ -387,11 +391,51 @@ def build_master_router(
         except Exception as exc:
             raise _handle_domain_error(exc)
 
+    def user_admin_unit():
+        # SQL guard and update use the same serializable unit; demo is synthetic.
+        return nullcontext() if master_svc.is_demo else transaction(master_svc.store)
+
+    def guard_user_admin(actor,target,rows=None):
+        store=master_svc.store
+        if not store.get_active_user_by_id(actor):
+            raise HTTPException(status_code=403,detail="الحساب المنفذ غير نشط.")
+        current=store.get_user_permissions(actor)
+        enforce_permission(current,"Users","edit")
+        if master_svc.is_demo:
+            exists=target in store.users
+        else:
+            with store._connect() as conn:
+                cur=conn.cursor()
+                cur.execute("SELECT UserId FROM dbo.Users WHERE UserId=?",(target,))
+                exists=cur.fetchone() is not None
+                finish_sql_cursor(cur)
+        if not exists:
+            raise HTTPException(status_code=404,detail="المستخدم غير موجود.")
+        def grants(matrix):
+            return {(name.casefold(),action) for name,p in matrix.items()
+                    for action in VALID_ACTIONS if p.get("can_"+action)}
+        allowed=grants(current)
+        existing=grants(store.get_user_permissions(target))
+        if not existing<=allowed:
+            raise HTTPException(status_code=403,detail="لا يمكن تعديل حساب يمتلك صلاحيات أعلى من صلاحياتك.")
+        if rows is not None:
+            known={s.screen_name.casefold() for s in SCREEN_CATALOG}
+            proposed={}
+            for r in rows:
+                name=r["screen_name"].casefold()
+                if name not in known or name in proposed:
+                    raise HTTPException(status_code=400,detail="مصفوفة الصلاحيات تتضمن شاشة غير معروفة أو مكررة.")
+                proposed[name]=r
+            if not grants(proposed)<=allowed:
+                raise HTTPException(status_code=403,detail="لا يمكن تفويض صلاحية غير ممنوحة لحسابك.")
+
     @router.put("/users/{user_id}")
     def api_update_user(user_id: int, body: UserSavePayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "Users", "edit")
         try:
-            item = master_svc.save_user(body.username, body.full_name, body.is_active, body.password, session.user_id, user_id=user_id)
+            with user_admin_unit():
+                guard_user_admin(session.user_id,user_id)
+                item = master_svc.save_user(body.username, body.full_name, body.is_active, body.password, session.user_id, user_id=user_id)
             if body.password or not body.is_active:
                 security_state.bump_token_version(user_id)
             return {"ok": True, "item": item}
@@ -406,7 +450,10 @@ def build_master_router(
     @router.put("/users/{user_id}/permissions")
     def api_save_user_permissions(user_id: int, body: SavePermissionsPayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "Users", "edit")
-        master_svc.save_user_permissions_matrix(user_id, [r.dict() for r in body.permissions], session.user_id)
+        rows=[r.model_dump() for r in body.permissions]
+        with user_admin_unit():
+            guard_user_admin(session.user_id,user_id,rows)
+            master_svc.save_user_permissions_matrix(user_id,rows,session.user_id)
         return {"ok": True, "message": "تم حفظ مصفوفة الصلاحيات بنجاح."}
 
     return router

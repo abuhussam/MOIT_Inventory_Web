@@ -643,6 +643,19 @@ class BusinessCycle:
                 self.call('GET','/api/kpi/inventory-insight/alerts',client=limited,status=403,params=dict(store_id=self.s1))
                 self.call('GET','/api/kpi/inventory-insight',client=limited,status=403,
                           params=dict(item_code='000',store_id=self.s1,date_from=self.today,date_to=self.today))
+            # Temporarily grant user administration but not backup or financial privileges.
+            elevated=[dict(p,can_view=True,can_edit=True) if p['screen_name']=='Users' else p for p in permissions]
+            self.call('PUT',f'/api/master/users/{limited_id}/permissions',json={'permissions':elevated})
+            with TestClient(self.app) as delegated:
+                self.call('POST','/api/auth/login',client=delegated,json={'username':'uat_pos_limited','password':limited_pw})
+                self.call('PUT',f'/api/master/users/{limited_id}/permissions',client=delegated,status=403,
+                    json={'permissions':[{'screen_name':'BackupRestore','can_edit':True}]})
+                self.call('PUT','/api/master/users/1/permissions',client=delegated,status=403,json={'permissions':[]})
+                self.call('PUT','/api/master/users/1',client=delegated,status=403,
+                    json={'username':'admin','full_name':'UAT attempted reset','password':'DeniedReset123!','is_active':True})
+                self.call('PUT',f'/api/master/users/{limited_id}/permissions',json={'permissions':permissions})
+                self.call('GET','/api/master/users',client=delegated,status=403)
+            self.check('G4 delegated administration cannot escalate; revocation takes effect immediately')
             self.check('limited POS requests leave all GL unchanged')
             restore_edit=dict(claim_id=edited['claim_id'],next_claim_id=str(uuid4()),revision=edited['revision'],lines=[dict(line,quantity='5.000')])
             edited=self.post(dpath+'/edit',**restore_edit)['draft']

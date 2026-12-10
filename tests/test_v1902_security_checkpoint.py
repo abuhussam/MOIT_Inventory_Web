@@ -108,3 +108,22 @@ class G4RequestBoundary(SecurityCheckpoint):
         for payload in ([],dict(good,exp=now),dict(good,sub=True),dict(good,ver=-1),dict(good,jti=''),dict(good,iat=now+1000),dict(good,exp='invalid')):
             self.assertIsNone(decode_and_verify_token(signed(payload),'key'))
         self.assertIsNone(decode_and_verify_token(signed(good,{'alg':'none','typ':'JWT'}),'key'))
+
+    def test_user_administrator_cannot_escalate_or_reset_superior(self):
+        self.login(self.client)
+        self.store.permissions[2]["Users"]={"can_view":True,"can_edit":True}
+        restricted=TestClient(self.app)
+        self.assertEqual(restricted.post('/api/auth/login',json={'username':'store_clerk','password':'Clerk@2026'}).status_code,200)
+        old=self.store.get_user_permissions(2)
+        r=restricted.put('/api/master/users/2/permissions',json={"permissions":[{"screen_name":"BackupRestore","can_edit":True}]})
+        self.assertEqual(r.status_code,403)
+        self.assertEqual(self.store.get_user_permissions(2),old)
+        r=restricted.put('/api/master/users/1',json={"username":"admin","full_name":"admin","password":"NotAllowed123!","is_active":True})
+        self.assertEqual(r.status_code,403)
+        self.assertEqual(self.client.get('/api/auth/me').status_code,200)
+        self.assertEqual(restricted.put('/api/master/users/1/permissions',json={"permissions":[]}).status_code,403)
+        self.assertEqual(self.client.put('/api/master/users/2/permissions',json={"permissions":[{"screen_name":"unknown","can_view":True}]}).status_code,400)
+        self.assertEqual(self.client.put('/api/master/users/2/permissions',json={"permissions":[{"screen_name":"Dashboard","can_view":True},{"screen_name":"dashboard","can_view":True}]}).status_code,400)
+        self.assertEqual(self.client.put('/api/master/users/2/permissions',json={"permissions":[{"screen_name":"Dashboard","can_view":True}]}).status_code,200)
+        self.assertEqual(restricted.get('/api/master/users').status_code,403)
+        self.assertTrue(any('Users;' in str(r) and 'edit:1->0' in str(r) for r in self.store.audit_logs))
