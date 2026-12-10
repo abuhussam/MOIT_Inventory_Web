@@ -143,6 +143,14 @@ def open_shift(store,shift_id,owner,branch,location,box,opening_count,business_d
         return _public(sid,row)
 
 
+def require_owned(store,unit,shift_id,owner):
+    """Recovery can read a closed shift, but never use it to post."""
+    row=_read(unit,_uuid(shift_id),int(owner))
+    if not row:
+        raise PostingConflict("الوردية غير موجودة أو لا تخص المستخدم.")
+    return row
+
+
 def require_open(store,unit,shift_id,owner):
     sid=_uuid(shift_id)
     row=_read(unit,sid,int(owner))
