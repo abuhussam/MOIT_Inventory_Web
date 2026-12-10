@@ -519,6 +519,30 @@ REVIEW["mixed_credit_current_account_unconfirmed"] = """
     WHERE P.Method=N'CREDIT' AND I.Status=N'POSTED' AND (P.TargetId<>I.CustomerId OR P.AccountId<>C.AccountId)
 """
 
+# Independent checks of persisted cashier evidence; never recompute a closed
+# shift from today's live GL or mutate historical records.
+CHECKS["pos_closed_shift_arithmetic"] = """
+    SELECT COUNT_BIG(*) FROM dbo.PosShifts S WHERE S.Status=N'CLOSED'
+      AND (S.ExpectedCash IS NULL OR S.ClosingGL IS NULL OR S.CountedCash IS NULL
+        OR S.Difference IS NULL OR S.ClosedBy IS NULL OR S.ClosedBy<>S.OwnerId
+        OR S.ExpectedCash<>S.OpeningCount+S.ClosingGL-S.OpeningGL
+        OR S.Difference<>S.CountedCash-S.ExpectedCash)
+"""
+CHECKS["pos_draft_shift_scope"] = """
+    SELECT COUNT_BIG(*) FROM dbo.PosDrafts D JOIN dbo.PosShifts S ON S.ShiftId=D.ShiftId
+    WHERE D.OwnerId<>S.OwnerId OR D.BranchId<>S.BranchId OR D.StoreId<>S.StoreId
+      OR (S.Status=N'CLOSED' AND D.Status IN(N'SUSPENDED',N'CLAIMED'))
+"""
+CHECKS["pos_posted_draft_invoice_link"] = """
+    SELECT COUNT_BIG(*) FROM dbo.PosDrafts D
+    LEFT JOIN dbo.SalesInvoices I ON I.InvoiceId=D.InvoiceId
+    LEFT JOIN dbo.PosShiftInvoices L ON L.InvoiceId=D.InvoiceId
+    WHERE D.Status=N'POSTED' AND (I.InvoiceId IS NULL
+      OR I.CreatedBy<>D.OwnerId OR I.BranchId<>D.BranchId OR I.StoreId<>D.StoreId
+      OR (D.ShiftId IS NOT NULL AND (L.ShiftId IS NULL OR L.ShiftId<>D.ShiftId))
+      OR EXISTS(SELECT 1 FROM dbo.PosDrafts X WHERE X.InvoiceId=D.InvoiceId AND X.DraftId<>D.DraftId))
+"""
+
 def audit_cursor(cur):
     """Counts only; no row-level personal data persisted in audit job results.
 

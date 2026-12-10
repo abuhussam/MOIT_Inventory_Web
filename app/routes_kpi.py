@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from typing import Callable, Optional
+from datetime import date
+from .inventory_insight import insight
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
@@ -27,6 +29,38 @@ def build_kpi_router(
             return kpi_svc.get_executive_dashboard(year=year, branch_id=branch_id)
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"تعذّر تحميل مؤشرات الأداء التنفيذية: {exc}")
+
+    @router.get("/inventory-insight/stores")
+    def insight_stores(session=Depends(get_current_session)):
+        enforce_permission(session.permissions,"ExecutiveKPIs","view")
+        enforce_permission(session.permissions,"Reports","view")
+        return {"items":[{"store_id":s["store_id"],"store_name":s["store_path"]}
+                         for s in kpi_svc.sales.master.list_stores(include_inactive=False) if s["is_leaf"]]}
+
+    @router.get("/inventory-insight")
+    def inventory_insight(
+        item_code: str = Query(min_length=1,max_length=80),
+        store_id: int = Query(gt=0),
+        date_from: date = Query(),
+        date_to: date = Query(),
+        minimum: Optional[str] = Query(default=None,max_length=20),
+        target: Optional[str] = Query(default=None,max_length=20),
+        session=Depends(get_current_session),
+    ):
+        enforce_permission(session.permissions,"ExecutiveKPIs","view")
+        enforce_permission(session.permissions,"Reports","view")
+        if kpi_svc.sales.is_demo:
+            raise HTTPException(status_code=409,detail="هذا التحليل يتطلب قاعدة SQL مختبرية أو تشغيلية؛ لا توجد نتائج تجريبية مفترضة.")
+        try:
+            data=insight(kpi_svc.store,item_code.strip(),store_id,date_from,date_to,minimum,target)
+            # Values are decimal strings, never binary floating point.
+            return data
+        except ValueError as exc:
+            raise HTTPException(status_code=400,detail=str(exc))
+        except KeyError:
+            raise HTTPException(status_code=404,detail="الصنف أو المخزن الطرفي غير متاح.")
+        except Exception:
+            raise HTTPException(status_code=500,detail="تعذر قراءة تحليل المخزون؛ راجع سجل الخادم.")
 
     @router.get("/export-excel")
     def api_export_executive_excel(

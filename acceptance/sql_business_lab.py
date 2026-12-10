@@ -414,6 +414,29 @@ class BusinessCycle:
             record=next(r for r in self.get(endpoint)['items'] if r[party+'_id']==party_id)
             self.ev.amount(party+' list net balance agrees with aging',record[balance],expected)
         self.reports('core')
+        if self.sql:
+            code=self.query("SELECT ItemCode FROM dbo.Items WHERE ItemId=?",self.i1)[0][0]
+            args=dict(item_code=code,store_id=self.s1,date_from=self.today,date_to=self.today)
+            ipath='/api/kpi/inventory-insight'
+            info=self.get(ipath,**args,minimum='180',target='220')
+            for key,value in [('stock_quantity',170),('suggested_order_quantity',50),
+                              ('net_sold_quantity',30),('net_sales_excluding_tax',4500),
+                              ('net_cogs',3300),('gross_profit',1200)]:
+                self.ev.amount('G3 exact item insight '+key,info[key],value)
+            self.ev.equal('G3 explicit threshold alert',info['stock_status'],'BELOW_MINIMUM')
+            self.ev.equal('G3 no lot history invented',info['expiry_status'],'NOT_TRACKED')
+            self.ev.equal('G3 no historical coverage claim',info['historical_coverage_verified'],False)
+            self.ev.equal('G3 no automatic purchase',info['posting'],False)
+            unset=self.get(ipath,**args)
+            self.ev.equal('G3 missing threshold no suggestion',unset['suggested_order_quantity'],None)
+            self.ev.equal('G3 zero threshold preserved',self.get(ipath,**args,minimum='0',target='0')['minimum'],'0')
+            self.call('GET',ipath,status=400,params=dict(args,minimum='1.0001'))
+            self.call('GET',ipath,status=400,params=dict(args,minimum='180',target='100'))
+            self.call('GET',ipath,status=404,params=dict(args,item_code='UAT-NOT-FOUND'))
+            other=self.get(ipath,**dict(args,store_id=self.s2))
+            self.ev.equal('G3 other store no observed sale',other['movement_status'],'NO_SALE_OBSERVED_IN_SELECTED_PERIOD')
+            self.ev.equal('G3 other store no fabricated suggestion',other['suggested_order_quantity'],None)
+            self.check('G3 analysis leaves independent ledger unchanged')
         # Existing cash POS accounting checks are preserved, now also exercising
         # the opt-in shift/draft HTTP path on the same independently valued sale.
         import os
@@ -482,6 +505,9 @@ class BusinessCycle:
                 self.call('POST',dpath+'/status',client=limited,status=409,json={'claim_id':edited['claim_id']})
                 self.call('GET','/api/audit/financial-integrity/export',client=limited,status=403)
                 self.call('GET','/api/sales/pos-search',client=limited,status=403)
+                self.call('GET','/api/kpi/inventory-insight/stores',client=limited,status=403)
+                self.call('GET','/api/kpi/inventory-insight',client=limited,status=403,
+                          params=dict(item_code='000',store_id=self.s1,date_from=self.today,date_to=self.today))
             self.check('limited POS requests leave all GL unchanged')
             restore_edit=dict(claim_id=edited['claim_id'],next_claim_id=str(uuid4()),revision=edited['revision'],lines=[dict(line,quantity='5.000')])
             edited=self.post(dpath+'/edit',**restore_edit)['draft']
@@ -1043,6 +1069,20 @@ class BusinessCycle:
             query=query.replace("dbo.JournalHeaders","TestHeaders").replace("dbo.JournalLines","TestLines")
             self.ev.equal("reversal multiset detects balanced but incorrect 0.0001",
                           self.query(fixture+query)[0][0],1)
+            # Negative typed fixture tests the actual new audit predicate without
+            # corrupting the real lab tables, including 0.0001 expected-cash error.
+            fixture="""WITH TestShifts AS (
+              SELECT N'CLOSED' Status,1 OwnerId,1 ClosedBy,
+                CAST(10000000000000.0000 AS DECIMAL(18,4)) OpeningCount,
+                CAST(10000000000000.0000 AS DECIMAL(18,4)) OpeningGL,
+                CAST(10000000000000.0001 AS DECIMAL(18,4)) ClosingGL,
+                CAST(V.Expected AS DECIMAL(18,4)) ExpectedCash,
+                CAST(V.Expected AS DECIMAL(18,4)) CountedCash,
+                CAST(0 AS DECIMAL(18,4)) Difference
+              FROM (VALUES (10000000000000.0001),(10000000000000.0000)) V(Expected)
+            ) """
+            self.ev.equal('POS close audit exact 0.0001 difference',self.query(
+                fixture+CHECKS['pos_closed_shift_arithmetic'].replace('dbo.PosShifts','TestShifts'))[0][0],1)
             with self.store._connect() as connection:
                 audit=audit_cursor(connection.cursor())
             self.ev.data['independent_reconciliation']=audit

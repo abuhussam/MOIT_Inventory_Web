@@ -171,6 +171,12 @@
           </div>
         </div>
 
+        <div class="panel section-card" style="margin-bottom:16px;">
+          <h3>تحليل الصنف والمخزون — قراءة فقط</h3>
+          <p class="section-sub">اختيار صنف ومخزن وفترة محددة، ومقارنة الرصيد بحد طلب اختياري. لا يُنشئ التحليل أمر شراء.</p>
+          <button type="button" id="kpiInsightOpen" class="btn">فتح تحليل المخزون</button>
+          <div id="kpiInsightBody"></div>
+        </div>
         <div class="panel section-card">
           <h3 style="margin-top:0;">🏢 ربحية الفروع (جميع الفروع)</h3>
           <div class="table-wrap">
@@ -190,6 +196,49 @@
           </div>
         </div>`;
 
+      const insightOpen=container.querySelector('#kpiInsightOpen');
+      const insightBody=container.querySelector('#kpiInsightBody');
+      insightOpen.onclick=async()=>{
+        insightOpen.disabled=true;
+        try{
+          const stores=await apiFetch('/api/kpi/inventory-insight/stores');
+          if(!isActive()||version!==loadVersion)return;
+          const today=new Date(), stamp=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+          insightBody.innerHTML=`<form id="kpiInsightForm" class="form-grid-2">
+            <label>كود الصنف <input name="item_code" class="input" required maxlength="80"></label>
+            <label>المخزن <select name="store_id" class="select" required><option value="">اختر المخزن</option>${(stores.items||[]).map(s=>`<option value="${Number(s.store_id)}">${escapeHtml(s.store_name)}</option>`).join('')}</select></label>
+            <label>من تاريخ <input name="date_from" type="date" class="input" required value="${stamp(new Date(today.getFullYear(),today.getMonth(),1))}"></label>
+            <label>إلى تاريخ <input name="date_to" type="date" class="input" required value="${stamp(today)}"></label>
+            <label>حد الطلب (اختياري) <input name="minimum" class="input mono" inputmode="decimal" maxlength="20"></label>
+            <label>الكمية المستهدفة (اختياري) <input name="target" class="input mono" inputmode="decimal" maxlength="20"></label>
+            <button class="btn btn-primary" type="submit">تحليل الصنف</button>
+          </form><div id="kpiInsightResult" role="status" aria-live="polite"></div>`;
+          const form=insightBody.querySelector('form'), result=insightBody.querySelector('#kpiInsightResult');
+          let insightVersion=0;
+          form.onsubmit=async e=>{
+            e.preventDefault();
+            const seq=++insightVersion, params=new URLSearchParams(new FormData(form));
+            for(const k of ['minimum','target'])if(!params.get(k))params.delete(k);
+            result.textContent='جاري قراءة البيانات...';
+            try{
+              const d=await apiFetch('/api/kpi/inventory-insight?'+params.toString());
+              if(!isActive()||version!==loadVersion||seq!==insightVersion)return;
+              const show=v=>escapeHtml(v==null?'غير متاح':String(v));
+              const status=({NOT_RECORDED:'رصيد غير مسجل',NEGATIVE_REVIEW:'رصيد سالب يحتاج مراجعة',ZERO:'رصيد صفر',BELOW_MINIMUM:'أقل من حد الطلب',OBSERVED:'رصيد مرصود'})[d.stock_status]||'غير متاح';
+              const rows=[['الصنف',d.item_name],['المخزن',d.store_name],['الوحدة الأساسية',d.unit_name],
+                ['الرصيد الحالي',d.stock_quantity],['حالة الرصيد',status],['كمية التوريد المقترحة',d.suggested_order_quantity],
+                ['صافي الكمية المباعة في الفترة',d.net_sold_quantity],['آخر بيع مرصود في الفترة',d.last_sale_in_period],
+                ['صافي المبيعات دون ضريبة',d.net_sales_excluding_tax],['صافي التكلفة التاريخية',d.net_cogs],
+                ['مجمل الربح من المستندات',d.gross_profit],['الصلاحية','غير متتبعة؛ لا يمكن تحديد المنتهي'],
+                ['حالة الربحية',d.profit_status==='REVIEW_REQUIRED'?'تحتاج مراجعة التكلفة أو الضريبة':d.profit_status==='NO_ACTIVITY'?'لا نشاط مسجل':'مستندات مرحلة حالياً فقط']];
+              result.innerHTML=`<div class="table-wrap"><table><tbody>${rows.map(([k,v])=>`<tr><th>${show(k)}</th><td class="mono">${show(v)}</td></tr>`).join('')}</tbody></table></div>
+                <p>${d.sale_lines?'يوجد بيع مرصود في الفترة.':'لا بيع مرصود في الفترة؛ لا يثبت الركود التاريخي.'} | الرصيد الحالي وليس رصيد نهاية الفترة.</p>
+                <p>اقتراح التوريد = الهدف − الرصيد عند النزول عن حد الطلب؛ لا يتضمن حجوزات أو توريدات قادمة. الربحية ليست مطابقة تاريخية مع الأستاذ العام.</p><p>وقت القراءة: ${show(d.generated_at)}</p>`;
+            }catch(err){if(isActive()&&version===loadVersion&&seq===insightVersion)result.textContent=arErr(err,'تعذر تحليل الصنف.');}
+          };
+        }catch(err){if(isActive()&&version===loadVersion)insightBody.textContent=arErr(err,'تعذر تحميل المخازن.');}
+        finally{insightOpen.disabled=false;}
+      };
       if (window.ErpFxPro) window.ErpFxPro.enhanceCards(container);
       document.getElementById('kpiRunBtn').addEventListener('click', () => {
         selYear = Number(document.getElementById('kpiYearInp').value || new Date().getFullYear());
