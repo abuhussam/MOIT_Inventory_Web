@@ -62,7 +62,7 @@ def _header(cur,count_id):
     return cur.fetchone()
 
 def _lines(cur,count_id):
-    cur.execute("SELECT BatchCode,ExpiryDate,Quantity FROM dbo.InventoryLotCountLines WHERE CountId=? ORDER BY LineNo",(count_id,))
+    cur.execute("SELECT BatchCode,ExpiryDate,Quantity FROM dbo.InventoryLotCountLines WHERE CountId=? ORDER BY [LineNo]",(count_id,))
     return [tuple(r) for r in cur.fetchall()]
 
 def record_count(store,request_id,item_code,store_id,evidence_ref,lines,actor):
@@ -90,7 +90,7 @@ def record_count(store,request_id,item_code,store_id,evidence_ref,lines,actor):
                         (rid,store_id,iid,balance,movement_hash,evidence_ref,actor))
             cid=int(cur.fetchone()[0])
             for n,(code,expiry,qty) in enumerate(lines,1):
-                cur.execute("INSERT dbo.InventoryLotCountLines(CountId,LineNo,BatchCode,ExpiryDate,Quantity) VALUES(?,?,?,?,?)",
+                cur.execute("INSERT dbo.InventoryLotCountLines(CountId,[LineNo],BatchCode,ExpiryDate,Quantity) VALUES(?,?,?,?,?)",
                             (cid,n,code,expiry,qty))
         finally:
             finish_sql_cursor(cur)

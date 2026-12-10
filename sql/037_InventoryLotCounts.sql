@@ -19,11 +19,11 @@ IF OBJECT_ID(N'dbo.InventoryLotCountLines',N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.InventoryLotCountLines(
         CountId BIGINT NOT NULL REFERENCES dbo.InventoryLotCounts(CountId),
-        LineNo INT NOT NULL CHECK(LineNo>0),
+        [LineNo] INT NOT NULL CHECK([LineNo]>0),
         BatchCode NVARCHAR(100) NULL,
         ExpiryDate DATE NULL,
         Quantity DECIMAL(18,3) NOT NULL CHECK(Quantity>0),
-        CONSTRAINT PK_InventoryLotCountLines PRIMARY KEY(CountId,LineNo),
+        CONSTRAINT PK_InventoryLotCountLines PRIMARY KEY(CountId,[LineNo]),
         CONSTRAINT CK_InventoryLotCountLines_Unknown CHECK(BatchCode IS NOT NULL OR ExpiryDate IS NULL)
     );
     CREATE UNIQUE INDEX UX_InventoryLotCountLines_Batch ON dbo.InventoryLotCountLines(CountId,BatchCode);
