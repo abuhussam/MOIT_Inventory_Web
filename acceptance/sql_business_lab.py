@@ -489,6 +489,12 @@ class BusinessCycle:
             self.ev.equal('shift close replay',self.post(spath+'/close',**closing)['shift'],closed)
             self.ev.amount('shift report immutable closing shortage',self.get(spath+'/report')['shift']['difference'],'-0.0001')
             self.call('POST',spath+'/sales',status=409,json=dict(body,request_id=str(uuid4())))
+            terminal=self.post(dpath+'/status',claim_id=cid)
+            self.ev.equal('closed shift retains terminal draft status',terminal['shift_status'],'CLOSED')
+            self.ev.equal('closed shift posted draft invoice link',terminal['draft']['invoice_id'],posted['invoice_id'])
+            self.ev.equal('closed shift terminal recovery omits payload','payload' in terminal['draft'],False)
+            self.call('POST',dpath+'/post',status=409,json={'claim_id':cid})
+            self.ev.equal('closed shift original committed request recoverable',self.get('/api/sales/invoices/request-status/'+did)['invoice']['invoice_id'],posted['invoice_id'])
             self.check('shift closing preserves ledger without automatic adjustment')
 
             # One real stock unit in an independently scoped store; two distinct
@@ -563,11 +569,15 @@ class BusinessCycle:
             self.call('POST',sa+'/sales',status=409,json=dict(race_body,request_id=str(uuid4())))
             if sold:
                 race_invoice=sale_reply[1]['invoice']
+                recovered=self.get('/api/sales/invoices/request-status/'+race_body['request_id'])
+                self.ev.equal('race committed response recoverable after shift close',recovered['state'],'COMMITTED')
+                self.ev.equal('race recovered original invoice',recovered['invoice']['invoice_id'],race_invoice['invoice_id'])
                 self.check('sale won close race',[(cash,150),(rev,-150),(cogs,110),(inv,-110)])
                 self.stock(self.i1,{self.s1:164,self.s2:0},18040,110)
                 self.post(f"/api/sales/invoices/{race_invoice['invoice_id']}/cancel",cancel_date=self.today,reason='UAT reverse close-race sale')
                 self.check('race sale normal reversal',[(cash,-150),(rev,150),(cogs,-110),(inv,110)])
             else:
+                self.ev.equal('race rejected sale has no committed response',self.get('/api/sales/invoices/request-status/'+race_body['request_id'])['state'],'UNKNOWN')
                 self.check('close won race no sale effect')
             self.ev.equal('race close evidence immutable after reversal',self.get(sa+'/report')['shift'],close_evidence)
             self.ev.equal('race close replay exact',self.post(sa+'/close',**race_close)['shift'],close_evidence)
