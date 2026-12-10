@@ -254,15 +254,38 @@
                 ['متوسط المبيعات اليومي المرصود',d.observed_daily_sales],['أيام تغطية الرصيد التقديرية',d.indicative_stock_cover_days],
                 ['مصدر الحد',({SAVED:'محفوظ',REQUEST:'مؤقت',NOT_CONFIGURED:'غير مضبوط'})[d.threshold_source]],
                 ['صافي المبيعات دون ضريبة',d.net_sales_excluding_tax],['صافي التكلفة التاريخية',d.net_cogs],
-                ['مجمل الربح من المستندات',d.gross_profit],['الصلاحية','غير متتبعة؛ لا يمكن تحديد المنتهي'],
+                ['مجمل الربح من المستندات',d.gross_profit],['الصلاحية','جرد تشغيلات اختياري؛ ليس تتبعاً حياً'],
                 ['حالة الربحية',d.profit_status==='REVIEW_REQUIRED'?'تحتاج مراجعة التكلفة أو الضريبة':d.profit_status==='NO_ACTIVITY'?'لا نشاط مسجل':'مستندات مرحلة حالياً فقط']];
               result.innerHTML=`<div class="table-wrap"><table><tbody>${rows.map(([k,v])=>`<tr><th>${show(k)}</th><td class="mono">${show(v)}</td></tr>`).join('')}</tbody></table></div>
                 <p>${d.sale_lines?'يوجد بيع مرصود في الفترة.':'لا بيع مرصود في الفترة؛ لا يثبت الركود التاريخي.'} | الرصيد الحالي وليس رصيد نهاية الفترة.</p>
                 <p>اقتراح التوريد = الهدف − الرصيد عند النزول عن حد الطلب؛ لا يتضمن حجوزات أو توريدات قادمة. الربحية ليست مطابقة تاريخية مع الأستاذ العام.</p><p>وقت القراءة: ${show(d.generated_at)}</p>
+                <label>كمية معاينة FEFO <input id="kpiFefoQty" class="input mono" inputmode="decimal" maxlength="20"></label>
+                <button type="button" class="btn" id="kpiLotsPreview">معاينة الصلاحية وترتيب الصرف</button><div id="kpiLotsResult" role="status"></div>
                 ${stores.can_edit_rules?`<div><label>حد الطلب للحفظ <input id="kpiRuleMin" class="input mono" inputmode="decimal" value="${show(d.minimum??'')}"></label>
                 <label>الهدف <input id="kpiRuleTarget" class="input mono" inputmode="decimal" value="${show(d.target??'')}"></label>
                 <label><input id="kpiRuleEnabled" type="checkbox" ${d.saved_rule?.enabled===false?'':'checked'}> تفعيل التنبيه</label>
                 <button type="button" class="btn" id="kpiRuleSave">حفظ إعداد الصنف والمخزن</button></div>`:''}`;
+              const lots=result.querySelector('#kpiLotsPreview'), lotBox=result.querySelector('#kpiLotsResult');
+              lots.onclick=async()=>{
+                if(!isActive()||version!==loadVersion||seq!==insightVersion)return;
+                lots.disabled=true;lotBox.textContent='جاري التحقق من أدلة الجرد...';
+                const p=new URLSearchParams({item_code:d.item_code,store_id:d.store_id});
+                const qty=result.querySelector('#kpiFefoQty').value.trim();if(qty)p.set('requested',qty);
+                try{
+                  const l=await apiFetch('/api/kpi/inventory-insight/lots?'+p);
+                  if(!isActive()||version!==loadVersion||seq!==insightVersion)return;
+                  const state={NOT_COUNTED:'لا يوجد جرد تشغيلات موثق',STALE_RECOUNT_REQUIRED:'تغير الرصيد أو الحركات؛ يلزم إعادة الجرد',OBSERVATION_MATCHES:'الجرد الموثق يطابق الرصيد وسجل الحركات المرصود'}[l.status];
+                  const expiry={UNKNOWN:'غير معروف',EXPIRED_OR_DUE_TODAY:'منتهي أو ينتهي اليوم',NEAR_EXPIRY:'قرب الانتهاء',VALID:'صالح وفق المعاينة'};
+                  lotBox.innerHTML=`<p>${show(state)}. هذه معاينة فقط، ليست رصيد تشغيلات حياً ولا إذن صرف.</p>
+                    <p>مرجع الجرد: ${show(l.evidence_ref)} | الكمية المؤهلة وفق المعاينة: ${show(l.eligible_quantity)}</p>
+                    <div class="table-wrap"><table><thead><tr><th>التشغيل</th><th>الصلاحية</th><th>الكمية عند الجرد</th><th>الحالة</th></tr></thead><tbody>
+                    ${l.rows.map(r=>`<tr><td>${show(r.batch_code)}</td><td>${show(r.expiry_date)}</td><td>${show(r.quantity)}</td><td>${show(expiry[r.expiry_status])}</td></tr>`).join('')}</tbody></table></div>
+                    <p>ترتيب FEFO المقترح (لا حجز): ${l.fefo_plan.map(r=>show(r.batch_code)+' — '+show(r.quantity)).join('، ')||'غير متاح أو لم تطلب كمية'}</p>
+                    ${l.plan_status==='INSUFFICIENT_ELIGIBLE'?'<p>الكمية المؤهلة غير كافية؛ لم يُنشأ اقتراح جزئي.</p>':''}
+                    <p>يُستبعد مجهول الصلاحية والمنتهي أو الذي ينتهي اليوم في هذه المعاينة. طريقة WAC دون تغيير.</p>`;
+                }catch(err){if(isActive()&&version===loadVersion&&seq===insightVersion)lotBox.textContent=arErr(err,'تعذرت معاينة التشغيلات.');}
+                finally{lots.disabled=false;}
+              };
               const save=result.querySelector('#kpiRuleSave');
               if(save)save.onclick=async()=>{
                 if(!isActive()||version!==loadVersion||seq!==insightVersion)return;

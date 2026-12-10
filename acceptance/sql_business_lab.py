@@ -462,6 +462,31 @@ class BusinessCycle:
             self.call('PUT',rule_path,status=400,json=dict(rule,revision=2,minimum='1.0001'))
             self.call('PUT',rule_path,json=dict(rule,revision=2))
             self.ev.equal('G3 reenabled rule revision',self.get(ipath,**args)['saved_rule']['revision'],3)
+            from datetime import timedelta
+            lotpath=ipath+'/lots'
+            lotargs=dict(item_code=code,store_id=self.s1)
+            self.ev.equal('G3 no synthetic lots',self.get(lotpath,**lotargs)['status'],'NOT_COUNTED')
+            today=dt.date.fromisoformat(self.today)
+            lotbody=dict(**lotargs,request_id=str(uuid4()),evidence_ref='UAT documented count',
+                lines=[dict(batch_code='B-LATE',expiry_date=(today+timedelta(days=60)).isoformat(),quantity='80'),
+                       dict(batch_code='B-EARLY',expiry_date=(today+timedelta(days=5)).isoformat(),quantity='40'),
+                       dict(batch_code='B-EXPIRED',expiry_date=(today-timedelta(days=1)).isoformat(),quantity='10'),
+                       dict(batch_code='B-TODAY',expiry_date=self.today,quantity='10'),
+                       dict(batch_code=None,expiry_date=None,quantity='30')])
+            self.call('POST',lotpath+'/count',status=400,json=dict(lotbody,lines=lotbody['lines'][:-1]))
+            self.call('POST',lotpath+'/count',status=400,json=dict(lotbody,lines=lotbody['lines']+[lotbody['lines'][0]]))
+            saved_lot=self.post(lotpath+'/count',**lotbody)
+            self.ev.equal('G3 lot count idempotency',self.post(lotpath+'/count',**lotbody),saved_lot)
+            self.call('POST',lotpath+'/count',status=409,json=dict(lotbody,evidence_ref='different count'))
+            lot=self.get(lotpath,**lotargs,requested='60')
+            self.ev.equal('G3 lot count observation only',lot['status'],'OBSERVATION_MATCHES')
+            self.ev.equal('G3 lot no live tracking',lot['live_tracking'],False)
+            self.ev.amount('G3 eligible FEFO quantity',lot['eligible_quantity'],120)
+            self.ev.equal('G3 FEFO order',[r['batch_code'] for r in lot['fefo_plan']],['B-EARLY','B-LATE'])
+            self.ev.amount('G3 FEFO first quantity',lot['fefo_plan'][0]['quantity'],40)
+            self.ev.amount('G3 FEFO second quantity',lot['fefo_plan'][1]['quantity'],20)
+            self.ev.equal('G3 FEFO insufficient no plan',self.get(lotpath,**lotargs,requested='121')['fefo_plan'],[])
+            self.ev.equal('G3 lot other store isolated',self.get(lotpath,**dict(lotargs,store_id=self.s2))['status'],'NOT_COUNTED')
             self.check('G3 analysis and rule changes leave independent ledger unchanged')
         # Existing cash POS accounting checks are preserved, now also exercising
         # the opt-in shift/draft HTTP path on the same independently valued sale.
@@ -532,6 +557,9 @@ class BusinessCycle:
                 self.call('GET','/api/audit/financial-integrity/export',client=limited,status=403)
                 self.call('GET','/api/sales/pos-search',client=limited,status=403)
                 self.call('GET','/api/kpi/inventory-insight/stores',client=limited,status=403)
+                self.call('GET','/api/kpi/inventory-insight/lots',client=limited,status=403,params=dict(item_code='000',store_id=self.s1))
+                self.call('POST','/api/kpi/inventory-insight/lots/count',client=limited,status=403,
+                          json=dict(request_id=str(uuid4()),item_code='000',store_id=self.s1,evidence_ref='denied',lines=[]))
                 self.call('PUT','/api/kpi/inventory-insight/rule',client=limited,status=403,
                           json=dict(item_code='000',store_id=self.s1,minimum='1',target='2',enabled=True,revision=0))
                 self.call('GET','/api/kpi/inventory-insight/alerts',client=limited,status=403,params=dict(store_id=self.s1))
@@ -546,6 +574,11 @@ class BusinessCycle:
             posted=self.post(dpath+'/post',claim_id=cid)['invoice']
             self.ev.equal('draft post retry same invoice',self.post(dpath+'/post',claim_id=cid)['invoice']['invoice_id'],posted['invoice_id'])
             self.invoice('sales',body,'cash POS',[(cash,750),(rev,-750),(cogs,550),(inv,-550)],750,550,posted=posted)
+            if self.sql:
+                stale=self.get(lotpath,**lotargs,requested='1')
+                self.ev.equal('G3 sale invalidates lot count',stale['status'],'STALE_RECOUNT_REQUIRED')
+                self.ev.equal('G3 stale count no FEFO plan',stale['fefo_plan'],[])
+                self.ev.equal('G3 stale count no eligible claim',stale['eligible_quantity'],None)
             mixed=self.invoice_body('sales',self.i1,2,150,'MIXED',is_pos=True,
                 cash_received='120.0000',payments=[
                     {'method':'CASH','target_id':self.box['cash_box_id'],'amount':'100.0000'},

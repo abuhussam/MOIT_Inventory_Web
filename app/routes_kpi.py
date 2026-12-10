@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Callable, Optional
 from datetime import date
 from .inventory_insight import insight, save_rule, reorder_alerts
+from .inventory_lot_observation import record_count, inspect_count
 from .posting_transaction import PostingConflict
 from pydantic import BaseModel, Field, StrictBool
 
@@ -21,6 +22,18 @@ class ReorderRuleBody(BaseModel):
     target: str = Field(max_length=20)
     enabled: StrictBool
     revision: int = Field(ge=0,lt=2147483647)
+
+class LotCountLine(BaseModel):
+    batch_code: Optional[str] = Field(default=None,max_length=100)
+    expiry_date: Optional[date] = None
+    quantity: str = Field(max_length=20)
+
+class LotCountBody(BaseModel):
+    request_id: str = Field(min_length=36,max_length=36)
+    item_code: str = Field(min_length=1,max_length=80)
+    store_id: int = Field(gt=0)
+    evidence_ref: str = Field(min_length=1,max_length=200)
+    lines: list[LotCountLine] = Field(max_length=200)
 
 def build_kpi_router(
     kpi_svc: ExecutiveKPIService,
@@ -101,6 +114,41 @@ def build_kpi_router(
         if not any(s["store_id"]==store_id and s["is_leaf"] for s in kpi_svc.sales.master.list_stores(include_inactive=False)):
             raise HTTPException(status_code=404,detail="المخزن الطرفي غير متاح.")
         return reorder_alerts(kpi_svc.store,store_id,after_item_id,limit)
+
+    @router.get("/inventory-insight/lots")
+    def lot_observation(item_code:str=Query(min_length=1,max_length=80),store_id:int=Query(gt=0),
+                        near_days:int=Query(default=30,ge=0,le=365),
+                        requested:Optional[str]=Query(default=None,max_length=20),session=Depends(get_current_session)):
+        enforce_permission(session.permissions,"ExecutiveKPIs","view")
+        enforce_permission(session.permissions,"Reports","view")
+        if kpi_svc.sales.is_demo:
+            raise HTTPException(status_code=409,detail="معاينة التشغيلات تتطلب قاعدة SQL.")
+        try:
+            return inspect_count(kpi_svc.store,item_code.strip(),store_id,near_days,requested)
+        except ValueError as exc:
+            raise HTTPException(status_code=400,detail=str(exc))
+        except KeyError:
+            raise HTTPException(status_code=404,detail="الصنف أو المخزن غير متاح.")
+        except Exception:
+            raise HTTPException(status_code=500,detail="تعذر التحقق من جرد التشغيلات.")
+
+    @router.post("/inventory-insight/lots/count")
+    def lot_count(body:LotCountBody,session=Depends(get_current_session)):
+        for screen,action in (("ExecutiveKPIs","view"),("Reports","view"),("ExecutiveKPIs","edit"),("AnnualInventory","edit")):
+            enforce_permission(session.permissions,screen,action)
+        if kpi_svc.sales.is_demo:
+            raise HTTPException(status_code=409,detail="توثيق جرد التشغيلات يتطلب قاعدة SQL.")
+        try:
+            return record_count(kpi_svc.store,body.request_id,body.item_code.strip(),body.store_id,body.evidence_ref,
+                                [x.model_dump() for x in body.lines],session.user_id)
+        except PostingConflict as exc:
+            raise HTTPException(status_code=409,detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400,detail=str(exc))
+        except KeyError:
+            raise HTTPException(status_code=404,detail="الصنف أو المخزن غير متاح.")
+        except Exception:
+            raise HTTPException(status_code=500,detail="تعذر توثيق جرد التشغيلات.")
 
     @router.get("/export-excel")
     def api_export_executive_excel(
