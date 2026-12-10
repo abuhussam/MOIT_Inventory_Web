@@ -12,6 +12,7 @@ from .amounts import legacy_input_number
 from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission
 from .pos_barcodes import lookup_unit_barcode
+from .inventory_lot_live import pos_plan
 from .pos_workspace import register_workspace, enabled as pos_workspace_enabled
 from .posting_transaction import PostingConflict, committed_request
 from .policies_store import PolicyDisabledError
@@ -95,8 +96,13 @@ class SalesInvoicePayload(BaseModel):
     is_pos: bool = False
     payments: Optional[List[MixedTenderPayload]] = Field(default=None,max_length=20)
     cash_received: Optional[str] = Field(default=None,max_length=40)
+    lot_confirmation: Optional[str] = Field(default=None,pattern=r'^[0-9a-f]{64}$')
     lines: List[SalesLinePayload]
 
+
+class PosLotPlanBody(BaseModel):
+    store_id: int = Field(gt=0)
+    lines: List[SalesLinePayload] = Field(min_length=1,max_length=100)
 
 class SalesCancelPayload(BaseModel):
     cancel_date: str
@@ -235,6 +241,13 @@ def build_sales_router(
         except Exception as exc:
             raise _map_err(exc)
 
+    @router.post("/pos/lot-plan")
+    def plan_pos_lots(body:PosLotPlanBody,session=Depends(get_current_session)):
+        enforce_permission(session.permissions,"QuickPOS","add")
+        enforce_permission(session.permissions,"SalesInvoices","add")
+        try:return pos_plan(sales_svc,body.store_id,[r.model_dump() for r in body.lines])
+        except Exception as exc:raise _map_err(exc)
+
     @router.post("/invoices")
     def api_create_sales_invoice(body: SalesInvoicePayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "SalesInvoices", "add")
@@ -243,7 +256,7 @@ def build_sales_router(
         if not sales_svc.is_demo and not body.request_id:
             raise HTTPException(status_code=400, detail="معرف طلب الترحيل مطلوب. حدّث التطبيق.")
         try:
-            return {"ok": True, "invoice": sales_svc.create_sales_invoice(body.dict(exclude={"payments","cash_received"} if body.payments is None and body.cash_received is None else set()), session.user_id)}
+            return {"ok": True, "invoice": sales_svc.create_sales_invoice(body.model_dump(exclude=({"payments","cash_received"} if body.payments is None and body.cash_received is None else set()) | ({"lot_confirmation"} if body.lot_confirmation is None else set())), session.user_id)}
         except Exception as exc:
             raise _map_err(exc)
 

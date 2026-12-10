@@ -43,6 +43,7 @@ class ClaimBody(BaseModel):
 
 class ClaimKey(BaseModel):
     claim_id: str = Field(max_length=36)
+    lot_confirmation: str | None = Field(default=None,pattern=r"^[0-9a-f]{64}$")
 
 
 class DraftStatusBody(BaseModel):
@@ -112,7 +113,7 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
     def scoped_payload(body,shift):
         if shift["currency_id"]!=base_currency():
             raise ValueError("المسار التجريبي يدعم العملة الأساسية فقط.")
-        data=body.model_dump(exclude={"payments","cash_received"} if body.payments is None and body.cash_received is None else set())
+        data=body.model_dump(exclude=({"payments","cash_received"} if body.payments is None and body.cash_received is None else set()) | ({"lot_confirmation"} if body.lot_confirmation is None else set()))
         if data["payment_type"]=="MIXED" and os.environ.get("MOIT_POS_MIXED_PILOT","0")!="1":
             raise ValueError("الدفع المختلط غير مفعّل لهذا المختبر.")
         if data["payment_type"] not in ("CASH","MIXED"):
@@ -345,9 +346,13 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
         try:
             with transaction(store) as unit:
                 shift=scoped_draft(unit,sid,did,session.user_id)
+                def confirmed_post(payload,actor):
+                    data=dict(payload)
+                    if body.lot_confirmation is not None:data["lot_confirmation"]=body.lot_confirmation
+                    return sales.create_sales_invoice(data,actor)
                 with sale_scope(sid,shift):
                     posted=post_claimed(store,did,session.user_id,shift["branch_id"],body.claim_id,
-                                        draft_snapshot(shift,sid),sales.create_sales_invoice)
+                                        draft_snapshot(shift,sid),confirmed_post)
                 return {"ok":True,"draft":posted,"invoice":sales.get_sales_invoice(posted["invoice_id"])}
         except Exception as exc:
             raise map_error(exc)

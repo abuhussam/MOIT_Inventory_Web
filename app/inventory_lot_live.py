@@ -5,6 +5,8 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 from contextlib import contextmanager
+from hashlib import sha256
+import json
 from .inventory_insight import _scope, quantity_input, exact
 from .inventory_lot_observation import _header, _lines, _movement_hash
 from .posting_transaction import transaction, finish_sql_cursor, PostingConflict
@@ -141,6 +143,36 @@ def _fefo(cur,sid,iid,qty):
     if qty:raise ValueError("التشغيلات ذات الصلاحية المعروفة لا تكفي للصرف.")
     return plan
 
+def _confirmation_digest(allocations):
+    rows=[[int(s),int(i),int(l),format(q.normalize(),"f")] for (s,i,l),q in sorted(allocations.items())]
+    return sha256(json.dumps([date.today().isoformat(),rows],separators=(",",":")).encode("utf-8")).hexdigest()
+
+def pos_plan(sales,store_id,lines):
+    if sales.is_demo:return {"required":False,"items":[],"confirmation":None,"posting":False}
+    from .amounts import stock_quantity, decimal_value
+    with transaction(sales.store) as conn:
+        scopes=scopes_for(conn,None,store_id,lines)
+        if not scopes:return {"required":False,"items":[],"confirmation":None,"posting":False}
+        totals=defaultdict(Decimal)
+        for row in lines:
+            iid=int(row["item_id"])
+            if (store_id,iid) not in scopes:continue
+            cf=sales.purchasing._resolve_conversion_factor(iid,int(row["unit_id"]))
+            totals[iid]+=decimal_value(stock_quantity(decimal_value(stock_quantity(row["quantity"]))*decimal_value(cf)))
+        cur=conn.cursor()
+        try:
+            _verify(cur,scopes)
+            allocations={}; result=[]
+            for sid,iid in sorted(scopes):
+                for lid,qty in _fefo(cur,sid,iid,totals[iid]):
+                    allocations[(sid,iid,lid)]=-qty
+                    cur.execute("""SELECT I.ItemName,L.BatchCode,L.ExpiryDate FROM dbo.InventoryLiveLots L
+                      JOIN dbo.Items I ON I.ItemId=L.ItemId WHERE L.LotId=?""",(lid,))
+                    name,code,expiry=cur.fetchone()
+                    result.append({"item_id":iid,"item_name":name,"batch_code":code,"expiry_date":expiry.isoformat(),"quantity":exact(qty)})
+            return {"required":True,"items":result,"confirmation":_confirmation_digest(allocations),"posting":False}
+        finally:finish_sql_cursor(cur)
+
 def _original_return_allocations(cur,origin,rows,scopes,quantities,tt):
     """Explicit actual batch, capped by original movement and all posted returns.
     Original invoice lines must be unique per tracked item: current lot evidence
@@ -231,6 +263,8 @@ def post_movement(conn,tid,tt,from_id,to_id,scopes,payload):
                 for lid,qty in _fefo(cur,sid,iid,quantities[iid]):
                     allocations[(sid,iid,lid)]-=qty
                     if tt=="TRANSFER":allocations[(int(to_id),iid,lid)]+=qty
+        if payload.get("_lot_pos_confirmation_required") and payload.get("_lot_confirmation")!=_confirmation_digest(allocations):
+            raise ValueError("أكد التشغيلات الفعلية المقترحة مجدداً؛ لم يتم الترحيل.")
         for (sid,iid,lid),qty in sorted(allocations.items()):
             _delta(cur,sid,iid,lid,qty)
             cur.execute("INSERT dbo.InventoryLotMovements(TransId,StoreId,ItemId,LotId,DeltaQty) VALUES(?,?,?,?,?)",(tid,sid,iid,lid,qty))

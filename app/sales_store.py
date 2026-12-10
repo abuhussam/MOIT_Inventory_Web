@@ -774,6 +774,8 @@ class SalesService:
                 "from_store_id": store_id,
                 "_skip_gl_autopost": True,
                 "_lot_sale": True,
+                "_lot_pos_confirmation_required": bool(data.get("is_pos")),
+                "_lot_confirmation": data.get("lot_confirmation"),
                 "notes": f"صرف آلي لفاتورة مبيعات ({cus['customer_name']}) {notes}".strip(),
                 "lines": [
                     {"item_id": pl["item_id"], "unit_id": pl["unit_id"], "quantity": pl["quantity"]}
