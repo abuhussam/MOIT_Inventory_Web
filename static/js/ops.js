@@ -1124,6 +1124,7 @@
     }
 
     async function openSession(invId) {
+      const __fSnap = window.captureInputFocus ? window.captureInputFocus() : null;
       const res = await apiFetch(`/api/ops/annual-inventory/${invId}`);
       const ses = res.item;
       const editable = ['IN_PROGRESS','DRAFT','IN_REVIEW','REVIEW'].includes(ses.status);

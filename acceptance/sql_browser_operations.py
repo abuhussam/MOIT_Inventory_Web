@@ -696,6 +696,8 @@ def run(server, output):
                             row.locator('input[aria-label="الصلاحية"]').fill(later)
                             row.locator('input[aria-label="الكمية الأساسية"]').fill("1")
                             row.scroll_into_view_if_needed()
+                            box=form.locator("xpath=ancestor::div[contains(@class,'erp-glass-modal')]")
+                            assert box.bounding_box()["width"]>=900,("purchase dialog constrained by legacy CSS",box.bounding_box())
                             page.screenshot(path=str(Path(output).parent/("g3-"+engine+"-purchase.png")),full_page=False)
                             click_request(page,form.locator('button[type="submit"]'),"POST","/api/purchasing/invoices")
                             record("PurchaseInvoices","G3 actual physical lot receipt","admin",[(Decimal("1"),)],
@@ -710,7 +712,8 @@ def run(server, output):
                                 nav(page,"AnnualInventory")
                                 page.locator('.open-inv[data-id="'+str(annual["inventory_id"])+'"]').click()
                                 panel=page.locator("#invLotPanel")
-                                expect(panel.locator("#invLotRows")).to_be_visible()
+                                expect(panel).to_be_visible()
+                                expect(panel.locator("#invLotRows")).to_be_visible(timeout=15000)
                                 expect(panel.locator("#invLotRows tr")).to_have_count(3)
                                 actuals=panel.locator('input[aria-label="الكمية الفعلية"]')
                                 record("AnnualInventory","G3 actual quantity not prefilled","admin",["","",""],
