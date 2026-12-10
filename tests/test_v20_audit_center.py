@@ -47,3 +47,37 @@ class AuditCenterTests(unittest.TestCase):
         self.queue.enqueue(target)
         self.queue.run_one(target,lambda _:{"clone_identity":self.identity,"status":"CHECKS_PASSED","checks":{"test":{"count":1,"status":"DIFFERENCE"}}})
         self.assertTrue(all(j["outcome"]=="EVIDENCE_UNAVAILABLE" for j in read_center(self.root,self.name)["jobs"]))
+
+
+    def test_http_export_permissions_and_historical_coverage(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from app.routes_audit import build_audit_router
+        target=self.identity["database"]
+        self.queue.enqueue(target)
+        self.queue.run_one(target,lambda _:{"clone_identity":self.identity,"status":"CHECKS_PASSED",
+                        "checks":{"old_check":{"count":0,"status":"PASS"}}})
+        result=read_center(self.root,self.name)
+        self.assertEqual(result["jobs"][0]["coverage"],"MISSING_CURRENT_CHECK_NAMES")
+        self.assertTrue(result["jobs"][0]["missing_current_checks"])
+        self.assertFalse(result["jobs"][0]["query_revision_verified"])
+        session=SimpleNamespace(permissions={"AuditLog":{"can_view":True,"can_print":False}})
+        app=FastAPI()
+        app.include_router(build_audit_router(None,lambda:session))
+        with TestClient(app) as client, patch("app.audit_center.configured_center",return_value=result):
+            endpoint="/api/audit/financial-integrity/export"
+            self.assertEqual(client.get(endpoint).status_code,403)
+            session.permissions["AuditLog"]["can_print"]=True
+            response=client.get(endpoint)
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.headers["cache-control"],"no-store")
+            self.assertIn("attachment",response.headers["content-disposition"])
+            self.assertEqual(response.json()["report"],result)
+            self.assertNotIn("PRIVATE",response.text)
+            session.permissions["AuditLog"]["can_view"]=False
+            self.assertEqual(client.get(endpoint).status_code,403)
+        session.permissions["AuditLog"]["can_view"]=True
+        with TestClient(app) as client, patch("app.audit_center.configured_center",return_value={"status":"NOT_CONFIGURED","jobs":[]}):
+            self.assertEqual(client.get(endpoint).status_code,409)
