@@ -62,3 +62,49 @@ class SecurityCheckpoint(unittest.TestCase):
         svc.set_group_member(2,2,False,1)
         svc.set_group_member(1,2,True,1)
         self.assertEqual(restricted.get('/api/archive/files/1').status_code,200)
+
+class G4RequestBoundary(SecurityCheckpoint):
+    def test_same_origin_scheme_and_fetch_metadata(self):
+        self.login(self.client)
+        for headers in (
+            {"Origin":"https://testserver"},
+            {"Origin":"http://testserver.evil"},
+            {"Origin":"null"},
+            {"Origin":"http://testserver/path"},
+            {"Referer":"http://evil.invalid/page"},
+            {"Sec-Fetch-Site":"cross-site"},
+            {"Sec-Fetch-Site":"same-site"},
+        ):
+            r=self.client.post('/api/auth/logout',headers=headers)
+            self.assertEqual(r.status_code,403,headers)
+            self.assertEqual(r.headers['cache-control'],'no-store')
+            self.assertEqual(self.client.get('/api/auth/me').status_code,200)
+        self.assertEqual(self.client.post('/api/auth/logout',headers={"Origin":"http://testserver:80","Sec-Fetch-Site":"same-origin"}).status_code,200)
+
+    def test_optional_host_allowlist(self):
+        app=create_app(AppSettings(mode='demo',allowed_hosts=('testserver',)),self.store,self.state)
+        client=TestClient(app)
+        self.assertEqual(client.get('/api/health').status_code,200)
+        self.assertEqual(client.get('/api/health',headers={'Host':'unlisted.invalid'}).status_code,400)
+
+    def test_malformed_cookie_unauthorized(self):
+        for token in ('é.a.b','a.b.c','a.'+'b'*8192+'.c','a.b.c='):
+            r=self.client.get('/api/auth/me',headers={'Authorization':'Bearer '+token} if token.isascii() else {},cookies={'moit_inv_session':token} if token.isascii() else {})
+            self.assertEqual(r.status_code,401)
+        from app.security import decode_and_verify_token
+        self.assertIsNone(decode_and_verify_token('é.a.b','key'))
+
+    def test_signed_invalid_claims_fail_closed(self):
+        import hashlib,hmac,json,time
+        from app.security import _b64url_encode,decode_and_verify_token
+        now=int(time.time())
+        good=dict(sub=1,ver=0,iat=now-1,exp=now+60,jti='a'*32)
+        def signed(payload,header=None):
+            h=_b64url_encode(json.dumps(header or {'alg':'HS256','typ':'JWT'}).encode())
+            p=_b64url_encode(json.dumps(payload).encode())
+            s=_b64url_encode(hmac.new(b'key',(h+'.'+p).encode(),hashlib.sha256).digest())
+            return h+'.'+p+'.'+s
+        self.assertEqual(decode_and_verify_token(signed(good),'key'),good)
+        for payload in ([],dict(good,exp=now),dict(good,sub=True),dict(good,ver=-1),dict(good,jti=''),dict(good,iat=now+1000),dict(good,exp='invalid')):
+            self.assertIsNone(decode_and_verify_token(signed(payload),'key'))
+        self.assertIsNone(decode_and_verify_token(signed(good,{'alg':'none','typ':'JWT'}),'key'))

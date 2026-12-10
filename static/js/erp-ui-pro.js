@@ -345,11 +345,32 @@
   // ==========================================================
   const _modalStack = [];
   let _escBound = false;
+  let _dialogSerial = 0;
+
+  function focusableDialogNodes(bd) {
+    return Array.from(bd.querySelectorAll('a[href],button,input,select,textarea,[tabindex],[contenteditable="true"]')).filter(el=>!el.disabled && el.tabIndex>=0 && !el.closest('[inert],[aria-hidden="true"]') && el.getClientRects().length && getComputedStyle(el).visibility==='visible');
+  }
+  function focusDialog(bd, preferred) {
+    const nodes=focusableDialogNodes(bd);
+    const target=preferred&&nodes.includes(preferred)?preferred:nodes[0]||bd;
+    try{target.focus({preventScroll:true});}catch(_){}
+  }
 
   function ensureEscListener() {
     if (_escBound) return;
     _escBound = true;
     document.addEventListener('keydown', (e) => {
+      if(e.key==='Tab'&&!e.defaultPrevented&&_modalStack.length){
+        if(document.getElementById('glassConfirmBackdrop')||document.getElementById('wsShortcutsBackdrop'))return;
+        const top=_modalStack[_modalStack.length-1];
+        if(top?.bd?.isConnected){
+          const nodes=focusableDialogNodes(top.bd),first=nodes[0],last=nodes[nodes.length-1],active=document.activeElement;
+          if(!first||!top.bd.contains(active)||(e.shiftKey?active===first:active===last)){
+            e.preventDefault();
+            focusDialog(top.bd,e.shiftKey?last:first);
+          }
+        }
+      }
       if (e.key === 'Escape' && !e.defaultPrevented && _modalStack.length > 0) {
         // The legacy Glass confirmation and shortcuts overlay own their own Escape.
         if (document.getElementById('glassConfirmBackdrop') || document.getElementById('wsShortcutsBackdrop')) return;
@@ -389,6 +410,9 @@
     bd.className = 'modal-backdrop erp-glass-backdrop open';
     bd.setAttribute('role', 'dialog');
     bd.setAttribute('aria-modal', 'true');
+    bd.tabIndex=-1;
+    const titleId='erp-dialog-title-'+(++_dialogSerial);
+    bd.setAttribute('aria-labelledby',titleId);
 
     const toneCls = tone === 'danger'
       ? 'erp-glass-modal--danger'
@@ -397,7 +421,7 @@
     bd.innerHTML = `
       <div class="panel modal-box erp-glass-modal ${toneCls}" style="--erp-modal-w:${widthPx}px;">
         <div class="section-head erp-glass-modal-head">
-          <h3 class="erp-glass-modal-title">${title}</h3>
+          <h3 class="erp-glass-modal-title" id="${titleId}">${title}</h3>
           <button type="button" class="btn btn-sm btn-ghost erp-m-close" aria-label="إغلاق" title="إغلاق (Esc)">✕</button>
         </div>
         <div class="erp-glass-modal-body">${bodyHtml}</div>
@@ -429,9 +453,10 @@
         bd.classList.add('erp-glass-closing');
         setTimeout(() => {
           if (bd.parentNode) bd.remove();
-          if (priorFocus && priorFocus.isConnected && !document.querySelector('.erp-glass-backdrop.open:not(.erp-glass-closing)')) {
-            try { priorFocus.focus({preventScroll:true}); } catch (_) {}
-          }
+          const top=_modalStack[_modalStack.length-1];
+          if(priorFocus?.isConnected&&(!top||top.bd.contains(priorFocus))){
+            try{priorFocus.focus({preventScroll:true});}catch(_){}
+          }else if(top?.bd?.isConnected&&!top.bd.contains(document.activeElement))focusDialog(top.bd);
         }, 160);
       },
       requestClose: () => {
@@ -503,9 +528,7 @@
 
     requestAnimationFrame(() => {
       const firstInput = bd.querySelector('.erp-glass-modal-body input:not([type="hidden"]):not([disabled]), .erp-glass-modal-body select:not([disabled]), .erp-glass-modal-body textarea:not([disabled])');
-      if (firstInput && typeof firstInput.focus === 'function' && !bd.contains(document.activeElement)) {
-        try { firstInput.focus({ preventScroll: true }); } catch (_) {}
-      }
+      if(!closed&&_modalStack[_modalStack.length-1]===entry&&!bd.contains(document.activeElement))focusDialog(bd,firstInput);
     });
 
     return { bd, close: entry.close };

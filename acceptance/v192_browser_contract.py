@@ -67,6 +67,25 @@ with sync_playwright() as p:
         assert page.locator('#'+other).inner_text() == 'second'
         assert page.locator('#f1').get_attribute('aria-describedby') == 'help'
         results.append({'browser':name,'case':'UX-0004/0030 actual field error isolation','status':'PASS'})
+        # Actual shared modal: accessible title, keyboard focus containment and return.
+        page.evaluate("""() => {
+          const b=document.createElement('button');b.id='g4Launcher';b.textContent='Launch';document.body.append(b);b.focus();
+          window.g4Dialog=GlassModalPro.open({title:'اختبار لوحة المفاتيح',bodyHtml:'<label>المبلغ <input id="g4Amount"></label><button id="g4Last" type="button">آخر</button>'});
+        }""")
+        page.wait_for_function("document.activeElement.id==='g4Amount'")
+        dialog=page.get_by_role('dialog',name='اختبار لوحة المفاتيح')
+        assert dialog.count()==1
+        page.locator('#g4Last').focus()
+        page.keyboard.press('Tab')
+        assert page.evaluate("document.activeElement.classList.contains('erp-m-close')")
+        page.keyboard.press('Shift+Tab')
+        assert page.evaluate("document.activeElement.id")=='g4Last'
+        page.locator('#g4Launcher').focus()
+        page.keyboard.press('Tab')
+        assert dialog.evaluate("el=>el.contains(document.activeElement)")
+        page.keyboard.press('Escape')
+        page.wait_for_function("document.activeElement.id==='g4Launcher'")
+        results.append({'browser':name,'case':'G4 shared dialog accessible name, keyboard containment, Escape and return','status':'PASS'})
         page.add_script_tag(content=excerpt(source('app.js'), '  window.openGlassConfirmModal = function', '  window.validateDateRangeUI'))
         page.add_script_tag(content=source('sales.js'))
         page.evaluate("""async () => {
