@@ -1073,6 +1073,7 @@
         <p id="posMixResult" role="status"></p>
         <p>المبلغ المتبقي يُسجل آجلًا على العميل المختار. التحصيل البنكي يحتاج تحققًا خارج النظام؛ التسجيل لا يثبت وصول التحويل.</p>
         <button type="button" id="posMixConfirm" class="btn btn-primary" disabled>تأكيد وترحيل</button>
+        <button type="button" id="posMixHold" class="btn" disabled>تعليق الفاتورة المختلطة دون ترحيل</button>
         <button type="button" id="posMixCancel" class="btn">إلغاء توزيع الدفع</button>
       </div>`;
     }
@@ -1106,7 +1107,8 @@
         <button type="button" id="posRefreshDrafts" class="btn">تحديث المعلقات</button>
         ${activeDraft?`<button type="button" id="posReleaseDraft" class="btn">إعادة تعليق المستأنفة</button>`:''}</div>
         ${activeDraft?'<p role="status">مسودة مستأنفة حصرياً؛ التعديل يتطلب حفظ مراجعة جديدة قبل الترحيل.</p>':''}
-        ${activeDraft&&pilot.can_edit_draft&&!draftEditing&&!draftEditUncertain?'<button id="posEditDraft" type="button" class="btn">تعديل الكميات والأسعار</button>':''}
+        ${activeDraft?.payload?.payment_type==='MIXED'? `<p role="status">تخصيصات الدفع المحفوظة — لم تُرحّل ولم يُؤكَّد التحصيل البنكي.</p><ul>${(activeDraft.payload.payments||[]).map(r=>`<li>${escapeHtml(({CASH:'نقد',BANK:'بنك',CREDIT:'آجل'})[r.method]||r.method)}: ${escapeHtml(String(r.amount))} | المرجع: ${escapeHtml(String(r.target_id))}</li>`).join('')}</ul><p>النقد المستلم المخطط: ${escapeHtml(String(activeDraft.payload.cash_received))} | لتغيير التخصيص ألغ المسودة وأعد إعدادها.</p>`:''}
+        ${activeDraft&&activeDraft.payload.payment_type!=='MIXED'&&pilot.can_edit_draft&&!draftEditing&&!draftEditUncertain?'<button id="posEditDraft" type="button" class="btn">تعديل الكميات والأسعار</button>':''}
         ${readDraftTicket()?'<button id="posRecoverDraftTicket" type="button" class="btn">تحقق من حجز المسودة المحفوظ</button>':''}
         ${draftEditUncertain?'<p role="alert">نتيجة التعديل غير مؤكدة؛ تحقق من الحجز قبل الترحيل أو أي تعديل.</p>':''}
         ${draftEditing&&activeDraft?`<div class="table-wrap"><table><thead><tr><th>الصنف</th><th>الكمية (صفر للإزالة)</th><th>السعر</th></tr></thead><tbody>${activeDraft.payload.lines.map((ln,i)=>`<tr><td>${escapeHtml(cart.find(c=>c.item_id===ln.item_id&&c.unit_id===ln.unit_id)?.item_name||String(ln.item_id))}</td><td><input class="input pos-edit-qty" data-i="${i}" inputmode="decimal" value="${escapeHtml(String(ln.quantity))}"></td><td><input class="input pos-edit-price" data-i="${i}" inputmode="decimal" value="${escapeHtml(String(ln.unit_price_foreign))}"></td></tr>`).join('')}</tbody></table><button id="posSaveDraftEdit" type="button" class="btn btn-primary">حفظ التعديل</button><button id="posCancelDraftEdit" type="button" class="btn">إلغاء التعديل</button></div>`:''}
@@ -1334,14 +1336,14 @@
         container.querySelectorAll('#posPayCash, #posPayBank, #posPayMixed, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
       }
       const checkout = async (payType, mixedBody=null) => {
-        if (paying || outcomeUnknown || pilotBusy || pendingHold || draftEditing || draftEditUncertain || unresolvedDraftTicket() || (mixedQuote && payType!=='MIXED') || (pilot.enabled&&(!pilot.shift||(payType!=='CASH'&&!(payType==='MIXED'&&mixedEnabled()&&mixedBody&&!activeDraft))))) return;
+        if (paying || outcomeUnknown || pilotBusy || pendingHold || draftEditing || draftEditUncertain || unresolvedDraftTicket() || (mixedQuote && payType!=='MIXED') || (activeDraft&&activeDraft.payload.payment_type!==payType) || (pilot.enabled&&(!pilot.shift||(payType!=='CASH'&&!(payType==='MIXED'&&mixedEnabled()&&(mixedBody||activeDraft)))))) return;
         if (scanQueue.pending()) { toast('انتظر اكتمال المسحات قبل الدفع.','error'); return; }
         if (!pendingStorageReady) { toast('تعذر تأمين سجل طلب البيع؛ لا يمكن بدء الدفع.', 'error'); return; }
         if (!cart.length) { toast('السلة فارغة — أضف صنفاً أولاً.', 'error'); return; }
         if (!validateCart()) return;
         try {
           paying = true;
-          container.querySelectorAll('#posMixCash,#posMixBank,#posMixBankId,#posMixReceived,#posMixConfirm,#posMixCancel').forEach(el=>el.disabled=true);
+          container.querySelectorAll('#posMixCash,#posMixBank,#posMixBankId,#posMixReceived,#posMixConfirm,#posMixHold,#posMixCancel').forEach(el=>el.disabled=true);
           container.querySelectorAll('#posPayCash, #posPayBank, #posPayMixed, #posClear, #posSearch, #posStore, #posCus, .pos-item-card, .pos-c-qty, .pos-c-pr, .pos-c-rm').forEach(el => { el.disabled = true; });
           rememberPending();
           const resp = activeDraft ? await postJson(shiftPath()+'/drafts/'+encodeURIComponent(activeDraft.draft_id)+'/post',{claim_id:activeDraft.claim_id})
@@ -1364,9 +1366,9 @@
       };
       const pc = document.getElementById('posPayCash');
       const pb = document.getElementById('posPayBank');
-      if (pc) pc.addEventListener('click', () => checkout('CASH'));
+      if (pc) { if(activeDraft?.payload?.payment_type==='MIXED')pc.textContent='تأكيد وترحيل الدفع المختلط المحفوظ'; pc.addEventListener('click', () => checkout(activeDraft?.payload?.payment_type||'CASH')); }
       if (pb) pb.addEventListener('click', () => checkout('BANK'));
-      if (pilot.enabled) bindPilot(validateCart);
+      const holdMixed = pilot.enabled ? bindPilot(validateCart) : null;
       const mixBtn=container.querySelector('#posPayMixed');
       if(mixBtn) {
         mixBtn.disabled=!!(mixedQuote||paying||outcomeUnknown||pilotBusy||pendingHold||pendingReview||scanQueue.pending()||unresolvedDraftTicket());
@@ -1417,11 +1419,12 @@
           return {body:{...mixedQuote.body,payments:rows,cash_received:decimal(received)},credit:decimal(credit),change:decimal(received-cash)};
         }
         function update(){
-          try{const a=allocation();q('posMixResult').textContent='الآجل: '+a.credit+' | الباقي للعميل: '+a.change;q('posMixConfirm').disabled=paying||outcomeUnknown;}
-          catch(err){q('posMixResult').textContent=err.message;q('posMixConfirm').disabled=true;}
+          try{const a=allocation();q('posMixResult').textContent='الآجل: '+a.credit+' | الباقي للعميل: '+a.change;q('posMixConfirm').disabled=paying||outcomeUnknown;q('posMixHold').disabled=paying||outcomeUnknown||!holdMixed;}
+          catch(err){q('posMixResult').textContent=err.message;q('posMixConfirm').disabled=true;q('posMixHold').disabled=true;}
         }
         ids.forEach(id=>q(id).addEventListener('input',update));
         q('posMixConfirm').onclick=()=>{if(!q('posMixConfirm').disabled)void checkout('MIXED',allocation().body);};
+        q('posMixHold').onclick=()=>{if(!q('posMixHold').disabled&&holdMixed){const body=allocation().body;container.querySelectorAll('button,input,select').forEach(el=>el.disabled=true);void holdMixed(body);}};
         update();
       }
     }
@@ -1440,7 +1443,7 @@
       };
       const bind=(id,fn)=>q(id)?.addEventListener('click',()=>void run(fn));
       const reason=()=>q('posActionReason')?.value.trim()||'';
-      const clearCart=()=>{cart=[];activeDraft=null;pendingClaim=null;pendingReview=null;pendingHold=null;draftEditing=false;draftEditUncertain=false;try{clearDraftTicket();}catch(_){}requestId=window.newPostingId();scanCompleted=scanFailed=0;lastFailedCode='';};
+      const clearCart=()=>{cart=[];mixedQuote=null;activeDraft=null;pendingClaim=null;pendingReview=null;pendingHold=null;draftEditing=false;draftEditUncertain=false;try{clearDraftTicket();}catch(_){}requestId=window.newPostingId();scanCompleted=scanFailed=0;lastFailedCode='';};
       bind('posShiftHistory',async()=>{
         if(cart.length||pendingHold||pendingReview)throw Error('أكمل السلة الحالية قبل فتح سجل الورديات.');
         shiftHistory=(await apiFetch(pilotRoot)).items||[];
@@ -1485,14 +1488,23 @@
         await refreshPilot();
         if(pendingHold&&pilot.drafts.some(d=>d.draft_id===pendingHold.request_id)){clearCart();toast('تم تأكيد حفظ المسودة.','success');}
       });
-      bind('posHoldDraft',async()=>{
+      async function holdDraft(body=null){
         if(activeDraft||pendingReview)throw Error('أعد تعليق المسودة المستأنفة أولاً.');
-        if(!pendingHold){if(unresolvedDraftTicket())throw Error('تحقق من المسودة المحفوظة أولاً.');if(!cart.length||!validateCart())return;pendingHold=invoiceBody('CASH');}
+        if(!pendingHold){if(unresolvedDraftTicket())throw Error('تحقق من المسودة المحفوظة أولاً.');if(!cart.length||!validateCart())return;pendingHold=body||invoiceBody('CASH');}
         rememberDraftTicket({shift_id:pilot.shift.shift_id,draft_id:pendingHold.request_id,claim_id:null});
-        const result=await postJson(shiftPath()+'/drafts',pendingHold);
+        mixedQuote=null;
+        let result;
+        try{result=await postJson(shiftPath()+'/drafts',pendingHold);}
+        catch(err){
+          // A validated 400 is a known rejection; an unknown response keeps
+          // the immutable body and ticket so retry cannot create another draft.
+          if(err.httpStatus===400){pendingHold=null;clearDraftTicket();}
+          throw err;
+        }
         if(result.draft?.status!=='SUSPENDED'||result.draft.draft_id!==pendingHold.request_id)throw Error('نتيجة تعليق الفاتورة غير مؤكدة.');
         clearCart();await refreshPilot();toast('تم تعليق الفاتورة دون ترحيل.','success');
-      });
+      }
+      bind('posHoldDraft',()=>holdDraft());
       function loadClaim(d){
         activeDraft=d;pendingReview=null;requestId=d.draft_id;draftEditing=false;draftEditUncertain=false;
         cart=d.payload.lines.map(ln=>({item_id:ln.item_id,unit_id:ln.unit_id,item_name:itemsList.find(x=>x.item_id===ln.item_id)?.item_name||('#'+ln.item_id),unit_name:String(ln.unit_id),qty:Number(ln.quantity),price:Number(ln.unit_price_foreign)}));
@@ -1578,6 +1590,7 @@
       if(unresolvedDraftTicket()&&!pendingHold&&!pendingReview)container.querySelectorAll('#posHoldDraft,#posReleaseDraft,#posCloseShift,.pos-claim,.pos-discard,.pos-recover,#posPayCash,#posPayMixed').forEach(b=>b.disabled=true);
       if(draftEditing||draftEditUncertain)container.querySelectorAll('#posHoldDraft,#posReleaseDraft,#posCloseShift,.pos-claim,.pos-discard,.pos-recover,#posPayCash,#posPayMixed').forEach(b=>b.disabled=true);
       if(outcomeUnknown||pilotBusy||scanQueue.pending())container.querySelectorAll('#posHoldDraft,#posRefreshDrafts,#posReleaseDraft,#posAcceptReview,#posCancelReview,#posPreviewClose,#posCloseShift,.pos-claim,.pos-discard,.pos-recover').forEach(b=>b.disabled=true);
+      return body=>run(()=>holdDraft(body));
     }
     renderPos();
   }

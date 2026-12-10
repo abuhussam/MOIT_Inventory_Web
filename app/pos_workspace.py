@@ -13,7 +13,7 @@ from .pos_shifts import open_shift, current_shift, require_open, require_owned, 
 from .pos_drafts import (suspend,claim,release,discard,recover_claim,post_claimed,
                          list_shift_drafts,assert_draft_scope,edit_claimed,draft_status)
 from .pos_draft_snapshot import live_snapshot
-from .pos_mixed_store import sale_scope
+from .pos_mixed_store import sale_scope, prepare as prepare_mixed
 
 
 def enabled():
@@ -83,6 +83,30 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
                 raise map_error(exc)
     def snapshot(payload):
         return live_snapshot(sales,payload)
+    def draft_snapshot(shift, sid):
+        def inspect(payload):
+            result=snapshot(payload)
+            if payload.get("payment_type")=="MIXED":
+                if os.environ.get("MOIT_POS_MIXED_PILOT","0")!="1":
+                    raise ValueError("الدفع المختلط غير مفعّل لهذا المختبر.")
+                if payload["invoice_date"]!=dt.date.today().isoformat():
+                    raise ValueError("تاريخ المسودة المختلطة سابق؛ ألغها وأعد إعدادها بعد المراجعة.")
+                customer=next((c for c in sales.list_customers(include_inactive=False,_exact_financial=True)
+                               if c["customer_id"]==payload["customer_id"]),None)
+                if customer is None:
+                    raise ValueError("العميل غير نشط.")
+                with sale_scope(sid,shift):
+                    tenders=prepare_mixed(sales,payload,customer,shift["branch_id"],shift["store_id"],
+                                          shift["currency_id"],result["exchange_rate"],result["net_foreign"])
+                # Record the exact resolved accounts as review evidence, not payment
+                # confirmation. A changed account or tax requires renewed review.
+                result["mixed_tenders"]={
+                    "allocations":[{**r,"amount_foreign":str(r["amount_foreign"]),
+                                    "amount_base":str(r["amount_base"])} for r in tenders["allocations"]],
+                    "cash_received":str(tenders["cash_received"]),"change":str(tenders["change"]),
+                    "bank_authorization":"NOT_VERIFIED"}
+            return result
+        return inspect
     def base_currency():
         return next(c["currency_id"] for c in sales.acct.list_currencies() if c["is_base"])
     def scoped_payload(body,shift):
@@ -214,10 +238,8 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
             with transaction(store) as unit:
                 shift=require_open(store,unit,sid,session.user_id)
                 data=scoped_payload(body,shift)
-                if data["payment_type"]!="CASH":
-                    raise ValueError("تعليق الدفع المختلط غير متاح بعد؛ علّق السلة النقدية أولاً.")
                 return {"draft":suspend(store,data["request_id"],session.user_id,shift["branch_id"],
-                                       data,snapshot,shift_id=sid)}
+                                       data,draft_snapshot(shift,sid),shift_id=sid)}
         except Exception as exc:
             raise map_error(exc)
 
@@ -228,7 +250,7 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
             with transaction(store) as unit:
                 shift=scoped_draft(unit,sid,did,session.user_id)
                 return {"draft":claim(store,did,session.user_id,shift["branch_id"],body.claim_id,
-                                      body.revision,snapshot,body.accepted_digest)}
+                                      body.revision,draft_snapshot(shift,sid),body.accepted_digest)}
         except Exception as exc:
             raise map_error(exc)
 
@@ -258,6 +280,8 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
                 shift=scoped_draft(unit,sid,did,session.user_id)
                 row=assert_draft_scope(store,unit,did,session.user_id,shift["branch_id"],sid)
                 original=json.loads(row["payload"])
+                if original["payment_type"]=="MIXED":
+                    raise ValueError("تخصيصات المسودة المختلطة ثابتة؛ ألغ المسودة وأعد إعدادها إذا لزم تعديلها.")
                 # Preserve line tax policy; only edit existing quantities/prices
                 # (or remove lines). New lines require a new draft in this pilot.
                 before={(x["item_id"],x["unit_id"]):x for x in original["lines"]}
@@ -323,7 +347,7 @@ def register_workspace(router,sales,get_session,InvoicePayload,map_error):
                 shift=scoped_draft(unit,sid,did,session.user_id)
                 with sale_scope(sid,shift):
                     posted=post_claimed(store,did,session.user_id,shift["branch_id"],body.claim_id,
-                                        snapshot,sales.create_sales_invoice)
+                                        draft_snapshot(shift,sid),sales.create_sales_invoice)
                 return {"ok":True,"draft":posted,"invoice":sales.get_sales_invoice(posted["invoice_id"])}
         except Exception as exc:
             raise map_error(exc)

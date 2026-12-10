@@ -677,6 +677,46 @@ class BusinessCycle:
                       lines=[dict(item_id=self.i1,unit_id=self.unit,quantity=1)])
             self.check('POS races final ledger restored by normal documents')
             self.stock(self.i1,{self.s1:165,self.s2:0},18150,110)
+            # Separate shift: preserve all earlier direct mixed-sale assertions.
+            msid,mdid,mcid=str(uuid4()),str(uuid4()),str(uuid4())
+            mpath=path+'/'+msid
+            self.post(path,**dict(scope,shift_id=msid,opening_count=str(self.expected[cash])))
+            mp=dict(mixed,request_id=mdid)
+            self.call('POST',mpath+'/drafts',status=400,json=dict(mp,payments=bad['payments']))
+            invalid_target=[dict(mp['payments'][0],target_id=second_box['cash_box_id']),*mp['payments'][1:]]
+            self.call('POST',mpath+'/drafts',status=400,json=dict(mp,payments=invalid_target))
+            self.check('mixed draft invalid allocations no GL')
+            mh=self.post(mpath+'/drafts',**mp)['draft']
+            self.ev.equal('mixed draft suspended',mh['status'],'SUSPENDED')
+            self.ev.equal('mixed draft hold idempotent',self.post(mpath+'/drafts',**mp)['draft'],mh)
+            self.call('POST',mpath+'/sales',status=409,json=mp)
+            self.check('mixed draft hold no GL')
+            self.stock(self.i1,{self.s1:165,self.s2:0},18150,110)
+            mdpath=mpath+'/drafts/'+mdid
+            mc=self.post(mdpath+'/claim',claim_id=mcid,revision=mh['revision'])['draft']
+            self.ev.equal('mixed draft claim exact payments',mc['payload']['payments'],mp['payments'])
+            self.ev.equal('mixed draft claim exact received',mc['payload']['cash_received'],mp['cash_received'])
+            self.call('POST',mdpath+'/claim',status=409,json={'claim_id':str(uuid4()),'revision':mh['revision']})
+            self.call('POST',mdpath+'/edit',status=400,json=dict(claim_id=mcid,next_claim_id=str(uuid4()),
+                           revision=mc['revision'],lines=[dict(item_id=self.i1,unit_id=self.unit,quantity='2',unit_price_foreign='150')]))
+            with patch.dict(os.environ,{"MOIT_POS_MIXED_PILOT":"0"}):
+                self.call('POST',mdpath+'/post',status=400,json={'claim_id':mcid})
+            self.check('mixed draft disabled pilot no GL')
+            self.post(mdpath+'/release',claim_id=mcid)
+            mrh=next(d for d in self.get('/api/sales/pos/workspace')['drafts'] if d['draft_id']==mdid)
+            mcid=str(uuid4())
+            mc=self.post(mdpath+'/claim',claim_id=mcid,revision=mrh['revision'])['draft']
+            self.ev.equal('mixed draft status recovery exact payments',self.post(mdpath+'/status',claim_id=mcid)['draft']['payload']['payments'],mp['payments'])
+            mm=self.post(mdpath+'/post',claim_id=mcid)['invoice']
+            self.invoice('sales',mp,'resumed mixed sale',[(cash,100),(bank,100),(ar,100),(rev,-300),(cogs,220),(inv,-220)],300,220,posted=mm)
+            self.ev.equal('mixed draft post replay exact',self.post(mdpath+'/post',claim_id=mcid)['invoice']['invoice_id'],mm['invoice_id'])
+            self.check('mixed draft replay no GL duplication')
+            self.ev.amount('mixed draft receipt change',mm['pos_receipt']['cash_change'],20)
+            self.post(f"/api/sales/invoices/{mm['invoice_id']}/cancel",cancel_date=self.today,reason='UAT reverse resumed mixed sale')
+            self.check('mixed draft reversal exact',[(cash,-100),(bank,-100),(ar,-100),(rev,300),(cogs,-220),(inv,220)])
+            self.stock(self.i1,{self.s1:165,self.s2:0},18150,110)
+            self.post(mpath+'/close',request_id=str(uuid4()),counted=str(self.expected[cash]),reason='')
+            self.ev.equal('mixed draft terminal after close',self.post(mdpath+'/status',claim_id=mcid)['draft']['invoice_id'],mm['invoice_id'])
 
         self.stock(self.i1,{self.s1:165,self.s2:0},18150,110)
         tables=('SalesInvoices','SalesInvoiceLines','Transactions','JournalHeaders','JournalLines','ItemCosts','PostingRequests','AuditLog')
