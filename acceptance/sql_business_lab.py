@@ -466,7 +466,7 @@ class BusinessCycle:
             lotpath=ipath+'/lots'
             lotargs=dict(item_code=code,store_id=self.s1)
             self.ev.equal('G3 no synthetic lots',self.get(lotpath,**lotargs)['status'],'NOT_COUNTED')
-            today=dt.date.fromisoformat(self.today)
+            today=date.fromisoformat(self.today)
             lotbody=dict(**lotargs,request_id=str(uuid4()),evidence_ref='UAT documented count',
                 lines=[dict(batch_code='B-LATE',expiry_date=(today+timedelta(days=60)).isoformat(),quantity='80'),
                        dict(batch_code='B-EARLY',expiry_date=(today+timedelta(days=5)).isoformat(),quantity='40'),
