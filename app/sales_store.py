@@ -773,6 +773,7 @@ class SalesService:
                 "trans_date": inv_date,
                 "from_store_id": store_id,
                 "_skip_gl_autopost": True,
+                "_lot_sale": True,
                 "notes": f"صرف آلي لفاتورة مبيعات ({cus['customer_name']}) {notes}".strip(),
                 "lines": [
                     {"item_id": pl["item_id"], "unit_id": pl["unit_id"], "quantity": pl["quantity"]}
@@ -1115,7 +1116,7 @@ class SalesService:
 
         # 1. Cancel linked Stock OUT transaction (restores stock balance!)
         if inv.get("stock_trans_id"):
-            self.ops.cancel_transaction(int(inv["stock_trans_id"]), f"إلغاء فاتورة مبيعات {inv['invoice_no']}: {clean_reason}", actor_id)
+            self.ops.cancel_transaction(int(inv["stock_trans_id"]), f"إلغاء فاتورة مبيعات {inv['invoice_no']}: {clean_reason}", actor_id, _lot_document_cancel=True)
 
         # 2. Reverse GL Journal (reverses both Revenue & COGS!)
         rev = self.gl.reverse_journal(int(inv["journal_id"]), cdate, f"إلغاء فاتورة مبيعات {inv['invoice_no']}: {clean_reason}", actor_id)

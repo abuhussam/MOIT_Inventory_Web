@@ -5,6 +5,7 @@ from typing import Callable, Optional
 from datetime import date
 from .inventory_insight import insight, save_rule, reorder_alerts
 from .inventory_lot_observation import record_count, inspect_count
+from .inventory_lot_live import activate, live_status
 from .posting_transaction import PostingConflict
 from pydantic import BaseModel, Field, StrictBool
 
@@ -34,6 +35,11 @@ class LotCountBody(BaseModel):
     store_id: int = Field(gt=0)
     evidence_ref: str = Field(min_length=1,max_length=200)
     lines: list[LotCountLine] = Field(max_length=200)
+
+class ActivateLotBody(BaseModel):
+    item_code: str = Field(min_length=1,max_length=80)
+    store_id: int = Field(gt=0)
+    count_id: int = Field(gt=0)
 
 def build_kpi_router(
     kpi_svc: ExecutiveKPIService,
@@ -149,6 +155,27 @@ def build_kpi_router(
             raise HTTPException(status_code=404,detail="الصنف أو المخزن غير متاح.")
         except Exception:
             raise HTTPException(status_code=500,detail="تعذر توثيق جرد التشغيلات.")
+
+    @router.post("/inventory-insight/lots/activate")
+    def activate_lot(body:ActivateLotBody,session=Depends(get_current_session)):
+        for screen,action in (("ExecutiveKPIs","view"),("Reports","view"),("ExecutiveKPIs","edit"),("AnnualInventory","edit"),("OrganizationSettings","edit")):
+            enforce_permission(session.permissions,screen,action)
+        if kpi_svc.sales.is_demo:raise HTTPException(status_code=409,detail="التفعيل يتطلب SQL.")
+        try:return activate(kpi_svc.store,body.item_code.strip(),body.store_id,body.count_id,session.user_id)
+        except PostingConflict as exc:raise HTTPException(status_code=409,detail=str(exc))
+        except ValueError as exc:raise HTTPException(status_code=400,detail=str(exc))
+        except KeyError:raise HTTPException(status_code=404,detail="الصنف أو المخزن غير متاح.")
+        except Exception:raise HTTPException(status_code=500,detail="تعذر تفعيل التشغيلات.")
+
+    @router.get("/inventory-insight/lots/live")
+    def live_lot(item_code:str=Query(min_length=1,max_length=80),store_id:int=Query(gt=0),session=Depends(get_current_session)):
+        enforce_permission(session.permissions,"ExecutiveKPIs","view")
+        enforce_permission(session.permissions,"Reports","view")
+        if kpi_svc.sales.is_demo:raise HTTPException(status_code=409,detail="التتبع الحي يتطلب SQL.")
+        try:return live_status(kpi_svc.store,item_code.strip(),store_id)
+        except ValueError as exc:raise HTTPException(status_code=409,detail=str(exc))
+        except KeyError:raise HTTPException(status_code=404,detail="الصنف أو المخزن غير متاح.")
+        except Exception:raise HTTPException(status_code=500,detail="تعذر قراءة التشغيلات الحية.")
 
     @router.get("/export-excel")
     def api_export_executive_excel(

@@ -509,7 +509,7 @@ class PartialReturnsService:
             "trans_type": "IN",
             "trans_date": ret_date,
             "to_store_id": store_id,
-            "_skip_gl_autopost": True,
+            "_skip_gl_autopost": True, "_lot_unsupported": True,
             "notes": f"مرتجع مبيعات آلي للفاتورة ({inv['invoice_no']}) {reason}".strip(),
             "lines": [
                 {"item_id": pl["item_id"], "unit_id": pl["unit_id"], "quantity": pl["quantity"]}
@@ -850,7 +850,7 @@ class PartialReturnsService:
             "trans_type": "OUT",
             "trans_date": ret_date,
             "from_store_id": store_id,
-            "_skip_gl_autopost": True,
+            "_skip_gl_autopost": True, "_lot_unsupported": True,
             "notes": f"مرتجع مشتريات آلي للفاتورة ({inv['invoice_no']}) {reason}".strip(),
             "lines": [
                 {"item_id": pl["item_id"], "unit_id": pl["unit_id"], "quantity": pl["quantity"]}
@@ -1099,7 +1099,7 @@ class PartialReturnsService:
             st_res = self.ops.save_transaction(
                 {
                     "trans_type": "OUT", "trans_date": rdate, "from_store_id": int(ret["store_id"]),
-                    "_skip_gl_autopost": True,
+                    "_skip_gl_autopost": True, "_lot_unsupported": True,
                     "notes": f"عكس مرتجع مبيعات {ret['return_no']}: {clean_reason}",
                     "lines": [{"item_id": int(l["item_id"]), "unit_id": int(l["unit_id"]), "quantity": float(l["quantity"])} for l in rlines],
                 },
@@ -1145,7 +1145,7 @@ class PartialReturnsService:
             st_res = self.ops.save_transaction(
                 {
                     "trans_type": "OUT", "trans_date": rdate, "from_store_id": int(r[2]),
-                    "_skip_gl_autopost": True, "notes": f"عكس مرتجع مبيعات {r[0]}: {clean_reason}",
+                    "_skip_gl_autopost": True, "_lot_unsupported": True, "notes": f"عكس مرتجع مبيعات {r[0]}: {clean_reason}",
                     "lines": [{"item_id": int(l[0]), "unit_id": int(l[1]), "quantity": float(l[2])} for l in rlines],
                 },
                 actor_id=actor_id,
@@ -1215,7 +1215,7 @@ class PartialReturnsService:
             st_res = self.ops.save_transaction(
                 {
                     "trans_type": "IN", "trans_date": rdate, "to_store_id": int(ret["store_id"]),
-                    "_skip_gl_autopost": True,
+                    "_skip_gl_autopost": True, "_lot_unsupported": True,
                     "notes": f"عكس مرتجع مشتريات {ret['return_no']}: {clean_reason}",
                     "lines": [{"item_id": int(l["item_id"]), "unit_id": int(l["unit_id"]), "quantity": float(l["quantity"])} for l in rlines],
                 },
@@ -1273,7 +1273,7 @@ class PartialReturnsService:
             st_res = self.ops.save_transaction(
                 {
                     "trans_type": "IN", "trans_date": rdate, "to_store_id": int(r[2]),
-                    "_skip_gl_autopost": True, "notes": f"عكس مرتجع مشتريات {r[0]}: {clean_reason}",
+                    "_skip_gl_autopost": True, "_lot_unsupported": True, "notes": f"عكس مرتجع مشتريات {r[0]}: {clean_reason}",
                     "lines": [{"item_id": int(l[0]), "unit_id": int(l[1]), "quantity": float(l[2])} for l in rlines],
                 },
                 actor_id=actor_id,

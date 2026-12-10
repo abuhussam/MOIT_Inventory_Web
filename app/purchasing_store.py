@@ -655,6 +655,7 @@ class PurchasingService:
         stock_res = self.ops.save_transaction(
             {
                 "trans_type": "IN",
+                "_lot_receipts": data.get("lot_receipts"),
                 "trans_date": inv_date,
                 "to_store_id": store_id,
                 "notes": f"توريد آلي من فاتورة مشتريات ({sup['supplier_name']}) {sup_inv_no}".strip(),
@@ -1001,7 +1002,7 @@ class PurchasingService:
 
         # 1. Cancel linked Stock IN transaction FIRST (enforces strict anti-negative-stock guard!)
         if inv.get("stock_trans_id"):
-            self.ops.cancel_transaction(int(inv["stock_trans_id"]), f"إلغاء فاتورة مشتريات {inv['invoice_no']}: {clean_reason}", actor_id)
+            self.ops.cancel_transaction(int(inv["stock_trans_id"]), f"إلغاء فاتورة مشتريات {inv['invoice_no']}: {clean_reason}", actor_id, _lot_document_cancel=True)
 
         # 2. Reverse GL Journal
         rev = self.gl.reverse_journal(int(inv["journal_id"]), cdate, f"إلغاء فاتورة مشتريات {inv['invoice_no']}: {clean_reason}", actor_id)

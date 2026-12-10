@@ -543,6 +543,40 @@ CHECKS["pos_posted_draft_invoice_link"] = """
       OR EXISTS(SELECT 1 FROM dbo.PosDrafts X WHERE X.InvoiceId=D.InvoiceId AND X.DraftId<>D.DraftId))
 """
 
+CHECKS["live_lot_stock_balance"] = """
+ SELECT COUNT_BIG(*) FROM dbo.InventoryLotScopes S
+ LEFT JOIN dbo.StockBalances B ON B.StoreId=S.StoreId AND B.ItemId=S.ItemId
+ LEFT JOIN (SELECT StoreId,ItemId,SUM(Quantity) Qty FROM dbo.InventoryLotBalances GROUP BY StoreId,ItemId) L
+ ON L.StoreId=S.StoreId AND L.ItemId=S.ItemId
+ WHERE B.Quantity IS NULL OR B.Quantity<>COALESCE(L.Qty,0)
+"""
+CHECKS["live_lot_cancellation_link"] = """
+ SELECT COUNT_BIG(*) FROM (SELECT DISTINCT TransId FROM dbo.InventoryLotMovements) M
+ JOIN dbo.Transactions T ON T.TransId=M.TransId
+ LEFT JOIN dbo.InventoryLotCancellations C ON C.TransId=M.TransId
+ WHERE (T.IsCancelled=1 AND C.TransId IS NULL) OR (T.IsCancelled=0 AND C.TransId IS NOT NULL)
+"""
+CHECKS["live_lot_opening_and_movement_balance"] = """
+ WITH Events AS (
+ SELECT S.StoreId,S.ItemId,L.LotId,C.Quantity Qty
+ FROM dbo.InventoryLotScopes S JOIN dbo.InventoryLotCountLines C ON C.CountId=S.CountId
+ JOIN dbo.InventoryLiveLots L ON L.ItemId=S.ItemId AND (L.BatchCode=C.BatchCode OR (L.BatchCode IS NULL AND C.BatchCode IS NULL))
+ UNION ALL
+ SELECT M.StoreId,M.ItemId,M.LotId,M.DeltaQty FROM dbo.InventoryLotMovements M
+ LEFT JOIN dbo.InventoryLotCancellations C ON C.TransId=M.TransId WHERE C.TransId IS NULL
+ ), Totals AS (SELECT StoreId,ItemId,LotId,SUM(Qty) Qty FROM Events GROUP BY StoreId,ItemId,LotId)
+ SELECT COUNT_BIG(*) FROM Totals E FULL JOIN dbo.InventoryLotBalances B ON B.StoreId=E.StoreId AND B.ItemId=E.ItemId AND B.LotId=E.LotId
+ WHERE COALESCE(E.Qty,0)<>COALESCE(B.Quantity,0)
+"""
+CHECKS["live_lot_movement_quantity"] = """
+ WITH Actual AS (SELECT TransId,StoreId,ItemId,SUM(DeltaQty) Qty FROM dbo.InventoryLotMovements GROUP BY TransId,StoreId,ItemId)
+ SELECT COUNT_BIG(*) FROM Actual A JOIN dbo.Transactions T ON T.TransId=A.TransId
+ LEFT JOIN (SELECT TransId,ItemId,SUM(BaseQuantity) Qty FROM dbo.TransactionLines GROUP BY TransId,ItemId) L
+ ON L.TransId=A.TransId AND L.ItemId=A.ItemId
+ WHERE L.Qty IS NULL OR A.Qty<>CASE WHEN A.StoreId=T.FromStoreId AND T.TransType IN(N'OUT',N'TRANSFER') THEN -L.Qty
+ WHEN A.StoreId=T.ToStoreId AND T.TransType IN(N'IN',N'TRANSFER') THEN L.Qty ELSE 0 END
+"""
+
 def audit_cursor(cur):
     """Counts only; no row-level personal data persisted in audit job results.
 

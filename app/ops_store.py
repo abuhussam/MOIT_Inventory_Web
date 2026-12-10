@@ -5,6 +5,7 @@ and full transactional DemoDataStore for instant preview and automated testing.
 """
 from __future__ import annotations
 from .posting_transaction import financial_operation, finish_sql_cursor
+from . import inventory_lot_live as lots
 from .amounts import decimal_value, quant, legacy_exact_number, exact_stock_input, stock_quantity, add_amount, subtract_amount, product
 from decimal import Decimal
 
@@ -855,12 +856,15 @@ class OperationsService:
                 payload.get("notes") or None,
                 actor_id,
             ])
-            cur.execute(tsql, params)
-            row = cur.fetchone()
-            finish_sql_cursor(cur)
-            if row is None or int(row[0]) <= 0:
-                raise RuntimeError("لم يرجع محرك المخزون معرف الحركة المحفوظة.")
-            new_id = int(row[0])
+            tracked=lots.preflight(active_conn,tt,from_id,to_id,lines,payload,trans_date)
+            with lots.permit(active_conn,tracked):
+                cur.execute(tsql, params)
+                row = cur.fetchone()
+                finish_sql_cursor(cur)
+                if row is None or int(row[0]) <= 0:
+                    raise RuntimeError("لم يرجع محرك المخزون معرف الحركة المحفوظة.")
+                new_id = int(row[0])
+                lots.post_movement(active_conn,new_id,tt,from_id,to_id,tracked,payload)
             self.store.write_audit_log("Transactions", new_id, "ADD", f"حفظ حركة رقم {new_id} - النوع {tt}", actor_id, conn=active_conn)
             if owns_conn:
                 active_conn.commit()
@@ -884,6 +888,10 @@ class OperationsService:
 
     @financial_operation
     def update_transaction(self, trans_id: int, payload: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
+        if not self.is_demo:
+            with self.store._connect() as guard:
+                if lots.existing_scopes(guard,trans_id) or lots.scopes_for(guard,payload.get("from_store_id"),payload.get("to_store_id"),payload.get("lines") or []):
+                    raise ValueError("لا يمكن تعديل حركة تشغيلات مباشرة؛ استخدم الإلغاء الموثق وإعادة الإنشاء.")
         tt = str(payload.get("trans_type") or "").strip().upper()
         if tt not in ("IN", "OUT", "TRANSFER"):
             raise ValueError("نوع الحركة يجب أن يكون IN أو OUT أو TRANSFER.")
@@ -1069,7 +1077,7 @@ class OperationsService:
             }
 
     @financial_operation
-    def cancel_transaction(self, trans_id: int, reason: str, actor_id: int) -> None:
+    def cancel_transaction(self, trans_id: int, reason: str, actor_id: int, *, _lot_document_cancel: bool=False) -> None:
         clean_reason = reason.strip()
         if not clean_reason:
             raise ValueError("سبب الإلغاء مطلوب.")
@@ -1116,9 +1124,12 @@ class OperationsService:
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
-            cur = conn.cursor()
-            cur.execute("EXEC dbo.usp_CancelInventoryTransaction @TransId=?, @CancelReason=?, @UserId=?;", (trans_id, clean_reason, actor_id))
-            finish_sql_cursor(cur)
+            tracked=lots.cancel_preflight(conn,trans_id,_lot_document_cancel)
+            with lots.permit(conn,tracked):
+                cur = conn.cursor()
+                cur.execute("EXEC dbo.usp_CancelInventoryTransaction @TransId=?, @CancelReason=?, @UserId=?;", (trans_id, clean_reason, actor_id))
+                finish_sql_cursor(cur)
+                lots.cancel_movement(conn,trans_id,tracked,actor_id)
             conn.commit()
         self.store.write_audit_log("Transactions", trans_id, "CANCEL", f"إلغاء حركة رقم {trans_id}: {clean_reason}", actor_id)
 

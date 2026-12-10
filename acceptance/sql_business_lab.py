@@ -946,6 +946,79 @@ class BusinessCycle:
                 self.ev.equal(kind+' replay document count',self.query(f'SELECT COUNT(*) FROM dbo.{table}')[0][0],before)
                 self.check(kind+' 100-row replay unchanged GL')
                 self.stock(bulk_item,{self.s1:150 if kind=='purchasing' else 0,self.s2:0},1500 if kind=='purchasing' else 0,10 if kind=='purchasing' else 0)
+        if self.sql:
+            # Opt-in only on synthetic bulk item.
+            from datetime import timedelta
+            from concurrent.futures import ThreadPoolExecutor
+            from threading import Barrier
+            code=self.query('SELECT ItemCode FROM dbo.Items WHERE ItemId=?',bulk_item)[0][0]
+            lotpath='/api/kpi/inventory-insight/lots'
+            early=(date.today()+timedelta(days=5)).isoformat()
+            late=(date.today()+timedelta(days=60)).isoformat()
+            self.invoice('purchasing',self.invoice_body('purchasing',bulk_item,10,10,'CREDIT'),
+                'lot opening purchase',[(inv,100),(ap,-100)],100)
+            transfer=dict(request_id=str(uuid4()),trans_type='TRANSFER',from_store_id=self.s1,to_store_id=self.s2,trans_date=self.today,
+                          lines=[dict(item_id=bulk_item,unit_id=self.unit,quantity=2)])
+            self.item('/api/ops/transactions',**transfer)
+            for sid,lines in ((self.s1,[dict(batch_code='EARLY',expiry_date=early,quantity='3'),dict(batch_code='LATE',expiry_date=late,quantity='5')]),
+                              (self.s2,[dict(batch_code='LATE',expiry_date=late,quantity='2')])):
+                count=self.post(lotpath+'/count',request_id=str(uuid4()),item_code=code,store_id=sid,evidence_ref='UAT physical count',lines=lines)
+                self.call('POST',lotpath+'/activate',status=400,json=dict(item_code=code,store_id=sid,count_id=count['count_id']))
+                with patch.dict(os.environ,{"MOIT_LIVE_LOT_PILOT":"1"}):
+                    self.post(lotpath+'/activate',item_code=code,store_id=sid,count_id=count['count_id'])
+            def balances(sid):
+                return {x['batch_code']:dec(x['quantity']) for x in self.get(lotpath+'/live',item_code=code,store_id=sid)['items']}
+            self.ev.equal('live lot initial scope',balances(self.s1),{'EARLY':D(3),'LATE':D(5)})
+            receipt=self.invoice_body('purchasing',bulk_item,2,10,'CREDIT')
+            self.call('POST','/api/purchasing/invoices',status=400,json=receipt)
+            self.check('tracked receipt missing lots rollback')
+            receipt['lot_receipts']=[dict(item_id=bulk_item,batch_code='NEW',expiry_date=late,quantity='1')]
+            self.call('POST','/api/purchasing/invoices',status=400,json=receipt)
+            self.check('tracked receipt wrong lot quantity rollback')
+            receipt['lot_receipts'][0]['quantity']='2'
+            received=self.invoice('purchasing',receipt,'tracked receipt',[(inv,20),(ap,-20)],20)
+            self.ev.equal('tracked receipt lot',balances(self.s1)['NEW'],D(2))
+            self.ev.equal('tracked receipt replay',self.post('/api/purchasing/invoices',**receipt)['invoice']['invoice_id'],received['invoice_id'])
+            self.check('tracked receipt replay unchanged')
+            sale=self.invoice_body('sales',bulk_item,4,15,'CREDIT')
+            sold=self.invoice('sales',sale,'tracked FEFO sale',[(ar,60),(rev,-60),(cogs,40),(inv,-40)],60,40)
+            self.ev.equal('FEFO exact consumed earliest',balances(self.s1)['EARLY'],D(0))
+            self.ev.equal('FEFO remaining later',balances(self.s1)['LATE'],D(4))
+            self.ev.equal('FEFO sale replay',self.post('/api/sales/invoices',**sale)['invoice']['invoice_id'],sold['invoice_id'])
+            self.check('FEFO replay unchanged')
+            self.call('POST','/api/returns/sales',status=400,json=dict(original_invoice_id=sold['invoice_id'],return_date=self.today,
+                refund_type='CREDIT_NOTE',reason='blocked until original lot linkage',lines=[dict(original_line_id=sold['lines'][0]['line_id'],quantity=1)]))
+            self.check('unsupported return blocked without GL')
+            self.post(f"/api/sales/invoices/{sold['invoice_id']}/cancel",cancel_date=self.today,reason='UAT exact lot cancellation')
+            self.check('tracked sale cancellation',[(ar,-60),(rev,60),(cogs,-40),(inv,40)])
+            self.ev.equal('tracked cancellation exact original lot',balances(self.s1)['EARLY'],D(3))
+            moved=self.item('/api/ops/transactions',**dict(transfer,request_id=str(uuid4())))
+            self.ev.equal('tracked transfer source',balances(self.s1)['EARLY'],D(1))
+            self.ev.equal('tracked transfer destination',balances(self.s2)['EARLY'],D(2))
+            self.post(f"/api/ops/transactions/{moved['trans_id']}/cancel",reason='UAT reverse transfer')
+            self.ev.equal('tracked transfer reversal',balances(self.s1)['EARLY'],D(3))
+            self.ev.equal('tracked transfer reversal destination',balances(self.s2)['EARLY'],D(0))
+            self.check('tracked transfer and reversal no GL')
+            self.post(f"/api/purchasing/invoices/{received['invoice_id']}/cancel",cancel_date=self.today,reason='UAT exact lot cancellation')
+            self.check('tracked receipt cancellation',[(inv,-20),(ap,20)])
+            self.ev.equal('tracked receipt reverse exact lot',balances(self.s1)['NEW'],D(0))
+            barrier=Barrier(2)
+            def last_lot(_):
+                body=self.invoice_body('sales',bulk_item,8,15,'CREDIT')
+                with TestClient(self.app) as client:
+                    self.call('POST','/api/auth/login',client=client,json={'username':'admin','password':password})
+                    barrier.wait(timeout=20)
+                    result=client.post('/api/sales/invoices',json=body)
+                    return result.status_code,result.json()
+            with ThreadPoolExecutor(max_workers=2) as pool: replies=list(pool.map(last_lot,range(2)))
+            self.ev.equal('tracked last unit concurrent single winner',sorted(r[0] for r in replies),[200,400])
+            winner=next(r[1]['invoice'] for r in replies if r[0]==200)
+            self.check('tracked race exact single GL',[(ar,120),(rev,-120),(cogs,80),(inv,-80)])
+            self.ev.equal('tracked race no negative quantity',sum(balances(self.s1).values()),D(0))
+            self.post(f"/api/sales/invoices/{winner['invoice_id']}/cancel",cancel_date=self.today,reason='UAT reverse race winner')
+            self.check('tracked race reversal exact',[(ar,-120),(rev,120),(cogs,-80),(inv,80)])
+            self.stock(bulk_item,{self.s1:8,self.s2:2},100,10)
+            self.ev.equal('tracked race restoration exact',balances(self.s1)['EARLY'],D(3))
         pnl=self.reports('pre-close')
         prev=self.get('/api/closing/year-end/preview',fiscal_year_id=self.fy);self.ev.amount('closing preview',prev['net_income_base'],pnl)
         close_entries=[(aid,-amt) for aid,amt in self.expected.items() if amt and self.roots[aid] in ('REVENUE','EXPENSE')]+[(a['3103'],-pnl)]
