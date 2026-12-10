@@ -307,3 +307,87 @@ def expiry_alerts(store,sid,near_days,after_lot_id=0,limit=50):
                 "status":"UNKNOWN" if e is None else "EXPIRED_OR_DUE_TODAY" if e<=today else "NEAR_EXPIRY"}
                for l,i,c,n,b,e,q in rows[:limit]],
       "next_after_lot_id":rows[limit-1][0] if len(rows)>limit else None,"posting":False}
+
+def prepare_annual(conn,inventory_id,rows,evidence_ref):
+    """Validate full physical counts for tracked items before legacy approval.
+    The existing procedure produces one signed adjustment per item. Mixed-sign
+    reclassification is not representable and must be refused, not netted away.
+    """
+    cur=conn.cursor()
+    try:
+        cur.execute("""SELECT H.StoreId,H.InventoryDate,L.ItemId,L.CountedQuantity
+            FROM dbo.AnnualInventorySessions H JOIN dbo.AnnualInventoryLines L ON L.InventoryId=H.InventoryId
+            JOIN dbo.InventoryLotScopes S ON S.StoreId=H.StoreId AND S.ItemId=L.ItemId
+            WHERE H.InventoryId=?""",(inventory_id,))
+        tracked=cur.fetchall()
+        scopes={(int(s),int(i)) for s,_,i,_ in tracked}
+        if not scopes:
+            if rows:raise ValueError("لا توجد أصناف مفعلة للتشغيلات في الجرد.")
+            return scopes,{}
+        if not rows or not (evidence_ref or "").strip():
+            raise ValueError("يلزم إدخال جرد التشغيلات الفعلي ومرجعه قبل اعتماد الجرد.")
+        if any(d!=date.today() or q is None for _,d,_,q in tracked):
+            raise ValueError("اعتماد تشغيلات الجرد التجريبي يتطلب تاريخ اليوم وكميات معدودة كاملة.")
+        _verify(cur,scopes)
+        sid=int(tracked[0][0])
+        desired=defaultdict(dict)
+        for row in rows:
+            iid=int(row["item_id"])
+            code=row.get("batch_code")
+            if code is not None:
+                code=code.strip()
+                if not code or any(ord(x)<32 for x in code):raise ValueError("رمز تشغيل غير صالح.")
+            expiry=row.get("expiry_date")
+            qty=quantity_input(row["quantity"])
+            key=code.casefold() if code is not None else None
+            if (sid,iid) not in scopes or key in desired[iid] or qty is None or (code is None and expiry is not None):
+                raise ValueError("تشغيل جرد مكرر أو خارج النطاق.")
+            desired[iid][key]=(code,expiry,qty)
+        allocations={}
+        for _,_,iid,counted in tracked:
+            cur.execute("""SELECT L.LotId,L.BatchCode,L.ExpiryDate,B.Quantity
+                FROM dbo.InventoryLotBalances B JOIN dbo.InventoryLiveLots L ON L.LotId=B.LotId
+                WHERE B.StoreId=? AND B.ItemId=?""",(sid,iid))
+            existing={(c.casefold() if c is not None else None):(l,e,q) for l,c,e,q in cur.fetchall()}
+            supplied=desired.get(iid,{})
+            if any(q>0 and k not in supplied for k,(_,_,q) in existing.items()):
+                raise ValueError("أدخل الكمية الفعلية لكل تشغيل ذي رصيد، حتى إن كانت صفراً.")
+            if sum((r[2] for r in supplied.values()),ZERO)!=counted:
+                raise ValueError("إجمالي جرد التشغيلات لا يطابق كمية الصنف المعدودة.")
+            changes={}
+            for key,(code,expiry,qty) in supplied.items():
+                prior=existing.get(key)
+                if prior:
+                    lid,old_expiry,old_qty=prior
+                    if old_expiry!=expiry:raise ValueError("تاريخ الصلاحية الأصلي لا يعدل بالجرد.")
+                else:
+                    if qty==0:raise ValueError("لا حاجة لإنشاء تشغيل جديد برصيد صفري.")
+                    lid=_lot(cur,iid,code,expiry);old_qty=ZERO
+                if qty!=old_qty:changes[(sid,iid,lid)]=qty-old_qty
+            if any(q>0 for q in changes.values()) and any(q<0 for q in changes.values()):
+                raise ValueError("إعادة تصنيف التشغيلات ذات الزيادة والنقص المتزامنين تحتاج حركة مستقلة موثقة.")
+            allocations.update(changes)
+        return scopes,allocations
+    finally:finish_sql_cursor(cur)
+
+def apply_annual(conn,inventory_id,scopes,allocations):
+    if not scopes:return
+    cur=conn.cursor()
+    try:
+        cur.execute("SELECT AdjustmentInTransId,AdjustmentOutTransId FROM dbo.AnnualInventorySessions WHERE InventoryId=?",(inventory_id,))
+        inc,out=cur.fetchone()
+        for (sid,iid,lid),qty in sorted(allocations.items()):
+            tid=inc if qty>0 else out
+            if tid is None:raise ValueError("لا يوجد سند تسوية مطابق لتشغيل الجرد.")
+            _delta(cur,sid,iid,lid,qty)
+            cur.execute("INSERT dbo.InventoryLotMovements(TransId,StoreId,ItemId,LotId,DeltaQty) VALUES(?,?,?,?,?)",(tid,sid,iid,lid,qty))
+        for tid in (inc,out):
+            if tid is None:continue
+            cur.execute("SELECT ItemId,SUM(BaseQuantity) FROM dbo.TransactionLines WHERE TransId=? GROUP BY ItemId",(tid,))
+            expected={int(i):q for i,q in cur.fetchall() if any(i==iid for _,iid in scopes)}
+            actual=defaultdict(Decimal)
+            for (_,iid,_),qty in allocations.items():
+                if (qty>0)==(tid==inc):actual[iid]+=abs(qty)
+            if dict(actual)!=expected:raise ValueError("تسوية التشغيلات لا تطابق سند الجرد.")
+        _verify(cur,scopes)
+    finally:finish_sql_cursor(cur)

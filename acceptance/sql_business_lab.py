@@ -1058,6 +1058,26 @@ class BusinessCycle:
             self.check('tracked race reversal exact',[(ar,-120),(rev,120),(cogs,-80),(inv,80)])
             self.stock(bulk_item,{self.s1:8,self.s2:2},100,10)
             self.ev.equal('tracked race restoration exact',balances(self.s1)['EARLY'],D(3))
+            # Separate year/store session; existing S2 annual count is already closed.
+            # S1 tracked item shortage, all other current quantities unchanged.
+            count=self.item('/api/ops/annual-inventory',inventory_year=self.year,store_id=self.s1,inventory_date=self.today)
+            for ln in count['lines']:
+                qty='7' if ln['item_id']==bulk_item else str(ln['system_quantity'])
+                self.call('PUT',f"/api/ops/annual-inventory/lines/{ln['inventory_line_id']}",json=dict(counted_quantity=qty))
+            aid=count['inventory_id']
+            self.call('POST',f'/api/ops/annual-inventory/{aid}/approve',status=400,json={'notes':'missing physical lots'})
+            self.check('tracked annual missing evidence rollback')
+            rows=[dict(item_id=bulk_item,batch_code='EARLY',expiry_date=early,quantity='2'),
+                  dict(item_id=bulk_item,batch_code='LATE',expiry_date=late,quantity='5')]
+            body=dict(notes='UAT actual shortage',lot_evidence='UAT physical batch recount',lot_counts=rows)
+            with patch.object(self.app.state.ops_svc,'_post_inventory_variance_journal',side_effect=RuntimeError('injected lot variance GL failure')):
+                self.call('POST',f'/api/ops/annual-inventory/{aid}/approve',status=500,json=body)
+            self.ev.equal('tracked annual rollback exact lot',balances(self.s1)['EARLY'],D(3))
+            self.check('tracked annual GL failure rollback')
+            self.item(f'/api/ops/annual-inventory/{aid}/approve',**body)
+            self.ev.equal('tracked annual actual shortage lot',balances(self.s1)['EARLY'],D(2))
+            self.check('tracked annual variance',[(cogs,10),(inv,-10)])
+            self.stock(bulk_item,{self.s1:7,self.s2:2},90,10)
         pnl=self.reports('pre-close')
         prev=self.get('/api/closing/year-end/preview',fiscal_year_id=self.fy);self.ev.amount('closing preview',prev['net_income_base'],pnl)
         close_entries=[(aid,-amt) for aid,amt in self.expected.items() if amt and self.roots[aid] in ('REVENUE','EXPENSE')]+[(a['3103'],-pnl)]

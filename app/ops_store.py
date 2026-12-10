@@ -1409,7 +1409,9 @@ class OperationsService:
             conn.commit()
 
     @financial_operation
-    def transition_annual_session(self, inventory_id: int, action: str, notes: str, actor_id: int) -> Dict[str, Any]:
+    def transition_annual_session(self, inventory_id: int, action: str, notes: str, actor_id: int, *, lot_counts=None, lot_evidence=None) -> Dict[str, Any]:
+        if lot_counts and (self.is_demo or action!="approve"):
+            raise ValueError("تسوية التشغيلات متاحة فقط عند اعتماد جرد SQL.")
         if self.is_demo:
             ses = next((x for x in self.store.annual_sessions if x["inventory_id"] == inventory_id), None)  # type: ignore
             if not ses:
@@ -1459,8 +1461,15 @@ class OperationsService:
             elif action == "approve":
                 # The legacy procedure computes deltas from the current stock under
                 # the outer SERIALIZABLE posting transaction, not from stale counts.
-                cur.execute("EXEC dbo.usp_AnnualInventory_ApproveAndClose @InventoryId=?, @UserId=?, @CloseNotes=?;", (inventory_id, actor_id, notes or None))
                 finish_sql_cursor(cur)
+                tracked,allocations=lots.prepare_annual(conn,inventory_id,lot_counts,lot_evidence)
+                with lots.permit(conn,tracked):
+                    cur=conn.cursor()
+                    cur.execute("EXEC dbo.usp_AnnualInventory_ApproveAndClose @InventoryId=?, @UserId=?, @CloseNotes=?;", (inventory_id, actor_id, notes or None))
+                    finish_sql_cursor(cur)
+                    lots.apply_annual(conn,inventory_id,tracked,allocations)
+                if tracked:
+                    self.store.write_audit_log("AnnualInventory",inventory_id,"APPROVE",f"Lot count evidence: {lot_evidence}; tracked scopes={len(tracked)}",actor_id,conn=conn)
                 cur = conn.cursor()
                 cur.execute("SELECT InventoryNo, StoreId, CONVERT(nvarchar(10),InventoryDate,23) FROM dbo.AnnualInventorySessions WHERE InventoryId=?", (inventory_id,))
                 header = cur.fetchone()
