@@ -7,6 +7,7 @@ from .inventory_insight import insight, save_rule, reorder_alerts, portfolio, le
 from .inventory_lot_observation import record_count, inspect_count
 from .inventory_lot_live import activate, live_status, expiry_alerts
 from .posting_transaction import PostingConflict
+from .inventory_valuation import capture as capture_valuation, history as valuation_history, enabled as valuation_enabled
 from pydantic import BaseModel, Field, StrictBool
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -35,6 +36,10 @@ class LotCountBody(BaseModel):
     store_id: int = Field(gt=0)
     evidence_ref: str = Field(min_length=1,max_length=200)
     lines: list[LotCountLine] = Field(max_length=200)
+
+class ValuationCaptureBody(BaseModel):
+    request_id: str = Field(min_length=36,max_length=36)
+    evidence_ref: str = Field(min_length=1,max_length=200)
 
 class ActivateLotBody(BaseModel):
     item_code: str = Field(min_length=1,max_length=80)
@@ -66,7 +71,8 @@ def build_kpi_router(
         return {"items":[{"store_id":s["store_id"],"store_name":s["store_path"]}
                          for s in kpi_svc.sales.master.list_stores(include_inactive=False) if s["is_leaf"]],
                 "can_edit_rules":has_permission(session.permissions,"ExecutiveKPIs","edit") and has_permission(session.permissions,"Items","edit"),
-                "can_count_lots":has_permission(session.permissions,"ExecutiveKPIs","edit") and has_permission(session.permissions,"AnnualInventory","edit") and not kpi_svc.sales.is_demo}
+                "can_count_lots":has_permission(session.permissions,"ExecutiveKPIs","edit") and has_permission(session.permissions,"AnnualInventory","edit") and not kpi_svc.sales.is_demo,
+                "can_capture_valuation":valuation_enabled() and not kpi_svc.sales.is_demo and has_permission(session.permissions,"ExecutiveKPIs","edit") and has_permission(session.permissions,"OrganizationSettings","edit")}
 
     @router.get("/inventory-insight")
     def inventory_insight(
@@ -212,6 +218,27 @@ def build_kpi_router(
         try:return ledger_turnover(kpi_svc.store,date_from,date_to)
         except ValueError as exc:raise HTTPException(status_code=400,detail=str(exc))
         except Exception:raise HTTPException(status_code=500,detail="تعذر قراءة دوران المخزون.")
+
+    @router.post("/inventory-insight/valuation/capture")
+    def capture_inventory_valuation(body:ValuationCaptureBody,session=Depends(get_current_session)):
+        for screen,action in (("ExecutiveKPIs","view"),("Reports","view"),("ExecutiveKPIs","edit"),("OrganizationSettings","edit")):
+            enforce_permission(session.permissions,screen,action)
+        if kpi_svc.sales.is_demo:raise HTTPException(status_code=409,detail="التقييم يتطلب SQL.")
+        try:return capture_valuation(kpi_svc.store,body.request_id,body.evidence_ref,session.user_id)
+        except PostingConflict as exc:raise HTTPException(status_code=409,detail=str(exc))
+        except ValueError as exc:raise HTTPException(status_code=400,detail=str(exc))
+        except Exception:raise HTTPException(status_code=500,detail="تعذر حفظ أدلة التقييم.")
+
+    @router.get("/inventory-insight/valuation/history")
+    def inventory_valuation_history(store_id:int=Query(gt=0),date_from:date=Query(),date_to:date=Query(),
+                                    limit:int=Query(default=50,ge=1,le=100),session=Depends(get_current_session)):
+        enforce_permission(session.permissions,"ExecutiveKPIs","view")
+        enforce_permission(session.permissions,"Reports","view")
+        if kpi_svc.sales.is_demo:raise HTTPException(status_code=409,detail="التقييم يتطلب SQL.")
+        try:return valuation_history(kpi_svc.store,store_id,date_from,date_to,limit)
+        except ValueError as exc:raise HTTPException(status_code=400,detail=str(exc))
+        except KeyError:raise HTTPException(status_code=404,detail="المخزن غير متاح.")
+        except Exception:raise HTTPException(status_code=500,detail="تعذر قراءة سجل التقييم.")
 
     @router.get("/export-excel")
     def api_export_executive_excel(

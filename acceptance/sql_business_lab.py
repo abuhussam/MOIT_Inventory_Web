@@ -1185,6 +1185,21 @@ class BusinessCycle:
             from datetime import timedelta
             from decimal import localcontext
             path='/api/kpi/inventory-insight/ledger-turnover'
+            # Prospective valuation snapshot: exact total and deterministic allocation.
+            vp='/api/kpi/inventory-insight/valuation'
+            vbody=dict(request_id=str(uuid4()),evidence_ref='UAT observed store allocation')
+            self.call('POST',vp+'/capture',status=400,json=vbody)
+            with patch.dict(os.environ,{'MOIT_STORE_VALUATION_PILOT':'1'}):
+                snap=self.post(vp+'/capture',**vbody)
+                self.ev.equal('valuation same request replay',self.post(vp+'/capture',**vbody),snap)
+                self.call('POST',vp+'/capture',status=409,json=dict(vbody,evidence_ref='different'))
+            self.ev.amount('valuation company exact ledger',snap['company_value'],self.expected[inv])
+            self.ev.equal('valuation not independent costing',snap['independent_store_cost'],False)
+            saved=self.get(vp+'/history',store_id=self.s1,date_from=self.today,date_to=self.today)
+            self.ev.equal('valuation observed snapshot',saved['items'][0]['snapshot_id'],snap['snapshot_id'])
+            self.ev.amount('valuation exact store allocation',self.query('SELECT AllocatedValue FROM dbo.InventoryValuationStores WHERE SnapshotId=? AND StoreId=? AND ItemId=?',snap['snapshot_id'],self.s1,bulk_item)[0][0],70)
+            self.ev.amount('valuation second store allocation',self.query('SELECT AllocatedValue FROM dbo.InventoryValuationStores WHERE SnapshotId=? AND StoreId=? AND ItemId=?',snap['snapshot_id'],self.s2,bulk_item)[0][0],20)
+            self.check('valuation capture independent ledger unchanged')
             # All preceding lab events were posted on today's date.
             turnover=self.get(path,date_from=self.today,date_to=self.today)
             self.ev.equal('GL turnover no fabricated opening',turnover['opening_inventory_base'],None)
@@ -1201,6 +1216,11 @@ class BusinessCycle:
                 self.ev.amount('GL turnover historical opening',data['opening_inventory_base'],100)
                 self.ev.amount('GL turnover historical closing',data['closing_inventory_base'],self.expected[inv])
                 self.ev.amount('GL turnover period net cost',data['period_cogs_base'],self.expected[cogs])
+                with patch.dict(os.environ,{'MOIT_STORE_VALUATION_PILOT':'1'}):
+                    newer=self.post(vp+'/capture',request_id=str(uuid4()),evidence_ref='UAT after later purchase')
+                self.ev.amount('valuation new evidence independent company value',newer['company_value'],self.expected[inv])
+                old=self.get(vp+'/history',store_id=self.s1,date_from=self.today,date_to=self.today)['items']
+                self.ev.equal('valuation old snapshot unchanged',old[1],saved['items'][0])
                 with localcontext() as ctx:
                     ctx.prec=48
                     avg=(D(100)+dec(self.expected[inv]))/D(2)

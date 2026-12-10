@@ -217,6 +217,8 @@
             <label>تحليل الأصناف <select id="kpiPortfolioMode" class="select"><option value="profit">ترتيب مجمل الربح</option><option value="fast">الأكثر نشاطاً (سطور البيع)</option><option value="idle">رصيد موجب بلا بيع مرصود</option></select></label>
             <button class="btn" type="button" id="kpiPortfolio">عرض تحليل الأصناف</button>
             <button class="btn" type="button" id="kpiLedgerTurnover">دوران المخزون المالي — المنشأة ككل</button>
+            <button class="btn" type="button" id="kpiValuationHistory">سجل تقييم المخزن المرصود</button>
+            ${stores.can_capture_valuation?'<button class="btn" type="button" id="kpiValuationCapture">توثيق تقييم المخزون الآن</button>':''}
           </form><div id="kpiInsightResult" role="status" aria-live="polite"></div><div id="kpiReorderResult"></div>`;
           const form=insightBody.querySelector('form'), result=insightBody.querySelector('#kpiInsightResult');
           let insightVersion=0, alertVersion=0;
@@ -260,6 +262,38 @@
               alertBox.querySelector('#kpiExpiryNext')?.addEventListener('click',()=>loadExpiry(l.next_after_lot_id));
             }catch(err){if(isActive()&&version===loadVersion&&seq===alertVersion)alertBox.textContent=arErr(err,'تعذر قراءة تنبيهات الصلاحية.');}
           }
+          async function loadValuation(){
+            const seq=++alertVersion,sid=form.elements.store_id.value,from=form.elements.date_from.value,to=form.elements.date_to.value;
+            if(!sid||!from||!to){alertBox.textContent='حدد المخزن والفترة.';return;}
+            alertBox.textContent='جاري قراءة أدلة التقييم المرصودة...';
+            try{
+              const d=await apiFetch('/api/kpi/inventory-insight/valuation/history?'+new URLSearchParams({store_id:sid,date_from:from,date_to:to}));
+              if(!isActive()||version!==loadVersion||seq!==alertVersion||form.elements.store_id.value!==sid||form.elements.date_from.value!==from||form.elements.date_to.value!==to)return;
+              alertBox.innerHTML=`<h4>سجل تقييم المخزن المرصود</h4><p>تخصيص القيمة الدفترية للمنشأة بحسب كمية الصنف بكل مخزن في لحظة الالتقاط، وليس تكلفة مستقلة أو رصيد إقفال تاريخي. لا إعادة بناء لفترة لم توثق.</p><div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>وقت الالتقاط UTC</th><th>قيمة المخزن</th><th>قيمة المنشأة</th><th>المرجع</th></tr></thead><tbody>${d.items.map(r=>`<tr><td>${show(r.business_date)}</td><td>${show(r.captured_at_utc)}</td><td class="mono">${show(r.store_value)}</td><td class="mono">${show(r.company_value)}</td><td>${show(r.evidence_ref)}</td></tr>`).join('')||'<tr><td colspan="5">لا توجد أدلة محفوظة لهذه الفترة.</td></tr>'}</tbody></table></div>${d.truncated?'<p>عرض أول 50 لقطة.</p>':''}`;
+            }catch(err){if(isActive()&&version===loadVersion&&seq===alertVersion)alertBox.textContent=arErr(err,'تعذر قراءة سجل التقييم.');}
+          }
+          insightBody.querySelector('#kpiValuationHistory').onclick=loadValuation;
+          const captureBtn=insightBody.querySelector('#kpiValuationCapture');
+          let pendingValuation=null;
+          if(captureBtn)captureBtn.onclick=async()=>{
+            if(captureBtn.disabled)return;
+            if(!pendingValuation){
+              if(typeof window.openGlassPromptModal!=='function')return;
+              const evidence=await window.openGlassPromptModal({title:'توثيق تقييم المخزون الآن',message:'أدخل مرجع التقييم المرصود للمنشأة؛ لن ينشأ قيد مالي.',label:'مرجع الدليل'});
+              if(typeof evidence!=='string'||!evidence.trim()||!isActive())return;
+              const bytes=crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+              const h=Array.from(bytes,v=>v.toString(16).padStart(2,'0')).join('');
+              pendingValuation={request_id:[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-'),evidence_ref:evidence.trim()};
+            }
+            captureBtn.disabled=true;
+            try{
+              await apiFetch('/api/kpi/inventory-insight/valuation/capture',{method:'POST',body:JSON.stringify(pendingValuation)});
+              pendingValuation=null;await loadValuation();
+            }catch(err){
+              if([400,403,409,422].includes(err.httpStatus))pendingValuation=null;
+              alertBox.textContent=arErr(err,'تعذر تأكيد الالتقاط.')+(pendingValuation?' — أعد الضغط لاستعادة نفس الطلب.':'');
+            }finally{captureBtn.disabled=false;}
+          };
           insightBody.querySelector('#kpiLedgerTurnover').onclick=async()=>{
             const seq=++alertVersion,from=form.elements.date_from.value,to=form.elements.date_to.value;
             if(!from||!to){alertBox.textContent='حدد الفترة أولاً.';return;}

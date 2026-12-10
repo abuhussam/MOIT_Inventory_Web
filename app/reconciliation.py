@@ -616,6 +616,19 @@ for kind in ("Sales","Purchase"):
      GROUP BY ReturnId,StoreId,ItemId,LotId HAVING SUM(DeltaQty)<>0) X
     """
 
+CHECKS["valuation_item_allocation"] = """
+ SELECT COUNT_BIG(*) FROM dbo.InventoryValuationItems I
+ LEFT JOIN (SELECT SnapshotId,ItemId,SUM(Quantity) Qty,SUM(AllocatedValue) Val
+   FROM dbo.InventoryValuationStores GROUP BY SnapshotId,ItemId) S
+ ON S.SnapshotId=I.SnapshotId AND S.ItemId=I.ItemId
+ WHERE S.Qty IS NULL OR S.Qty<>I.CompanyQuantity OR S.Val<>I.CompanyValue
+"""
+CHECKS["valuation_snapshot_control"] = """
+ SELECT COUNT_BIG(*) FROM dbo.InventoryValuationSnapshots H
+ LEFT JOIN (SELECT SnapshotId,SUM(AllocatedValue) Val,COUNT_BIG(*) N FROM dbo.InventoryValuationStores GROUP BY SnapshotId) S
+ ON S.SnapshotId=H.SnapshotId WHERE S.N IS NULL OR S.N<>H.StockRows OR S.Val<>H.TotalValue OR H.TotalValue<>H.LedgerValue
+"""
+
 def audit_cursor(cur):
     """Counts only; no row-level personal data persisted in audit job results.
 
