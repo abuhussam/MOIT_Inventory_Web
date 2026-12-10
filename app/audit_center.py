@@ -38,12 +38,14 @@ def read_center(root, queue_name):
                            CASE WHEN length(CAST(result AS BLOB))<=? THEN result ELSE NULL END
                            FROM jobs WHERE target=? ORDER BY created DESC,id DESC LIMIT 50""",
                         (MAX_RESULT_BYTES,target)).fetchall()
+    from .reconciliation import CHECKS, REVIEW
+    expected=set(CHECKS)|set(REVIEW)
     jobs=[]
     for job_id,state,attempts,created,raw in rows:
         if state not in STATES:
             raise ValueError("Invalid job state")
         item={"id":job_id,"state":state,"attempts":attempts,"created":created,
-              "outcome":None,"checks":[]}
+              "outcome":None,"checks":[],"coverage":"NOT_VERIFIED","missing_current_checks":[]}
         if state=="DONE":
             result=json.loads(raw or "{}")
             if result.get("clone_identity")!=identity or result.get("status") not in OUTCOMES:
@@ -63,9 +65,15 @@ def read_center(root, queue_name):
                     derived=("DIFFERENCES" if any(x["status"]=="DIFFERENCE" for x in item["checks"]) else
                              "REVIEW_REQUIRED" if any(x["status"]=="REVIEW_REQUIRED" for x in item["checks"]) else "CHECKS_PASSED")
                     item["outcome"]=derived if derived==result["status"] else "EVIDENCE_UNAVAILABLE"
+                    if item["outcome"]!="EVIDENCE_UNAVAILABLE":
+                        missing=sorted(expected-set(checks))
+                        item["missing_current_checks"]=missing
+                        item["coverage"]="MISSING_CURRENT_CHECK_NAMES" if missing else "ALL_CURRENT_CHECK_NAMES_PRESENT"
+                        # Names alone are not proof of identical query revisions.
+                        item["query_revision_verified"]=False
         jobs.append(item)
     return {"status":"AVAILABLE","target":target,"engine":str(identity.get("engine") or "")[:64],
-            "jobs":jobs,"scope":"ISOLATED_READ_ONLY_COPY_NOT_LIVE",
+            "jobs":jobs,"current_check_count":len(expected),"scope":"ISOLATED_READ_ONLY_COPY_NOT_LIVE",
             "limitations":["historical opening evidence required","not a production or external balance certification"]}
 
 
