@@ -89,6 +89,8 @@ with sync_playwright() as p:
               if(code!=='001') throw Error('unknown fixture barcode');
               return {item:{item_id:1,item_code:'001',item_name:'Fixture item',unit_id:1}};
             }
+            if(url==='/api/sales/pos/workspace') return {enabled:false};
+            if(url.startsWith('/api/sales/pos-search?')) return {items:[{item_id:1,item_code:'001',item_name:'Fixture item',unit_id:1}],limit:40,mode:'PREFIX'};
             if(url.includes('/items')) return {items:[{item_id:1,item_code:'001',item_name:'Fixture item',unit_id:1}]};
             throw Error('unexpected fixture URL: '+url);
           };
