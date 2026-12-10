@@ -917,7 +917,7 @@
     let draftEditing=false, draftEditUncertain=false;
     const draftTicketKey='moit.pos.draft.ticket.v20.'+String(actorId);
     const rememberDraftTicket=t=>{sessionStorage.setItem(draftTicketKey,JSON.stringify(t));};
-    const readDraftTicket=()=>{try {const t=JSON.parse(sessionStorage.getItem(draftTicketKey)||'null');return t&&pilot.shift&&t.shift_id===pilot.shift.shift_id?t:null;}catch(_){return null;}};
+    const readDraftTicket=()=>{try {const t=JSON.parse(sessionStorage.getItem(draftTicketKey)||'null');return t&&pilot.enabled&&typeof t.shift_id==='string'&&typeof t.draft_id==='string'?t:null;}catch(_){return null;}};
     const clearDraftTicket=()=>sessionStorage.removeItem(draftTicketKey);
     const unresolvedDraftTicket=()=>!!readDraftTicket()&&!activeDraft;
     let shiftHistory = null, selectedShiftReport = null;
@@ -1034,7 +1034,7 @@
       }
     }
     const scanQueue = createPosScanQueue(async event => {
-      if (!isCurrent() || paying || outcomeUnknown || pilotBusy || activeDraft || pendingHold || (pilot.enabled&&!pilot.shift)) throw Error('انتهت جلسة الإدخال الحالية.');
+      if (!isCurrent() || paying || outcomeUnknown || pilotBusy || activeDraft || pendingHold || unresolvedDraftTicket() || (pilot.enabled&&!pilot.shift)) throw Error('انتهت جلسة الإدخال الحالية.');
       const exact = event.item || (await apiFetch(`/api/sales/pos-item/${encodeURIComponent(event.code)}`)).item;
       if (!isCurrent()) throw Error('انتهت جلسة الإدخال الحالية.');
       if (!await addItem(exact, true, isCurrent)) throw Error('توقفت جلسة الإدخال.');
@@ -1097,7 +1097,7 @@
         <div class="field"><label>الفرع / المخزن / الصندوق</label><select id="posShiftScope" class="select">${pilot.scopes.map((s,i)=>`<option value="${i}">${escapeHtml(s.branch_name+' / '+s.store_name+' / '+s.box_name+' ('+s.currency_code+')')}</option>`).join('')}</select></div>
         <div class="field"><label>اسم جهاز الكاشير</label><input id="posDeviceLabel" class="input" maxlength="80" value="POS"></div>
         <div class="field"><label>النقد الافتتاحي المعدود</label><input id="posOpeningCount" class="input mono" inputmode="decimal" placeholder="0.0000"></div>
-        </div><button type="button" id="posOpenShift" class="btn btn-primary">فتح وردية</button></div>`;
+        </div><button type="button" id="posOpenShift" class="btn btn-primary">فتح وردية</button>${readDraftTicket()?'<button type="button" id="posRecoverClosedDraft" class="btn">تحقق من المسودة السابقة</button>':''}</div>`;
       const shift=pilot.shift,scope=pilot.scopes.find(s=>s.branch_id===shift.branch_id&&s.store_id===shift.store_id&&s.cash_box_id===shift.cash_box_id);
       return `<div class="panel section-card" style="margin-bottom:14px;">
         <h3>وردية مفتوحة — ${escapeHtml(scope?.box_name || String(shift.cash_box_id))}</h3>
@@ -1450,16 +1450,30 @@
         const s=shiftHistory[Number(b.dataset.idx)];
         if(s)selectedShiftReport=await apiFetch(pilotRoot+'/'+encodeURIComponent(s.shift_id)+'/report');
       }));
+      async function recoverTerminalTicket(){
+        const ticket=readDraftTicket();
+        if(!ticket||cart.length||pendingHold||pendingReview)throw Error('أكمل السلة الحالية أولاً.');
+        const r=await postJson(pilotRoot+'/'+encodeURIComponent(ticket.shift_id)+'/drafts/'+encodeURIComponent(ticket.draft_id)+'/status',{claim_id:ticket.claim_id});
+        if(r.shift_status!=='CLOSED'||!['POSTED','DISCARDED'].includes(r.draft?.status))
+          throw Error('المسودة السابقة ليست في حالة نهائية مؤكدة؛ راجع المسؤول.');
+        if(r.draft.status==='POSTED'){
+          const result=await apiFetch('/api/sales/invoices/request-status/'+encodeURIComponent(ticket.draft_id));
+          if(result.state!=='COMMITTED'||!applyConfirmedInvoice(result.invoice))throw Error('تعذر إثبات الفاتورة المرحلة.');
+        }else clearCart();
+        await refreshPilot();
+        toast('تم التحقق من المسودة السابقة.','success');
+      }
       if(!pilot.shift) {
         lock();
+        bind('posRecoverClosedDraft',recoverTerminalTicket);
         bind('posOpenShift',async()=>{
-          if(cart.length||pendingHold||activeDraft)throw Error('فرّغ السلة أولاً.');
+          if(cart.length||pendingHold||activeDraft||unresolvedDraftTicket())throw Error('تحقق من المسودة السابقة أولاً.');
           const scope=pilot.scopes[Number(q('posShiftScope').value)];
           if(!scope)throw Error('لا يوجد نطاق صندوق صالح.');
           await postJson(pilotRoot,{shift_id:openId,branch_id:scope.branch_id,store_id:scope.store_id,cash_box_id:scope.cash_box_id,opening_count:q('posOpeningCount').value.trim(),device_label:q('posDeviceLabel').value.trim()});
           openId=window.newPostingId();await refreshPilot();
         });
-        if(block()&&q('posOpenShift'))q('posOpenShift').disabled=true;
+        if((block()||unresolvedDraftTicket())&&q('posOpenShift'))q('posOpenShift').disabled=true;
         return;
       }
       if(q('posPayBank'))q('posPayBank').disabled=true;
@@ -1504,6 +1518,7 @@
       bind('posRecoverDraftTicket',async()=>{
         const ticket=readDraftTicket();
         if(!ticket||(!activeDraft&&cart.length&&pendingHold?.request_id!==ticket.draft_id)||pendingReview)throw Error('أكمل السلة الحالية أولاً.');
+        if(ticket.shift_id!==pilot.shift.shift_id){await recoverTerminalTicket();return;}
         const path=shiftPath()+'/drafts/'+encodeURIComponent(ticket.draft_id)+'/status';
         let r=await postJson(path,{claim_id:ticket.claim_id});
         if(!r.draft?.payload&&ticket.previous_claim_id)r=await postJson(path,{claim_id:ticket.previous_claim_id});
