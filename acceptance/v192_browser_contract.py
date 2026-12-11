@@ -253,5 +253,117 @@ with sync_playwright() as p:
         page.wait_for_function("!sessionStorage.getItem('moit.returns.pending.v193.1')")
         assert page.evaluate('returnWrites.length')==1
         results.append({'browser':name,'case':'actual return lost response, same-tab recovery without replay','status':'PASS'})
+        # E2: shipping executive KPI renderer; synthetic API, real Chromium/Firefox DOM.
+        # No actual database, financial export or production request in this fixture.
+        page.reload()
+        page.set_viewport_size({"width":1366,"height":900})
+        page.set_content('<main id="masterView" dir="rtl"></main>')
+        page.add_style_tag(path=str(ROOT/'static/css/theme.css'))
+        page.add_script_tag(content=source('executive-kpi.js'))
+        page.add_script_tag(content=excerpt(source('app.js'), '  window.openGlassPromptModal = function', '  window.validateDateRangeUI'))
+        page.evaluate("""async () => {
+          window.showToast=()=>{};
+          window.kpiFail=false;
+          window.kpiActive=true;
+          window.kpiCaptures=[];
+          window.exportUrls=[];
+          window.downloads=[];
+          window.fetch=async url=>{
+            window.exportUrls.push(String(url));
+            return {ok:true,blob:async()=>new Blob(['fixture'],{type:'application/octet-stream'})};
+          };
+          HTMLAnchorElement.prototype.click=function(){window.downloads.push(this.download);};
+          const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+          const fixture=async(url,opts={})=>{
+            if(url==='/api/accounting/branches')return {items:[{branch_id:1,branch_name:'فرع تجريبي'}]};
+            if(url.startsWith('/api/kpi/executive?')){
+              if(window.kpiFail)throw Error('fixture connection failed');
+              const q=new URLSearchParams(url.split('?')[1]), year=Number(q.get('year')), branch=q.get('branch_id');
+              return {year,scope:{date_from:year+'-01-01',date_to:year+'-12-31',branch_id:branch,position_as_of:'2026-12-12'},
+                kpis:{total_revenue:1234.5,gross_profit:-123.4567,net_income:-140,gross_margin_pct:-10,net_margin_pct:-11,total_cogs:1357.9567,
+                      total_liquidity_base:500,total_cash_base:200,total_bank_base:300,inventory_valuation_base:700,total_ar_base:80,total_ap_base:90,sales_invoices_count:2},
+                risk_radar:{trial_balance_balanced:true,overdue_ar_over_30d:0,overdue_ap_over_30d:0,due_soon_cheques:0},
+                monthly_trend:[{month:1,sales_base:1234.5,gross_profit_base:-123.4567,purchases_base:null},
+                               {month:2,sales_base:0,gross_profit_base:0,purchases_base:120},
+                               {month:3,sales_base:'5000.0001',gross_profit_base:0,purchases_base:0}],
+                top_customers:[],top_products:[],branch_profitability:[]};
+            }
+            if(url==='/api/kpi/inventory-insight/stores')return {items:[{store_id:1,store_name:'مخزن مختبر'}],can_capture_valuation:true};
+            if(url==='/api/kpi/inventory-insight/valuation/capture'){
+              window.kpiCaptures.push(JSON.parse(opts.body));
+              if(window.kpiCaptures.length===1)throw Error('fixture lost response');
+              return {snapshot_id:7};
+            }
+            if(url.startsWith('/api/kpi/inventory-insight/valuation/history?'))return {items:[{business_date:'2026-12-12',captured_at_utc:'2026-12-12T00:00:00Z',store_value:null,company_value:'0.0000',evidence_ref:'fixture'}]};
+            throw Error('Unexpected synthetic KPI URL');
+          };
+          await ExecutiveKPIUI.render({screen_name:'ExecutiveKPIs',can_print:true},document.querySelector('#masterView'),
+             {apiFetch:fixture,escapeHtml,isActive:()=>window.kpiActive});
+        }""")
+        scope=page.locator('#kpiScope')
+        assert 'جميع الفروع' in scope.inner_text()
+        axis=float(page.locator('[data-zero-axis]').get_attribute('y1'))
+        negative=page.locator('[data-month="1"][data-series="gross_profit_base"]')
+        assert negative.get_attribute('data-value-state')=='negative'
+        assert float(negative.get_attribute('y'))>=axis-.01
+        assert float(negative.get_attribute('height'))>0
+        assert page.locator('[data-month="1"][data-series="purchases_base"]').get_attribute('data-value-state')=='missing'
+        assert page.locator('[data-month="2"][data-series="sales_base"]').get_attribute('data-value-state')=='zero'
+        assert page.locator('[data-month="4"][data-series="sales_base"]').get_attribute('data-value-state')=='missing'
+        assert page.evaluate("Array.from(document.querySelectorAll('.sovereign-kpi-chart rect')).every(x=>Number(x.getAttribute('height'))>=0)")
+        page.locator('.sovereign-kpi-data summary').click()
+        assert 'غير متاح' in page.locator('.sovereign-kpi-data tbody').inner_text()
+        assert '-123.4567' in page.locator('.sovereign-kpi-data tbody').inner_text()
+        page.locator('.sovereign-kpi-data summary').click()
+        # Actual chart and responsive screen screenshots, not visual certification.
+        evidence=ROOT/'browser-evidence'/'sovereign'
+        evidence.mkdir(parents=True,exist_ok=True)
+        for theme,width in (('dark',1366),('light',1366),('light',360)):
+            page.set_viewport_size({"width":width,"height":900})
+            page.evaluate("(t)=>{document.documentElement.dataset.theme=t;document.body.dataset.theme=t;}",theme)
+            page.screenshot(path=str(evidence/f'{name}-executive-{theme}-{width}.png'),full_page=True,animations="disabled")
+        results.append({'browser':name,'case':'E-A17/E-A22 signed, observed zero and missing chart/table; scoped KPI groups','status':'PASS','screenshots':3})
+        page.set_viewport_size({"width":1366,"height":900})
+        old_scope=scope.inner_text()
+        old_year=int(page.locator('#kpiYearInp').input_value())
+        changed_year=old_year-1 if old_year>2020 else old_year+1
+        page.locator('#kpiYearInp').fill(str(changed_year))
+        page.locator('#kpiBrSel').select_option('1')
+        page.evaluate('window.kpiFail=true')
+        page.locator('#kpiRunBtn').click()
+        page.wait_for_function("document.querySelector('#kpiRefreshStatus').textContent.includes('تعذّر')")
+        assert scope.inner_text()==old_scope
+        assert '1,234.50' in page.locator('.sovereign-kpi-cards').first.inner_text()
+        page.locator('#kpiExpBtn').click()
+        page.wait_for_function('window.downloads.length===1')
+        assert f'year={old_year}' in page.evaluate('window.exportUrls[0]')
+        assert 'branch_id=' not in page.evaluate('window.exportUrls[0]')
+        page.evaluate('window.kpiFail=false')
+        page.locator('#kpiRunBtn').click()
+        page.wait_for_function(f"document.querySelector('#kpiScope').textContent.includes('{changed_year}-01-01')")
+        assert 'الفرع المحدد' in scope.inner_text()
+        results.append({'browser':name,'case':'E-A24/E-A27 failed refresh preserves last confirmed data/export scope; successful retry','status':'PASS'})
+        # G3 SQL040 UI: no POST before real dialog confirmation; replay uses
+        # identical UUID and payload after ambiguous response. Synthetic API.
+        page.locator('#kpiInsightOpen').click()
+        page.locator('#kpiValuationCapture').wait_for()
+        page.locator('#kpiInsightForm select[name="store_id"]').select_option('1')
+        page.locator('#kpiValuationCapture').click()
+        page.locator('#gpCancel').wait_for()
+        assert page.evaluate('window.kpiCaptures.length')==0
+        page.locator('#gpCancel').click()
+        page.wait_for_function("!document.querySelector('#kpiValuationCapture').disabled")
+        assert page.evaluate('window.kpiCaptures.length')==0
+        page.locator('#kpiValuationCapture').click()
+        page.locator('#gpInput').fill('fixture evidence')
+        page.locator('#gpForm button[type="submit"]').click()
+        page.wait_for_function("window.kpiCaptures.length===1 && !document.querySelector('#kpiValuationCapture').disabled")
+        assert 'استعادة نفس الطلب' in page.locator('#kpiReorderResult').inner_text()
+        page.locator('#kpiValuationCapture').click()
+        page.wait_for_function("window.kpiCaptures.length===2 && document.querySelector('#kpiReorderResult').textContent.includes('سجل تقييم المخزن')")
+        assert page.evaluate('JSON.stringify(window.kpiCaptures[0])===JSON.stringify(window.kpiCaptures[1])')
+        assert 'غير متاح' in page.locator('#kpiReorderResult').inner_text()
+        assert '0.0000' in page.locator('#kpiReorderResult').inner_text()
+        results.append({'browser':name,'case':'G3/E-A47/E-A67 actual valuation confirmation, unknown-response replay and missing-vs-zero history','status':'PASS'})
         browser.close()
 print(json.dumps(results, ensure_ascii=False, indent=2))
