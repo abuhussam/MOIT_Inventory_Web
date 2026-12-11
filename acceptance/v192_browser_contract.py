@@ -457,5 +457,36 @@ with sync_playwright() as p:
         assert 'party_type=SUPPLIERS' in page.evaluate('calls.at(-1)')
         assert 'غير متوفر' in page.locator('.kpi-grid').inner_text()
         results.append({'browser':name,'case':'E2/E3 drill-down filters, superseded response, complete balance print, failure hides export, missing aging','status':'PASS'})
+        # Exercise the actual shared workspace, including busy modal isolation.
+        page.reload()
+        page.set_content('<div class="main-area"><div class="content"><main id="masterView"><button id="newTxBtn">New</button></main></div></div>')
+        page.add_script_tag(content=source('workspace-pro.js'))
+        page.evaluate("""() => {
+          window.intents=[];window.navigation=[];
+          window.moitNavigateToScreen=(screen,opts)=>{navigation.push([screen,opts]);return true;};
+          window.WorkspacePro.configureSession('test-actor',[{screen_name:'Transactions',title_ar:'حركات',can_add:false}]);
+          document.querySelector('#newTxBtn').addEventListener('moit:new-transaction',e=>intents.push(e.detail.type));
+        }""")
+        assert page.locator('.ws-tab[data-screen="Dashboard"]').count()==0
+        assert page.locator('#wsQuickNewTxBtn').is_disabled()
+        assert page.evaluate("WorkspacePro.triggerQuickNewTx('OUT')") is False
+        page.evaluate("""() => WorkspacePro.configureSession('test-actor',[{screen_name:'Transactions',title_ar:'حركات',can_add:true}])""")
+        assert page.evaluate("WorkspacePro.triggerQuickNewTx('OUT')") is True
+        assert page.evaluate('intents')==['OUT']
+        page.evaluate("""() => {
+          const d=document.createElement('div');d.id='testBusy';d.setAttribute('role','dialog');d.setAttribute('aria-modal','true');d.setAttribute('aria-busy','true');d.textContent='Busy';document.body.append(d);
+        }""")
+        assert page.evaluate("WorkspacePro.triggerQuickNewTx('IN')") is False
+        page.evaluate("document.querySelector('#testBusy').remove()")
+        page.locator('#wsShortcutsBtn').focus()
+        page.locator('#wsShortcutsBtn').click()
+        assert page.get_by_role('dialog',name='⌨️ دليل اختصارات لوحة المفاتيح السريعة').count()==1
+        assert page.locator('#wsScClose').evaluate('e=>document.activeElement===e')
+        page.keyboard.press('Tab')
+        assert page.locator('#wsScClose').evaluate('e=>document.activeElement===e')
+        page.keyboard.press('Escape')
+        assert page.locator('#wsShortcutsBackdrop').count()==0
+        assert page.locator('#wsShortcutsBtn').evaluate('e=>document.activeElement===e')
+        results.append({'browser':name,'case':'G4/E3 authorized workspace, typed stock movement, busy dialog isolation and keyboard guide','status':'PASS'})
         browser.close()
 print(json.dumps(results, ensure_ascii=False, indent=2))

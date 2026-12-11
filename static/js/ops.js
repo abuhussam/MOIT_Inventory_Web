@@ -1040,7 +1040,7 @@
     await load();
     if (ctx.record?.type === 'transaction' && container.isConnected) {
       await openDetail(ctx.record.id);
-    }else if(item.can_add===true&&container.isConnected&&['ANY','IN','OUT','TRANSFER'].includes(ctx.record?.quickNewTxType)){
+    }else if(item.can_add===true&&container.isConnected&&container.querySelector('#newTxBtn:not(:disabled)')&&['ANY','IN','OUT','TRANSFER'].includes(ctx.record?.quickNewTxType)){
       openComposer(null,null,ctx.record.quickNewTxType);
     }
   }

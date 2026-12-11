@@ -10,10 +10,8 @@
   const STORAGE_KEY = 'moit_workspace_tabs_v1';
   const MAX_TABS = 6;
 
-  let openTabs = [
-    { screen_name: 'Dashboard', title_ar: 'لوحة القيادة', pinned: true },
-  ];
-  let activeScreen = 'Dashboard';
+  let openTabs = [];
+  let activeScreen = '';
 
   let storageKey = null;
   let allowedScreens = new Map();
@@ -190,10 +188,14 @@
     bd = document.createElement('div');
     bd.id = 'wsShortcutsBackdrop';
     bd.className = 'modal-backdrop open';
+    bd.setAttribute('role','dialog');
+    bd.setAttribute('aria-modal','true');
+    bd.setAttribute('aria-labelledby','wsScTitle');
+    const previousFocus = document.activeElement;
     bd.innerHTML = `
       <div class="panel modal-box" style="max-width:620px;">
         <div class="section-head">
-          <h3>⌨️ دليل اختصارات لوحة المفاتيح السريعة</h3>
+          <h3 id="wsScTitle">⌨️ دليل اختصارات لوحة المفاتيح السريعة</h3>
           <button type="button" id="wsScClose" class="btn btn-ghost btn-sm">✕</button>
         </div>
         <div class="ws-sc-grid">
@@ -212,8 +214,18 @@
         </div>
       </div>`;
     document.body.appendChild(bd);
-    const close = () => bd.remove();
-    document.getElementById('wsScClose').addEventListener('click', close);
+    const close = () => {
+      bd.remove();
+      if (previousFocus?.isConnected) previousFocus.focus({preventScroll:true});
+    };
+    bd._workspaceClose = close;
+    const closeButton = document.getElementById('wsScClose');
+    closeButton.addEventListener('click', close);
+    bd.addEventListener('keydown', e => {
+      if(e.key==='Tab'){e.preventDefault();closeButton.focus();}
+      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}
+    });
+    closeButton.focus({preventScroll:true});
     bd.addEventListener('click', (e) => { if (e.target === bd) close(); });
   }
 
@@ -228,7 +240,7 @@
       !el.closest('[inert], [aria-hidden="true"], [aria-busy="true"]') && !el.matches(':disabled, [aria-disabled="true"]');
   }
   function topDialog() {
-    const layers = Array.from(document.querySelectorAll('.modal-backdrop.open, [role="dialog"][aria-modal="true"], dialog[open]')).filter(actionable);
+    const layers = Array.from(document.querySelectorAll('.modal-backdrop.open, [role="dialog"][aria-modal="true"], dialog[open]')).filter(el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible' && !el.closest('[inert], [aria-hidden="true"]'));
     layers.sort((a,b)=>(Number(getComputedStyle(a).zIndex)||0)-(Number(getComputedStyle(b).zIndex)||0));
     return layers[layers.length-1] || null;
   }
@@ -252,7 +264,7 @@
       // Esc closes shortcuts modal if open
       if (e.key === 'Escape') {
         const sc = document.getElementById('wsShortcutsBackdrop');
-        if (sc) { sc.remove(); return; }
+        if (sc) { e.preventDefault(); sc._workspaceClose?.(); return; }
       }
 
       // Ctrl+S: Save currently open modal form
