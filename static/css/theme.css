@@ -5323,3 +5323,22 @@ table tbody tr:hover {
 @media (prefers-reduced-motion: reduce) {
   .sovereign-kpi :is(.btn,.kpi-card) { transition: none !important; animation: none !important; transform: none !important; }
 }
+
+/* Shared workspace layer. Existing screen-specific layout and colors remain authoritative. */
+.enterprise-workspace { min-inline-size:0; max-inline-size:100%; }
+.enterprise-workspace .enterprise-load-status { color:var(--text-2); padding:12px; border-inline-start:3px solid var(--primary); background:var(--surface-2); border-radius:var(--radius-sm); }
+.enterprise-workspace .toolbar, .enterprise-workspace .toolbar-group { flex-wrap:wrap; min-inline-size:0; }
+.enterprise-workspace .erp-subtabs { max-inline-size:100%; flex-wrap:wrap; }
+.enterprise-workspace .table-wrap { max-inline-size:100%; overflow-x:auto; }
+.enterprise-workspace :is(button,input,select,textarea,a,summary):focus-visible,
+.modal-backdrop :is(button,input,select,textarea,a):focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+.enterprise-workspace .kpi-drill { align-self:flex-start; margin-block-start:8px; }
+.enterprise-workspace .financial-scope { color:var(--text-2); padding:10px; border-inline-start:3px solid var(--primary); background:var(--surface-2); margin-block-end:12px; }
+@media (max-width:600px) {
+  .enterprise-workspace .toolbar-group { max-inline-size:100%; }
+  .enterprise-workspace .toolbar-group :is(input,select,button) { max-inline-size:100%; }
+  .enterprise-workspace .erp-subtabs .erp-subtab { white-space:normal; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .enterprise-workspace :is(.btn,.kpi-card,.erp-subtab), .modal-backdrop .modal-box { transition:none!important; animation:none!important; }
+}

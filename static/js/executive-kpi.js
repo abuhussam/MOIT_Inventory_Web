@@ -150,6 +150,8 @@
       const scope = dash.scope;
       const k = dash.kpis;
       const r = dash.risk_radar;
+      const canDrill=screen=>typeof ctx.openFinancialReport==='function'&&ctx.canNavigate?.(screen)===true;
+      const drill=(key,label,screen)=>canDrill(screen)?`<button type="button" class="btn btn-sm kpi-drill" data-kpi-drill="${key}">${label}</button>`:'';
       const marginDefined=k.margin_defined===true||(k.margin_defined===undefined&&metricNumber(k.total_revenue)>0);
       const marginText=v=>marginDefined&&metricNumber(v)!==null?fmtNum(v)+'%':'غير معرّف';
       const severity=(v,alert)=>metricNumber(v)===null?'':metricNumber(v)>0?alert:'pill-ok';
@@ -188,17 +190,17 @@
 
         <h4 class="sovereign-kpi-group-title">نتائج الفترة والفرع المختار</h4>
         <div class="kpi-grid sovereign-kpi-cards" style="margin-bottom:16px;">
-          <div class="panel kpi-card" style="--kpi-accent:var(--primary);"><div class="kpi-label">الإيرادات المحاسبية</div><div class="kpi-value mono">${fmtNum(k.total_revenue)}</div><div class="kpi-sub">${k.sales_invoices_count} فاتورة مبيعات مرحلة</div></div>
-          <div class="panel kpi-card" style="--kpi-accent:var(--emerald);"><div class="kpi-label">مجمل الربح (Gross Profit)</div><div class="kpi-value mono">${fmtNum(k.gross_profit)}</div><div class="kpi-sub">هامش الربح الإجمالي: ${marginText(k.gross_margin_pct)}</div></div>
-          <div class="panel kpi-card" style="--kpi-accent:${k.net_income >= 0 ? 'var(--emerald)' : 'var(--rose)'};"><div class="kpi-label">صافي الربح / (الخسارة)</div><div class="kpi-value mono">${fmtNum(k.net_income)}</div><div class="kpi-sub">هامش صافي الربح: ${marginText(k.net_margin_pct)}</div></div>
-          <div class="panel kpi-card" style="--kpi-accent:var(--amber);"><div class="kpi-label">تكلفة البضاعة المباعة (COGS)</div><div class="kpi-value mono">${fmtNum(k.total_cogs)}</div><div class="kpi-sub">مخصومة آلياً من المخزون</div></div>
+          <div class="panel kpi-card" style="--kpi-accent:var(--primary);"><div class="kpi-label">الإيرادات المحاسبية</div><div class="kpi-value mono">${fmtNum(k.total_revenue)}</div><div class="kpi-sub">${k.sales_invoices_count} فاتورة مبيعات مرحلة</div>${drill('income','تفاصيل قائمة الدخل','FinancialStatements')}</div>
+          <div class="panel kpi-card" style="--kpi-accent:var(--emerald);"><div class="kpi-label">مجمل الربح (Gross Profit)</div><div class="kpi-value mono">${fmtNum(k.gross_profit)}</div><div class="kpi-sub">هامش الربح الإجمالي: ${marginText(k.gross_margin_pct)}</div>${drill('income','تفاصيل مجمل الربح','FinancialStatements')}</div>
+          <div class="panel kpi-card" style="--kpi-accent:${k.net_income >= 0 ? 'var(--emerald)' : 'var(--rose)'};"><div class="kpi-label">صافي الربح / (الخسارة)</div><div class="kpi-value mono">${fmtNum(k.net_income)}</div><div class="kpi-sub">هامش صافي الربح: ${marginText(k.net_margin_pct)}</div>${drill('income','تفاصيل صافي الربح','FinancialStatements')}</div>
+          <div class="panel kpi-card" style="--kpi-accent:var(--amber);"><div class="kpi-label">تكلفة البضاعة المباعة (COGS)</div><div class="kpi-value mono">${fmtNum(k.total_cogs)}</div><div class="kpi-sub">مخصومة آلياً من المخزون</div>${drill('income','تفاصيل تكلفة المبيعات','FinancialStatements')}</div>
         </div>
         <h4 class="sovereign-kpi-group-title">الوضع الحالي — جميع الفروع</h4>
         <div class="kpi-grid sovereign-kpi-cards" style="margin-bottom:16px;">
           <div class="panel kpi-card" style="--kpi-accent:var(--violet);"><div class="kpi-label">السيولة النقدية والبنكية</div><div class="kpi-value mono">${fmtNum(k.total_liquidity_base)}</div><div class="kpi-sub">نقدي: ${fmtNum(k.total_cash_base)} · بنكي: ${fmtNum(k.total_bank_base)}</div></div>
           <div class="panel kpi-card" style="--kpi-accent:var(--amber);"><div class="kpi-label">تقييم المخزون (WAC)</div><div class="kpi-value mono">${fmtNum(k.inventory_valuation_base)}</div><div class="kpi-sub">وفق متوسط التكلفة المرجح الحي</div></div>
-          <div class="panel kpi-card" style="--kpi-accent:var(--primary);"><div class="kpi-label">ذمم العملاء (AR)</div><div class="kpi-value mono">${fmtNum(k.total_ar_base)}</div><div class="kpi-sub">رصيد الفواتير الآجلة غير المحصّلة</div></div>
-          <div class="panel kpi-card" style="--kpi-accent:var(--rose);"><div class="kpi-label">ذمم الموردين (AP)</div><div class="kpi-value mono">${fmtNum(k.total_ap_base)}</div><div class="kpi-sub">التزامات المشتريات الآجلة</div></div>
+          <div class="panel kpi-card" style="--kpi-accent:var(--primary);"><div class="kpi-label">ذمم العملاء (AR)</div><div class="kpi-value mono">${fmtNum(k.total_ar_base)}</div><div class="kpi-sub">رصيد الفواتير الآجلة غير المحصّلة</div>${drill('customers','تفاصيل أعمار العملاء','AgingReports')}</div>
+          <div class="panel kpi-card" style="--kpi-accent:var(--rose);"><div class="kpi-label">ذمم الموردين (AP)</div><div class="kpi-value mono">${fmtNum(k.total_ap_base)}</div><div class="kpi-sub">التزامات المشتريات الآجلة</div>${drill('suppliers','تفاصيل أعمار الموردين','AgingReports')}</div>
 
         </div>
 
@@ -280,6 +282,15 @@
           </div>
         </div></section>`;
 
+      container.querySelectorAll('[data-kpi-drill]').forEach(button=>button.onclick=()=>{
+        if(!isActive()||version!==loadVersion||captureInFlight||pendingValuation)return;
+        if(button.dataset.kpiDrill==='income'){
+          if(canDrill('FinancialStatements')&&scope?.date_from&&scope?.date_to)
+            ctx.openFinancialReport('FinancialStatements',{tab:'income_statement',dateFrom:scope.date_from,dateTo:scope.date_to,branchId:scope.branch_id==null?'':String(scope.branch_id)});
+        }else if(canDrill('AgingReports')&&scope?.position_as_of){
+          ctx.openFinancialReport('AgingReports',{partyType:button.dataset.kpiDrill==='customers'?'CUSTOMERS':'SUPPLIERS',asOf:scope.position_as_of});
+        }
+      });
       const insightOpen=container.querySelector('#kpiInsightOpen');
       const insightBody=container.querySelector('#kpiInsightBody');
       insightOpen.onclick=async()=>{

@@ -271,6 +271,7 @@
         ...options,
       });
     } catch (netErr) {
+      if(netErr?.name==='AbortError')throw netErr;
       throw new Error(window.localizeErrorAr(netErr && netErr.message));
     }
     if (res.status === 401) {
@@ -484,6 +485,8 @@
     const previousView = document.getElementById('masterView');
     const masterView = previousView.cloneNode(false);
     delete masterView.dataset.posDirty;
+    masterView.classList.add('enterprise-workspace');
+    masterView.removeAttribute('aria-busy');
     previousView.replaceWith(masterView);
     const isCurrentView = () => activeViewController === viewController && masterView.isConnected;
     const viewFetch = async (url, options = {}) => {
@@ -494,10 +497,36 @@
       return result;
     };
     const runRender = fn => {
+      const status = document.createElement('p');
+      status.className = 'enterprise-load-status';
+      status.setAttribute('role','status');
+      status.textContent = 'جارٍ تحميل الشاشة...';
+      masterView.replaceChildren(status);
+      masterView.setAttribute('aria-busy','true');
       Promise.resolve().then(() => { if (isCurrentView()) return fn(); }).catch(err => {
         if (!isCurrentView() || err.name === 'AbortError') return;
-        masterView.textContent = 'تعذر تحميل الشاشة. أعد فتحها للمحاولة.';
+        // A retry reloads only the screen, never replays a financial mutation.
+        if (masterView.contains(status)) {
+          status.setAttribute('role','alert');
+          status.textContent = 'تعذر تحميل الشاشة. أعد فتحها للمحاولة.';
+          const retry = document.createElement('button');
+          retry.type='button'; retry.className='btn'; retry.textContent='إعادة المحاولة';
+          retry.onclick=()=>{ if(isCurrentView()) selectScreen(item,record); };
+          masterView.append(retry);
+        } else {
+          // Preserve any existing form inputs after a partial render failure.
+          const warning=document.createElement('p');
+          warning.className='enterprise-load-status';
+          warning.setAttribute('role','alert');
+          warning.textContent='لم يكتمل تحميل الشاشة؛ تحقق من المدخلات قبل المتابعة.';
+          masterView.prepend(warning);
+        }
         if (window.showToast) window.showToast(err.message || 'تعذر تحميل الشاشة.', 'error');
+      }).finally(()=>{
+        if(isCurrentView()) {
+          masterView.removeAttribute('aria-busy');
+          if(status.getAttribute('role')==='status')status.remove();
+        }
       });
     };
     const stageView = document.getElementById('moduleStageView');
@@ -594,7 +623,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    runRender(() => window.FinReportsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml }));
+    runRender(() => window.FinReportsUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, isActive:isCurrentView, financialReport:record?.financialReport }));
     return;
   }
   if (window.ApprovalsCenterUI && window.ApprovalsCenterUI.canHandle(item.screen_name)) {
@@ -669,7 +698,13 @@
     const kpiViewToken = {};
     masterView._kpiViewToken = kpiViewToken;
     runRender(() => window.ExecutiveKPIUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml,
-      isActive: () => state.activeScreen === 'ExecutiveKPIs' && masterView._kpiViewToken === kpiViewToken }));
+      isActive: () => isCurrentView() && state.activeScreen === 'ExecutiveKPIs' && masterView._kpiViewToken === kpiViewToken,
+      canNavigate: screen => state.flatNav.some(x=>x.screen_name===screen),
+      openFinancialReport: (screen, financialReport) => {
+        if(!isCurrentView())return false;
+        const target=state.flatNav.find(x=>x.screen_name===screen);
+        return target ? selectScreen(target,{financialReport}) : false;
+      } }));
     return;
   }
     if (item.phase === 2 && window.MasterUI) {
@@ -808,9 +843,12 @@
     confirmText = 'تأكيد',
   } = {}) {
     return new Promise((resolve) => {
-      let bd = document.getElementById('glassPromptBackdrop');
-      if (bd) bd.remove();
-      bd = document.createElement('div');
+      // Reject overlapping legacy requests rather than orphaning a promise.
+      if(document.getElementById('glassPromptBackdrop')||document.getElementById('glassConfirmBackdrop')){resolve(null);return;}
+      const prior=document.activeElement;
+      const bd = document.createElement('div');
+      bd.setAttribute('role','dialog');bd.setAttribute('aria-modal','true');bd.tabIndex=-1;
+      bd.setAttribute('aria-labelledby','gpTitle');
       bd.id = 'glassPromptBackdrop';
       bd.className = 'modal-backdrop open';
       bd.style.zIndex = '1700';
@@ -818,15 +856,15 @@
       bd.innerHTML = `
         <div class="panel modal-box" style="max-width:460px;">
           <div class="section-head" style="margin-bottom:12px;">
-            <h3>${esc(title)}</h3>
-            <button id="gpClose" type="button" class="btn btn-ghost btn-sm">✕</button>
+            <h3 id="gpTitle">${esc(title)}</h3>
+            <button id="gpClose" type="button" class="btn btn-ghost btn-sm" aria-label="إغلاق">✕</button>
           </div>
           <form id="gpForm">
             <div class="field">
               ${label ? `<label for="gpInput">${esc(label)}</label>` : ''}
               <input id="gpInput" class="input" type="${esc(inputType)}" placeholder="${esc(placeholder)}" ${minLength > 0 ? `minlength="${minLength}" required` : ''} autocomplete="off">
             </div>
-            <div id="gpErr" class="alert alert-error"></div>
+            <div id="gpErr" class="alert alert-error" role="alert"></div>
             <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
               <button id="gpCancel" type="button" class="btn">إلغاء</button>
               <button type="submit" class="btn btn-primary">${esc(confirmText)}</button>
@@ -836,13 +874,32 @@
       document.body.appendChild(bd);
       const inp = document.getElementById('gpInput');
       const err = document.getElementById('gpErr');
-      const done = (val) => {
-        document.removeEventListener('keydown', onKey);
+      let settled=false;
+      const top=()=>Array.from(document.querySelectorAll('.modal-backdrop.open,dialog[open],[role="dialog"][aria-modal="true"]'))
+        .filter(el=>el.isConnected&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible')
+        .sort((a,b)=>(Number(getComputedStyle(a).zIndex)||0)-(Number(getComputedStyle(b).zIndex)||0)).at(-1)===bd;
+      const nodes=()=>Array.from(bd.querySelectorAll('button,input,select,textarea,a[href],[tabindex]'))
+        .filter(el=>!el.disabled&&el.tabIndex>=0&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible');
+      const focus=el=>{try{(el||bd).focus({preventScroll:true});}catch(_){}};
+      const done = val => {
+        if(settled)return; settled=true;
+        document.removeEventListener('keydown',onKey,true);
         bd.remove();
+        if(prior?.isConnected&&prior.getClientRects().length)focus(prior);
         resolve(val);
       };
-      const onKey = (ev) => { if (ev.key === 'Escape') done(null); };
-      document.addEventListener('keydown', onKey);
+      const onKey=ev=>{
+        if(!top()||ev.defaultPrevented||ev.isComposing)return;
+        if(ev.key==='Escape'){ev.preventDefault();ev.stopImmediatePropagation();done(null);return;}
+        if(ev.key==='Tab'){
+          const list=nodes(),first=list[0],last=list.at(-1),active=document.activeElement;
+          if(!first||!bd.contains(active)||(ev.shiftKey?active===first:active===last)){
+            ev.preventDefault();ev.stopImmediatePropagation();focus(ev.shiftKey?last:first);
+          }
+        }
+      };
+      document.addEventListener('keydown',onKey,true);
+      focus(bd.querySelector('#gpInput'));
       document.getElementById('gpClose').addEventListener('click', () => done(null));
       document.getElementById('gpCancel').addEventListener('click', () => done(null));
       bd.addEventListener('click', (ev) => { if (ev.target === bd) done(null); });
@@ -856,15 +913,18 @@
         }
         done(v);
       });
-      setTimeout(() => inp.focus(), 40);
+
     });
   };
 
   window.openGlassConfirmModal = function (message, confirmText = 'تأكيد') {
     return new Promise((resolve) => {
-      let bd = document.getElementById('glassConfirmBackdrop');
-      if (bd) bd.remove();
-      bd = document.createElement('div');
+      // Reject overlapping legacy requests rather than orphaning a promise.
+      if(document.getElementById('glassPromptBackdrop')||document.getElementById('glassConfirmBackdrop')){resolve(false);return;}
+      const prior=document.activeElement;
+      const bd = document.createElement('div');
+      bd.setAttribute('role','dialog');bd.setAttribute('aria-modal','true');bd.tabIndex=-1;
+      bd.setAttribute('aria-labelledby','gcTitle');
       bd.id = 'glassConfirmBackdrop';
       bd.className = 'modal-backdrop open';
       bd.style.zIndex = '1750';
@@ -872,8 +932,8 @@
       bd.innerHTML = `
         <div class="panel modal-box" style="max-width:440px;">
           <div class="section-head" style="margin-bottom:12px;">
-            <h3>تأكيد الإجراء</h3>
-            <button id="gcClose" type="button" class="btn btn-ghost btn-sm">✕</button>
+            <h3 id="gcTitle">تأكيد الإجراء</h3>
+            <button id="gcClose" type="button" class="btn btn-ghost btn-sm" aria-label="إغلاق">✕</button>
           </div>
           <p style="color:var(--text-2);margin:0 0 18px;line-height:1.65;white-space:pre-line;overflow-wrap:anywhere;max-height:55vh;overflow:auto;">${esc(message)}</p>
           <div style="display:flex;gap:8px;justify-content:flex-end;">
@@ -882,9 +942,32 @@
           </div>
         </div>`;
       document.body.appendChild(bd);
-      const done = (v) => { document.removeEventListener('keydown', onK); bd.remove(); resolve(v); };
-      const onK = (ev) => { if (ev.key === 'Escape') done(false); };
-      document.addEventListener('keydown', onK);
+      let settled=false;
+      const top=()=>Array.from(document.querySelectorAll('.modal-backdrop.open,dialog[open],[role="dialog"][aria-modal="true"]'))
+        .filter(el=>el.isConnected&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible')
+        .sort((a,b)=>(Number(getComputedStyle(a).zIndex)||0)-(Number(getComputedStyle(b).zIndex)||0)).at(-1)===bd;
+      const nodes=()=>Array.from(bd.querySelectorAll('button,input,select,textarea,a[href],[tabindex]'))
+        .filter(el=>!el.disabled&&el.tabIndex>=0&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible');
+      const focus=el=>{try{(el||bd).focus({preventScroll:true});}catch(_){}};
+      const done = val => {
+        if(settled)return; settled=true;
+        document.removeEventListener('keydown',onKey,true);
+        bd.remove();
+        if(prior?.isConnected&&prior.getClientRects().length)focus(prior);
+        resolve(val);
+      };
+      const onKey=ev=>{
+        if(!top()||ev.defaultPrevented||ev.isComposing)return;
+        if(ev.key==='Escape'){ev.preventDefault();ev.stopImmediatePropagation();done(false);return;}
+        if(ev.key==='Tab'){
+          const list=nodes(),first=list[0],last=list.at(-1),active=document.activeElement;
+          if(!first||!bd.contains(active)||(ev.shiftKey?active===first:active===last)){
+            ev.preventDefault();ev.stopImmediatePropagation();focus(ev.shiftKey?last:first);
+          }
+        }
+      };
+      document.addEventListener('keydown',onKey,true);
+      focus(bd.querySelector('#gcNo'));
       document.getElementById('gcClose').addEventListener('click', () => done(false));
       document.getElementById('gcNo').addEventListener('click', () => done(false));
       document.getElementById('gcYes').addEventListener('click', () => done(true));

@@ -251,15 +251,15 @@
     const h = handlers || {};
     const onKey = (e) => {
       if (e.defaultPrevented || e.repeat || e.isComposing) return;
-      if (root !== document && (!root.getClientRects().length || root.closest('[inert], [aria-hidden="true"]'))) return;
       if (root !== document && !document.body.contains(root)) {
         document.removeEventListener('keydown', onKey);
         return;
       }
+      if (root !== document && (!root.getClientRects().length || root.closest('[inert], [aria-hidden="true"], [aria-busy="true"]'))) return;
       if (root.classList && root.classList.contains('modal-backdrop')) {
         const top = _modalStack[_modalStack.length - 1];
         if (top && top.bd !== root) return;
-        if (document.getElementById('glassConfirmBackdrop') || document.getElementById('wsShortcutsBackdrop')) return;
+        if (document.getElementById('glassConfirmBackdrop') || document.getElementById('glassPromptBackdrop') || document.getElementById('wsShortcutsBackdrop')) return;
       }
       if (e.key === 'F2' && typeof h.onF2 === 'function') {
         e.preventDefault();
@@ -361,7 +361,7 @@
     _escBound = true;
     document.addEventListener('keydown', (e) => {
       if(e.key==='Tab'&&!e.defaultPrevented&&_modalStack.length){
-        if(document.getElementById('glassConfirmBackdrop')||document.getElementById('wsShortcutsBackdrop'))return;
+        if(document.getElementById('glassConfirmBackdrop')||document.getElementById('glassPromptBackdrop')||document.getElementById('wsShortcutsBackdrop'))return;
         const top=_modalStack[_modalStack.length-1];
         if(top?.bd?.isConnected){
           const nodes=focusableDialogNodes(top.bd),first=nodes[0],last=nodes[nodes.length-1],active=document.activeElement;
@@ -373,7 +373,7 @@
       }
       if (e.key === 'Escape' && !e.defaultPrevented && _modalStack.length > 0) {
         // The legacy Glass confirmation and shortcuts overlay own their own Escape.
-        if (document.getElementById('glassConfirmBackdrop') || document.getElementById('wsShortcutsBackdrop')) return;
+        if (document.getElementById('glassConfirmBackdrop') || document.getElementById('glassPromptBackdrop') || document.getElementById('wsShortcutsBackdrop')) return;
         const top = _modalStack[_modalStack.length - 1];
         if (top && typeof top.close === 'function') {
           e.preventDefault();
