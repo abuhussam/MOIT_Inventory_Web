@@ -45,7 +45,7 @@ decision={'source_sha':sha,'run_id':os.environ['GITHUB_RUN_ID'],'verdict':verdic
           'missing_jobs':missing,'unexpected_jobs':unexpected,
           'ci_jobs':results,'main_merge_authorized':False,
           'production_deployment_authorized':False,'pilot_approved':False,'goldmaster_approved':False}
-if os.environ.get('GITHUB_REF')=='refs/heads/feature/v20.0-commercial-reliability':
+if os.environ.get('GITHUB_REF') in ('refs/heads/feature/v20.0-commercial-reliability','refs/heads/feature/v20-sovereign-financial-experience-turbocore'):
     # These CI jobs are partial evidence only. Do not promote any full G gate
     # on their success; external and case-level evidence remains mandatory.
     outstanding={
@@ -59,6 +59,16 @@ if os.environ.get('GITHUB_REF')=='refs/heads/feature/v20.0-commercial-reliabilit
     gates=[{'id':key,'status':'BLOCKED','blockers':[reason],
             'evidence':[],'source_sha':sha} for key,reason in outstanding.items()]
     decision['gates']=gates
+    if os.environ.get('GITHUB_REF')=='refs/heads/feature/v20-sovereign-financial-experience-turbocore':
+        remaining = ['Full source/runtime inventory and baseline evidence','All-screen visual and interaction review',
+            'Complete KPI dictionary, independent scope/drilldown/export parity','Full workspace and PWA lifecycle acceptance',
+            'Native POS hardware and complete commercial journeys','Financial/stock historical reconciliation and SQL040 evidence',
+            'Native SQL2014 actual plans and resource measurements','Complete record ACL, security and recovery checks',
+            'Full E-A01–E-A96 case-level matrix and evidence','Windows/SQL2014/hardware/pilot/package certification']
+        decision['sovereign_gates']=[{'id':f'E{i}','status':'BLOCKED','source_sha':sha,
+            'blockers':[reason],'evidence':[]} for i,reason in enumerate(remaining)]
+        decision['productionReady']=False
+        decision['sovereign_verdict']='IMPLEMENTED_WITH_BLOCKERS'
     decision['package_sha256']=None  # No package-byte artifact is read in this job.
     write('PROGRESS_STATE.json',{'source_sha':sha,'run_id':os.environ['GITHUB_RUN_ID'],
           'verdict':verdict,'ci_jobs':results,'gates':gates,
