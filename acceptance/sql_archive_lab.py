@@ -169,7 +169,27 @@ def run(server):
         require(app.state.schema_ready,"archive SQL schema")
         with app.state.store._connect() as conn:
             verify_engine(conn,database=True)
-        exercise(app,password)
+        # Capture the actual exception hidden by the safe public HTTP 500.
+        # Diagnostics are restricted to this synthetic lab; do not print SQL,
+        # connection strings, parameters, documents, credentials or tokens.
+        import re
+        import traceback
+        from unittest.mock import patch
+        from app import routes_archive
+        original_map = routes_archive._map_archive_err
+        def diagnostic(exc):
+            result = original_map(exc)
+            if result.status_code == 500:
+                frames = [(Path(x.filename).name, x.name, x.lineno)
+                          for x in traceback.extract_tb(exc.__traceback__)]
+                state = str(exc.args[0]) if isinstance(exc, pyodbc.Error) and exc.args else ""
+                state = state if re.fullmatch(r"[0-9A-Z]{5}", state) else None
+                codes = re.findall(r"\((-?\d{1,10})\)", str(exc)) if isinstance(exc, pyodbc.Error) else []
+                print("ARCHIVE_LAB_INTERNAL_ERROR", dict(error_type=type(exc).__name__,
+                      sqlstate=state, native_codes=codes, frames=frames), flush=True)
+            return result
+        with patch.object(routes_archive, "_map_archive_err", diagnostic):
+            exercise(app,password)
 
 
 if __name__=="__main__":
