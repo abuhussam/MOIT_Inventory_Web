@@ -52,6 +52,9 @@ for _ in range(60):
 else:
     raise RuntimeError('SQL readiness timeout')
 PY
+# Fail early on the focused archive ACL regression; retain the later independent
+# archive run after the financial workload to detect state-dependent failures.
+python acceptance/sql_archive_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/archive-preflight.log
 (cd "$package_root" && python acceptance/sql_lab.py --server tcp:127.0.0.1,14333) 2>&1 | tee sql-evidence/install-upgrade-restore.log
 python acceptance/sql_financial_lab.py --server tcp:127.0.0.1,14333 --evidence sql-evidence/v191-mixed-restore.json 2>&1 | tee sql-evidence/financial.log
 
