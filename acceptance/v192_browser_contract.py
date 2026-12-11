@@ -365,5 +365,97 @@ with sync_playwright() as p:
         assert 'غير متاح' in page.locator('#kpiReorderResult').inner_text()
         assert '0.0000' in page.locator('#kpiReorderResult').inner_text()
         results.append({'browser':name,'case':'G3/E-A47/E-A67 actual valuation confirmation, unknown-response replay and missing-vs-zero history','status':'PASS'})
+        # G4/E3 legacy modal is the actual app.js implementation.
+        page.reload()
+        page.set_content('<button id="launcher">Launch</button>')
+        page.add_script_tag(content=excerpt(source('app.js'), '  window.openGlassPromptModal = function', '  window.validateDateRangeUI'))
+        page.locator('#launcher').focus()
+        page.evaluate("""() => {
+          window.modalResults=[];
+          openGlassConfirmModal('تأكيد مختبري').then(x=>modalResults.push(['first',x]));
+          openGlassConfirmModal('طلب متداخل').then(x=>modalResults.push(['second',x]));
+        }""")
+        page.wait_for_function("modalResults.length===1")
+        assert page.evaluate("modalResults") == [['second', False]]
+        assert page.get_by_role('dialog',name='تأكيد الإجراء').count()==1
+        assert page.locator('#gcNo').evaluate("e=>document.activeElement===e")
+        page.locator('#gcYes').focus()
+        page.keyboard.press('Tab')
+        assert page.locator('#gcClose').evaluate("e=>document.activeElement===e")
+        page.keyboard.press('Shift+Tab')
+        assert page.locator('#gcYes').evaluate("e=>document.activeElement===e")
+        page.keyboard.press('Escape')
+        page.wait_for_function("modalResults.length===2")
+        assert page.evaluate("modalResults[1]") == ['first',False]
+        assert page.locator('#launcher').evaluate("e=>document.activeElement===e")
+        page.evaluate("openGlassPromptModal({title:'مرجع',label:'مرجع الدليل'}).then(x=>modalResults.push(['prompt',x]));void 0")
+        assert page.get_by_role('dialog',name='مرجع').count()==1
+        assert page.locator('#gpInput').evaluate("e=>document.activeElement===e")
+        page.keyboard.press('Escape')
+        page.wait_for_function("modalResults.length===3")
+        assert page.evaluate("modalResults[2]") == ['prompt',None]
+        assert page.locator('#launcher').evaluate("e=>document.activeElement===e")
+        results.append({'browser':name,'case':'G4/E-A10/E-A14 legacy dialog overlap, keyboard trap, safe cancel and focus return','status':'PASS'})
+
+        # Actual FinancialStatements renderer: synthetic source, controlled races.
+        page.reload()
+        page.set_content('<main id="masterView" class="enterprise-workspace" dir="rtl"></main>')
+        page.add_style_tag(path=str(ROOT/'static/css/theme.css'))
+        page.add_script_tag(content=source('fin-reports.js'))
+        page.evaluate("""async () => {
+          window.calls=[];window.pending=[];window.printed=[];window.failNext=false;
+          window.showToast=()=>{};
+          window.ErpPrintPro={printFinancialReport:opts=>window.printed.push(opts)};
+          const income={total_revenue:55,total_cogs:22,gross_profit:33,net_income:30,
+            revenues:[{account_code:'401',account_name:'Revenue',amount_base:55}],
+            cogs:[{account_code:'501',account_name:'Cost',amount_base:22}],expenses:[]};
+          const balance={is_balanced:true,total_assets:55,total_liabilities:25,total_equity:30,total_liabilities_and_equity:55,
+            assets:[{account_code:'101',account_name:'Cash',amount_base:55}],
+            liabilities:[{account_code:'201',account_name:'Debt',amount_base:25}],
+            equity:[{account_code:'301',account_name:'Capital',amount_base:30}]};
+          const fixture=async url=>{
+            calls.push(url);
+            if(url==='/api/accounting/branches')return {items:[{branch_id:7,branch_name:'فرع مختبر'}]};
+            if(url==='/api/accounting/cost-centers')return {items:[]};
+            if(window.failNext){window.failNext=false;throw Error('fixture failure');}
+            if(url.includes('/income-statement?'))return income;
+            if(url.includes('/balance-sheet?'))return new Promise(resolve=>pending.push(()=>resolve(balance)));
+            if(url.includes('/trial-balance?'))return new Promise(resolve=>pending.push(()=>resolve({is_balanced:true,rows:[],totals:{opening_debit:0,opening_credit:0,period_debit:0,period_credit:0,closing_debit:0,closing_credit:0}})));
+            if(url.includes('/aging?'))return {rows:[],totals:{current:0,d1_30:0,d31_60:null,d61_90:2,d90_plus:0,total:2}};
+            throw Error('unexpected fixture URL');
+          };
+          window.fixtureCtx={apiFetch:fixture,escapeHtml:String,isActive:()=>true};
+          await FinReportsUI.render({screen_name:'FinancialStatements',can_print:true},document.querySelector('#masterView'),
+            {...fixtureCtx,financialReport:{tab:'income_statement',dateFrom:'2026-01-01',dateTo:'2026-12-31',branchId:'7'}});
+        }""")
+        assert page.locator('#fsTabIs').get_attribute('aria-pressed')=='true'
+        assert page.locator('#fsBr').input_value()=='7'
+        assert page.locator('#fsTo').input_value()=='2026-12-31'
+        assert 'branch_id=7' in page.evaluate('calls.at(-1)')
+        page.locator('#fsTabTb').click()
+        page.locator('#fsTabBs').click()
+        page.wait_for_function('pending.length===2')
+        assert page.locator('#fsPrintBtn').is_disabled()
+        page.evaluate('pending[1]()')
+        page.wait_for_function("document.querySelector('#fsTabBs').getAttribute('aria-pressed')==='true'")
+        page.evaluate('pending[0]()')
+        assert page.locator('#fsTabBs').get_attribute('aria-pressed')=='true'
+        page.locator('#fsPrintBtn').click()
+        assert page.evaluate("printed.length")==1
+        printed=page.evaluate("printed[0]")
+        assert {'101','201','301'}.issubset({r[1] for r in printed['rows']})
+        assert all(len(r)==4 for r in printed['rows'])
+        assert 'فرع مختبر' in printed['docDate']
+        page.evaluate('window.failNext=true')
+        page.locator('#fsRunBtn').click()
+        page.wait_for_function("document.querySelector('[data-fin-status]').textContent.includes('لا توجد نتيجة مؤكدة')")
+        assert page.locator('#fsPrintBtn').count()==0
+        assert page.locator('#fsExpBtn').count()==0
+        page.evaluate("""async()=>{await FinReportsUI.render({screen_name:'AgingReports',can_print:true},document.querySelector('#masterView'),{...fixtureCtx,financialReport:{partyType:'SUPPLIERS',asOf:'2026-12-12'}})}""")
+        assert page.locator('#agTabSup').get_attribute('aria-pressed')=='true'
+        assert page.locator('#agAsOf').input_value()=='2026-12-12'
+        assert 'party_type=SUPPLIERS' in page.evaluate('calls.at(-1)')
+        assert 'غير متوفر' in page.locator('.kpi-grid').inner_text()
+        results.append({'browser':name,'case':'E2/E3 drill-down filters, superseded response, complete balance print, failure hides export, missing aging','status':'PASS'})
         browser.close()
 print(json.dumps(results, ensure_ascii=False, indent=2))

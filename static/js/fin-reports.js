@@ -230,7 +230,7 @@
       if (window.ErpFxPro) window.ErpFxPro.enhanceCards(container);
       function readFilters(nextTab=tab){
         if(!isActive())return;
-        const from=container.querySelector('#fsFrom')?.value||selection.dateFrom;
+        const from=container.querySelector('#fsFrom')?.value??selection.dateFrom;
         const to=container.querySelector('#fsTo').value;
         if(!validDate(to)||(nextTab!=='balance_sheet'&&(!validDate(from)||from>to))){
           toast('حدد فترة مالية صحيحة.','error');return;
@@ -339,7 +339,8 @@
           <div class="kpi-grid" style="margin-bottom:16px;">
             <div class="panel kpi-card" style="--kpi-accent:var(--emerald);"><div class="kpi-label">جاري (غير متأخر)</div><div class="kpi-value mono">${fmtNum(t.current)}</div></div>
             <div class="panel kpi-card" style="--kpi-accent:var(--primary);"><div class="kpi-label">متأخر 1 – 30 يوم</div><div class="kpi-value mono">${fmtNum(t.d1_30)}</div></div>
-            <div class="panel kpi-card" style="--kpi-accent:var(--amber);"><div class="kpi-label">متأخر 31 – 90 يوم</div><div class="kpi-value mono">${fmtNum(t.d31_60==null||t.d61_90==null?null:Number(t.d31_60)+Number(t.d61_90))}</div></div>
+            <div class="panel kpi-card" style="--kpi-accent:var(--amber);"><div class="kpi-label">متأخر 31 – 60 يوم</div><div class="kpi-value mono">${fmtNum(t.d31_60)}</div></div>
+            <div class="panel kpi-card" style="--kpi-accent:var(--amber);"><div class="kpi-label">متأخر 61 – 90 يوم</div><div class="kpi-value mono">${fmtNum(t.d61_90)}</div></div>
             <div class="panel kpi-card" style="--kpi-accent:var(--rose);"><div class="kpi-label">متأخر أكثر من 90 يوم</div><div class="kpi-value mono">${fmtNum(t.d90_plus)}</div></div>
           </div>
 
