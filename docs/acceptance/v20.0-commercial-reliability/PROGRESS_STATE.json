@@ -3,19 +3,18 @@
   "branch": "feature/v20.0-commercial-reliability",
   "pr": 4,
   "main_reference": "6a4a1b3189987664c64091972b532a63bf708958",
-  "checkpoint_code_sha": "588c5032dd2e6eec951322257ea2ac3fd97e321d",
+  "checkpoint_code_sha": "286b9921eacb0499b1a31fd00d4deb79a2e0a48d",
   "head_resolution": "This file is a documentation-only checkpoint; resolve current HEAD and exact-SHA CI at resumption. Do not treat checkpoint_code_sha as the SHA of the commit containing this file.",
   "last_observed_regression": {
-    "source_sha": "f19a2e9ab8b8d3bbf29c20dd7abb64c2dfcac7a9",
-    "run_id": 48886903585,
-    "job_id": 150342996584,
+    "source_sha": "3fec737d1dd03cb8fdad9380e717e14bfef08ad4",
+    "run_id": 48887691457,
+    "job_id": 150345743019,
     "executed": 448,
     "passed": 447,
     "errors": 0,
     "failures": 0,
     "skipped": 1,
-    "skipped_reason": "Native Windows SQL Server 2014 Express required",
-    "scope": "Earlier SHA; not final candidate certification"
+    "scope": "previous SHA; full CI failed archive 500"
   },
   "changes": [
     {
@@ -41,6 +40,30 @@
       "scope": "G6",
       "status": "CI_PENDING",
       "description": "Fail-closed CI dependency evidence, exact SHA, all G0-G6 blockers explicit; no auto approval"
+    },
+    {
+      "sha": "826987f1f736a0127f9d5e0d9196dbb5b8aa77c1",
+      "scope": "G4/E7",
+      "status": "REPRODUCED",
+      "description": "Sanitized lab exception diagnostics"
+    },
+    {
+      "sha": "a2ca468f4177615dd30fc43ab91f295ef76ae856",
+      "scope": "G4/E7",
+      "status": "REPRODUCED",
+      "description": "Early independent archive run; 42S02/208 at archive_store.py count query in run 48889801126 job 150353058976"
+    },
+    {
+      "sha": "4836c0581ebbb4659eb00909d3ac35f15db224ac",
+      "scope": "G4/E7",
+      "status": "CI_PENDING",
+      "description": "Eliminate session temporary table dependency; SQL2014-compatible XML bound parameter and CTE retain ACL and server-side paging"
+    },
+    {
+      "sha": "286b9921eacb0499b1a31fd00d4deb79a2e0a48d",
+      "scope": "G4/E7",
+      "status": "CI_PENDING",
+      "description": "Repeated authorized page identity and count parity, clamped/empty results after soft delete, safe diagnostics"
     }
   ],
   "gates": [
@@ -81,15 +104,14 @@
     }
   ],
   "next_actions": [
-    "Read latest exact-HEAD Actions; resolve failures before proceeding.",
-    "Verify SQL040 test logs and artifact; do not assert PASS from test code.",
-    "Complete G4-A through F; preserve financial policies and experimental flags.",
-    "Run isolated native Windows/SQL2014 lab on exact candidate; no production data.",
-    "Continue G5/G6 and record case-level evidence."
+    "Review CI 48890202580 and exact current HEAD; archive fix must pass both isolated runs before acceptance.",
+    "Verify SQL040 populated restore; earlier SQL pipeline stopped before it.",
+    "New Sovereign E0-E9 branch must descend from latest verified PR #4 head, retain all previous G gates, and not merge main.",
+    "Complete G4 runtime critical controls and G5/G6 acceptance; native Windows SQL2014/physical devices remain open."
   ],
   "candidate_zip": null,
   "package_sha256": null,
-  "verdict": "NOT_YET_CERTIFIED",
+  "verdict": "IMPLEMENTED_WITH_BLOCKERS",
   "main_merge_authorized": false,
   "production_deployment_authorized": false,
   "goldmaster_approved": false
