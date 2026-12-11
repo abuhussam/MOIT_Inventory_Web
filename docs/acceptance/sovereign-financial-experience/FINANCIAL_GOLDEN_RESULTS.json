@@ -1,9 +1,19 @@
 {
   "source_sha": "8319e0fcabe24ecfe76ecf2cdad8263fc21cbc1f",
-  "status": "NOT_RUN_ON_EXACT_HEAD",
+  "status": "PASS_SCOPED_PRIOR_SHA",
+  "run_id": 48891520092,
+  "job_id": 150359011749,
   "tests": [
-    "tests/test_v20_sovereign_kpi.py: large representable aggregate + 0.0001 ticks; reject unrepresentable; workbook undefined margin"
+    "test_report_sum_preserves_four_decimal_ticks_at_large_representable_total",
+    "test_unrepresentable_legacy_aggregate_fails_instead_of_silent_rounding",
+    "test_undefined_margin_export_is_not_zero_percentage"
   ],
-  "scope": "Unit fixture of executive aggregation only; does not certify upstream financial services or complete GL",
-  "results": null
+  "results": {
+    "passed": 3,
+    "failed": 0,
+    "regression_total": 451,
+    "regression_passed": 450,
+    "regression_skipped": 1
+  },
+  "scope": "Independent executive aggregation and actual openpyxl workbook only; no full financial or native certification"
 }

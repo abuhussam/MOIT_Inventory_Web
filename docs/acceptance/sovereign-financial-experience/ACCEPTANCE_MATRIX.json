@@ -1,6 +1,6 @@
 {
   "source_sha": "8319e0fcabe24ecfe76ecf2cdad8263fc21cbc1f",
-  "scope": "All 96 original E-A criteria retained; no PASS from implementation alone",
+  "scope": "All 96 original E-A criteria retained; no PASS from implementation alone. Scoped prior-SHA passes are recorded separately and do not promote whole criteria.",
   "counts": {
     "total": 96,
     "verified_pass": 0,
@@ -202,7 +202,12 @@
       "implementation_evidence": [
         "Signed SVG plus accessible data table in actual JS; browser test pending"
       ],
-      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence.",
+      "scoped_evidence": {
+        "status": "PASS_SCOPED_PRIOR_SHA",
+        "scope": "Actual Chromium/Firefox DOM synthetic signed/missing/zero chart",
+        "evidence": "48891520092 browser contract step success on 8319e0f"
+      }
     },
     {
       "id": "E-A23",
@@ -220,7 +225,12 @@
       "implementation_evidence": [
         "Confirmed filter scope export and original permission guards; actual report parity and drilldown pending"
       ],
-      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence.",
+      "scoped_evidence": {
+        "status": "PASS_SCOPED_PRIOR_SHA",
+        "scope": "Synthetic export uses last confirmed filters after failure",
+        "evidence": "48891520092 browser contract step success; actual complete report parity remains open"
+      }
     },
     {
       "id": "E-A25",
@@ -245,7 +255,12 @@
       "implementation_evidence": [
         "Failed refresh keeps last confirmed data; browser fixture pending; independent block API not implemented"
       ],
-      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence.",
+      "scoped_evidence": {
+        "status": "PASS_SCOPED_PRIOR_SHA",
+        "scope": "Synthetic failed KPI refresh retains values",
+        "evidence": "48891520092 browser contract step success"
+      }
     },
     {
       "id": "E-A28",
@@ -414,7 +429,12 @@
       "implementation_evidence": [
         "tests/test_v20_sovereign_kpi.py, Decimal tick at large magnitude and unrepresentable legacy refusal"
       ],
-      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence.",
+      "scoped_evidence": {
+        "status": "PASS_SCOPED_PRIOR_SHA",
+        "scope": "Three independent executive Decimal/workbook unit cases",
+        "evidence": "48891520092 regression 450 PASS / 1 native skip"
+      }
     },
     {
       "id": "E-A51",
@@ -537,7 +557,12 @@
       "implementation_evidence": [
         "SQL040 opt-in preserved; G3 populated restore fixture and real DOM synthetic capture test"
       ],
-      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence.",
+      "scoped_evidence": {
+        "status": "PASS_SCOPED_PRIOR_SHA",
+        "scope": "SQL040 actual populated recovery on PR4 and synthetic UI confirmation",
+        "evidence": "48890272649 SQL + 48891520092 browser contract step"
+      }
     },
     {
       "id": "E-A68",
@@ -571,7 +596,12 @@
       "implementation_evidence": [
         "Previous regression 448/447/1; archive error 42S02/208 reproduced; current correction CI pending"
       ],
-      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence.",
+      "scoped_evidence": {
+        "status": "PASS_SCOPED_PRIOR_SHA",
+        "scope": "Archive SQL correction and repeated ACL reads",
+        "evidence": "48890272649; native Engine12/driver still open"
+      }
     },
     {
       "id": "E-A72",
@@ -697,7 +727,12 @@
       "implementation_evidence": [
         "acceptance/sql_business_lab.py populated SQL040 restoration fixture, CI pending"
       ],
-      "reason": "Required real target or populated recovery evidence not yet established; do not promote proxy tests."
+      "reason": "Required real target or populated recovery evidence not yet established; do not promote proxy tests.",
+      "scoped_evidence": {
+        "status": "PASS_SCOPED_PRIOR_SHA",
+        "scope": "Actual populated SQL040 backup/restore; 31 tables and zero CHECKDB errors",
+        "evidence": "48890272649 SQL job 150354677677"
+      }
     },
     {
       "id": "E-A88",

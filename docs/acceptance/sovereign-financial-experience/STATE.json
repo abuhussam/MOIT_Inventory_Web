@@ -7,7 +7,7 @@
   "checkpoint_code_sha": "8319e0fcabe24ecfe76ecf2cdad8263fc21cbc1f",
   "head_sha": null,
   "head_resolution": "Resolve PR #5 HEAD at each resumption; this documentation commit follows checkpoint_code_sha and cannot contain its own hash. Do not use old SHA as current.",
-  "tested_sha": null,
+  "tested_sha": "512ccec4ec14bd7408acd4c436153c32473f3aea",
   "artifact_sha256": null,
   "ci_runs": [
     {
@@ -28,6 +28,43 @@
       "run_id": 48891520092,
       "status": "in_progress_at_observation",
       "url": "https://github.com/abuhussam/MOIT_Inventory_Web/actions/runs/48891520092"
+    },
+    {
+      "run_id": 48890272649,
+      "sha": "512ccec4ec14bd7408acd4c436153c32473f3aea",
+      "status": "6/6 PASS",
+      "scope": "SQL2022 Developer compatibility 120; exact PR #4 checkpoint, not native SQL2014 or final Sovereign SHA"
+    },
+    {
+      "run_id": 48890154789,
+      "sha": "4836c0581ebbb4659eb00909d3ac35f15db224ac",
+      "status": "6/6 PASS"
+    },
+    {
+      "run_id": 48890202580,
+      "sha": "286b9921eacb0499b1a31fd00d4deb79a2e0a48d",
+      "status": "6/6 PASS"
+    },
+    {
+      "source_sha": "8319e0fcabe24ecfe76ecf2cdad8263fc21cbc1f",
+      "run_id": 48891520092,
+      "regression_job_id": 150359011749,
+      "executed": 451,
+      "passed": 450,
+      "failed": 0,
+      "skipped": 1,
+      "skip_reason": "native Windows/SQL2014",
+      "browser_job_id": 150359011498,
+      "browser_contract_step": "success",
+      "browser_visual_reference_step": "success",
+      "browser_full_job": "in_progress at observation",
+      "sql_full_job": "in_progress at observation",
+      "release_evidence": "pending"
+    },
+    {
+      "run_id": 48892027414,
+      "sha": "1b7480670032d8789a4dca8f741a2f91ff38192f",
+      "status": "in_progress at observation"
     }
   ],
   "prior_gates": "G0–G6 remain OPEN; see docs/acceptance/v20.0-commercial-reliability/PROGRESS_STATE.json",
@@ -213,15 +250,316 @@
     }
   ],
   "blockers": [
-    "Exact archive root object name masked; SQLSTATE 42S02/208 count query confirmed; correction validation pending",
-    "Complete SQL040 populated restore, then full G4 scope/record ACL and G5/G6 closure",
+    "Archive correction and SQL040 populated restore passed three prior SQL2022 CI cycles; native SQL2014 and full exact Sovereign final-SHA evidence remain required.",
+    "Underlying error is confirmed 42S02/208 at count query; original raw object name unavailable. Removing temp table dependency validated by three successful runs.",
+    "Finish G4 runtime critical actions/record ACL, G5/G6 and E1–E9; actual UI contract step succeeded, visual manual review and full CI still open.",
     "All-screen UX, PWA, commercial and native target evidence",
     "Container has no GitHub DNS, native Windows SQL2014 or hardware; no full local clone/test",
     "No historical customer data or 7–14 day pilot"
   ],
-  "next_action": "Open PR #5, verify exact HEAD and all CI jobs. First address any SQL archive or SQL040 failure; then confirm new browser KPI/Decimal tests and inspect screenshots. Close G4 and E1–E3 before expanding other scopes.",
+  "next_action": "Resolve latest PR #5 HEAD and exact CI. Do not reopen archive or SQL040 populated restore unless regression appears; retain native SQL2014 and scope limitations. Verify full browser, SQL and release jobs; inspect Sovereign screenshots; complete all-screen G4/E1/E3, KPI dictionary/drilldowns and remaining E gates.",
   "productionReady": false,
   "main_merge_authorized": false,
   "production_deployment_authorized": false,
-  "verdict": "IMPLEMENTED_WITH_BLOCKERS"
+  "verdict": "IMPLEMENTED_WITH_BLOCKERS",
+  "observed_head_before_evidence_commit": "1b7480670032d8789a4dca8f741a2f91ff38192f",
+  "tested_sha_scope": "Latest full six-job passing checkpoint PR #4; Sovereign exact final HEAD not certified",
+  "verified_checkpoint_evidence": {
+    "prior_archive_and_restore": {
+      "source_sha": "512ccec4ec14bd7408acd4c436153c32473f3aea",
+      "run_id": 48890272649,
+      "sql_job_id": 150354677677,
+      "ci_jobs": "6/6 PASS",
+      "archive_repeated_acl_passes": 2,
+      "restore_runs": [
+        {
+          "status": "PASS",
+          "backup_seconds": 0.13,
+          "restore_seconds": 3.353,
+          "backup_bytes": 22138880,
+          "backup_sha256": "68b87bd250842c7183eff5f59fac993dc5f953d74def87ac6cee9a67c04d1f6a",
+          "table_digests": {
+            "InventoryValuationSnapshots": {
+              "rows": 3,
+              "sha256": "0f033070de9b97164c8a48c962785d3428fc459bf5d0c1671e097564f642c055"
+            },
+            "InventoryValuationItems": {
+              "rows": 12,
+              "sha256": "ab422363f176a329c0bbe18f140e6ca9037db632e525bb1d7d5e7d33d514ac4b"
+            },
+            "InventoryValuationStores": {
+              "rows": 18,
+              "sha256": "3feba78b2c2a64a5297ac703b7624dd28a30826dd75fd851e81cbea80d115869"
+            },
+            "InventoryReorderRules": {
+              "rows": 2,
+              "sha256": "ceb848479b2784189957fa63d4721e1f0ae55b147863554d1b0fd90fd8388363"
+            },
+            "InventoryLotCounts": {
+              "rows": 4,
+              "sha256": "724773a1580768fa1b43cc421bf28d3bb94ea1947bc46095abafc705ebb3ba24"
+            },
+            "InventoryLotCountLines": {
+              "rows": 10,
+              "sha256": "261154ff1464a80e3952b1d3c35edd0b19fcb24953551f08006f6ddafb1bc1e5"
+            },
+            "InventoryLotScopes": {
+              "rows": 3,
+              "sha256": "0f40e50c78e1ce6548173df306334fade1f8166b75da9382cbacf616a9ce829d"
+            },
+            "InventoryLiveLots": {
+              "rows": 5,
+              "sha256": "8f7dae01435c2782d87b2b4a46a8473c3a1626bc5e2b82acd251fec20b8f1565"
+            },
+            "InventoryLotBalances": {
+              "rows": 7,
+              "sha256": "74768de379b6073db21c39b7d7a1e3d05cdaf0e24b54cfa4d5408d92ebd3b25b"
+            },
+            "InventoryLotMovements": {
+              "rows": 13,
+              "sha256": "aa1aad15df1bf6708b97a2f33403959edf1588c51313533823029278bc7609a1"
+            },
+            "InventoryLotCancellations": {
+              "rows": 5,
+              "sha256": "604ebec831c78da6e0f5c799493119d92ec9036cc10d1493d5dfe8ccb6619291"
+            },
+            "InventoryLotReclassifications": {
+              "rows": 4,
+              "sha256": "70f0fd0a80cb328bea1ce82282abd377a4fcc3f5d60e39c927c9f5fbfd5a905d"
+            },
+            "AnnualInventorySessions": {
+              "rows": 2,
+              "sha256": "20eba0532c14f8949da6ec7dd0c093982518314cbfd17273eb4acb3b1445b861"
+            },
+            "AnnualInventoryLines": {
+              "rows": 5,
+              "sha256": "6a3d8eedee4e90983e04772b41ffbcb0409107849c61b58315dc840a87d529a3"
+            },
+            "AnnualInventoryAudit": {
+              "rows": 10,
+              "sha256": "63be5869492aceda9544d6f521cf4c50bcb3e98b7722b11d042e69f8bc54d19a"
+            },
+            "StockBalances": {
+              "rows": 7,
+              "sha256": "51cdd165adc3144a29d0753ecc5e590086132e670e0923a7a88aeab25fe0afaf"
+            },
+            "Transactions": {
+              "rows": 42,
+              "sha256": "ff253948a4e52804a2561160d96d0e57c467f1d86df4dcd4c7feaa3fdf7f157a"
+            },
+            "TransactionLines": {
+              "rows": 240,
+              "sha256": "439c266c741d949985a0058066822566d3e0081336935e63eeb04d2afbe731a9"
+            },
+            "SalesInvoices": {
+              "rows": 14,
+              "sha256": "471f66db4a0317667451138a57df42f04bd9e97214f02e48df741114948936a3"
+            },
+            "SalesInvoiceLines": {
+              "rows": 113,
+              "sha256": "809cb2521d4d31a4e72aabba64815b6835b03aedeada9ae458d7649577d9020b"
+            },
+            "PurchaseInvoices": {
+              "rows": 8,
+              "sha256": "80184e0e806a1de599bcad66cb50c48fb6b31a7a2ea8f406baa06dc1193cad28"
+            },
+            "PurchaseInvoiceLines": {
+              "rows": 107,
+              "sha256": "8aa6cfe4a120849040462cc20b1af3bd4748daba686942b51af33fd2206f1c64"
+            },
+            "SalesReturns": {
+              "rows": 6,
+              "sha256": "ebe911f26515d98a16abaad3720c591895d4543e19f4a88ea1c5b5bc4ad6cb08"
+            },
+            "SalesReturnLines": {
+              "rows": 6,
+              "sha256": "83654e1b75998231f34eda434b4c6c58e3b620ea08e040bf26de25496224236f"
+            },
+            "PurchaseReturns": {
+              "rows": 2,
+              "sha256": "63132f05c14404671f37ea30ef2bd08ef7d532a5edce4c8491279b940a0c9236"
+            },
+            "PurchaseReturnLines": {
+              "rows": 2,
+              "sha256": "99d581fcfb03c8c9685090f21b3c3b36217fb42e63efdc12c423143d3ed31b86"
+            },
+            "JournalHeaders": {
+              "rows": 62,
+              "sha256": "fc99c206c18f9a164bca7d3562e58e82312f8bc8e0b539972aa26d7d14d24730"
+            },
+            "JournalLines": {
+              "rows": 206,
+              "sha256": "7490eb660bc77304bedc5317e5db5459e1bcc631bd54a64e60c4bf1ffbd1ed93"
+            },
+            "ItemCosts": {
+              "rows": 5,
+              "sha256": "15a10bd9eac48c23e80ab8ed294550383b12d5f657fc8b231e5616df3d4030ec"
+            },
+            "PostingRequests": {
+              "rows": 40,
+              "sha256": "dc3c4c48fb312032d45dc2a5577374d1217500a9755d6b486573d648ef375444"
+            },
+            "SchemaMigrations": {
+              "rows": 35,
+              "sha256": "e52cd0e4b09befcb97c73d7196b8f04fa5599685e2aa8f213c1acb1a52d18bfc"
+            }
+          },
+          "checkdb_errors": 0,
+          "scope": "isolated synthetic SQL lab only; prospective company WAC allocation"
+        },
+        {
+          "status": "PASS",
+          "backup_seconds": 0.127,
+          "restore_seconds": 3.362,
+          "backup_bytes": 22138880,
+          "backup_sha256": "bbb6d2d13e649b0e04f89dfcdc07db6167c9de449cd3a27c0e377f6ac32de124",
+          "table_digests": {
+            "InventoryValuationSnapshots": {
+              "rows": 3,
+              "sha256": "87fce077fadfa7ae5af4bd48813b1d7a9afc8dd9f5d99e163e5aada50b5f68b6"
+            },
+            "InventoryValuationItems": {
+              "rows": 12,
+              "sha256": "ab422363f176a329c0bbe18f140e6ca9037db632e525bb1d7d5e7d33d514ac4b"
+            },
+            "InventoryValuationStores": {
+              "rows": 18,
+              "sha256": "3feba78b2c2a64a5297ac703b7624dd28a30826dd75fd851e81cbea80d115869"
+            },
+            "InventoryReorderRules": {
+              "rows": 2,
+              "sha256": "5bb1b097485d661661eb6ae1ba8b3265132aa91bfe9a39948b61bb537508cfa2"
+            },
+            "InventoryLotCounts": {
+              "rows": 4,
+              "sha256": "47841ace466ec79be3564fb711002305786230151599f1fe2bc98365e2c20a35"
+            },
+            "InventoryLotCountLines": {
+              "rows": 10,
+              "sha256": "261154ff1464a80e3952b1d3c35edd0b19fcb24953551f08006f6ddafb1bc1e5"
+            },
+            "InventoryLotScopes": {
+              "rows": 3,
+              "sha256": "a8a4717169c9c07044e5077b2c171d5a6bcf5be5867137edd8bc8038401eab1a"
+            },
+            "InventoryLiveLots": {
+              "rows": 5,
+              "sha256": "8f7dae01435c2782d87b2b4a46a8473c3a1626bc5e2b82acd251fec20b8f1565"
+            },
+            "InventoryLotBalances": {
+              "rows": 7,
+              "sha256": "74768de379b6073db21c39b7d7a1e3d05cdaf0e24b54cfa4d5408d92ebd3b25b"
+            },
+            "InventoryLotMovements": {
+              "rows": 13,
+              "sha256": "aa1aad15df1bf6708b97a2f33403959edf1588c51313533823029278bc7609a1"
+            },
+            "InventoryLotCancellations": {
+              "rows": 5,
+              "sha256": "18812ecf0287bc6caa7c1c763da788f0d1aab7bed6d0035e45ef60a11d119cd7"
+            },
+            "InventoryLotReclassifications": {
+              "rows": 4,
+              "sha256": "f648c43ac93da2e986f26f502e38bb7c3c5f76c041b26fdff6cf4c5f2842017b"
+            },
+            "AnnualInventorySessions": {
+              "rows": 2,
+              "sha256": "39ea31f63cf75887ef03933071d7a56c4350215bd74151ed1506140c92d19ae7"
+            },
+            "AnnualInventoryLines": {
+              "rows": 5,
+              "sha256": "e1dd50a623891aafad5aca9b3de6fc7d09c2c0feacb556fb6b7310814ea2e2b8"
+            },
+            "AnnualInventoryAudit": {
+              "rows": 10,
+              "sha256": "54fdc93d13db84aef30f48c5fb168f6e21a63a94930cb851e86bd50eb6e7870c"
+            },
+            "StockBalances": {
+              "rows": 7,
+              "sha256": "51cdd165adc3144a29d0753ecc5e590086132e670e0923a7a88aeab25fe0afaf"
+            },
+            "Transactions": {
+              "rows": 42,
+              "sha256": "0f0c807711339c7e8c4db5c9b704d31f9314bb2b89f47f3561aee7f5db63f20d"
+            },
+            "TransactionLines": {
+              "rows": 240,
+              "sha256": "439c266c741d949985a0058066822566d3e0081336935e63eeb04d2afbe731a9"
+            },
+            "SalesInvoices": {
+              "rows": 14,
+              "sha256": "2992efc4041d4ff46680f1c52d56b5449ab917144e391a7aaa51a8de75a5a648"
+            },
+            "SalesInvoiceLines": {
+              "rows": 113,
+              "sha256": "809cb2521d4d31a4e72aabba64815b6835b03aedeada9ae458d7649577d9020b"
+            },
+            "PurchaseInvoices": {
+              "rows": 8,
+              "sha256": "bd7d964c2392450b652db295d0712fb0cf67a73ff76e0e9de398093e527ee715"
+            },
+            "PurchaseInvoiceLines": {
+              "rows": 107,
+              "sha256": "8aa6cfe4a120849040462cc20b1af3bd4748daba686942b51af33fd2206f1c64"
+            },
+            "SalesReturns": {
+              "rows": 6,
+              "sha256": "61704b924635d72e1778d77c2826079785f6f329ef519fb687f8f75d84e4b6d0"
+            },
+            "SalesReturnLines": {
+              "rows": 6,
+              "sha256": "83654e1b75998231f34eda434b4c6c58e3b620ea08e040bf26de25496224236f"
+            },
+            "PurchaseReturns": {
+              "rows": 2,
+              "sha256": "75f2a767c1026ee684c0caeb0092ed17692f9e621678203b245ba7ebb2e074c6"
+            },
+            "PurchaseReturnLines": {
+              "rows": 2,
+              "sha256": "99d581fcfb03c8c9685090f21b3c3b36217fb42e63efdc12c423143d3ed31b86"
+            },
+            "JournalHeaders": {
+              "rows": 62,
+              "sha256": "9381aa66014cd1ecc4a96f0b7014a24deac13462f55d1da4d88321d9a05b4926"
+            },
+            "JournalLines": {
+              "rows": 206,
+              "sha256": "7490eb660bc77304bedc5317e5db5459e1bcc631bd54a64e60c4bf1ffbd1ed93"
+            },
+            "ItemCosts": {
+              "rows": 5,
+              "sha256": "acfafbc94679df942f34e0b85cf23f09d25edd7195c2f657dea6e5a1ce8e58de"
+            },
+            "PostingRequests": {
+              "rows": 40,
+              "sha256": "73237663e93d738c53e443b12f978b3bf3363f525990187608ca59490475e830"
+            },
+            "SchemaMigrations": {
+              "rows": 35,
+              "sha256": "89fdc88467d46692831b0a064ce18bb946bfdfbb7944fc07721684f8e78b3ec4"
+            }
+          },
+          "checkdb_errors": 0,
+          "scope": "isolated synthetic SQL lab only; prospective company WAC allocation"
+        }
+      ],
+      "scope": "SQL2022 Developer compatibility 120; exact PR #4 checkpoint, not native SQL2014 or final Sovereign SHA"
+    },
+    "sovereign_partial": {
+      "source_sha": "8319e0fcabe24ecfe76ecf2cdad8263fc21cbc1f",
+      "run_id": 48891520092,
+      "regression_job_id": 150359011749,
+      "executed": 451,
+      "passed": 450,
+      "failed": 0,
+      "skipped": 1,
+      "skip_reason": "native Windows/SQL2014",
+      "browser_job_id": 150359011498,
+      "browser_contract_step": "success",
+      "browser_visual_reference_step": "success",
+      "browser_full_job": "in_progress at observation",
+      "sql_full_job": "in_progress at observation",
+      "release_evidence": "pending"
+    }
+  }
 }
