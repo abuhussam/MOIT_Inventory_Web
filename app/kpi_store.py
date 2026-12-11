@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+from decimal import Decimal, ROUND_HALF_EVEN, localcontext
 from typing import Any, Dict, List, Optional
 
 from openpyxl import Workbook
@@ -19,12 +20,28 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from .accounting_store import AccountingCoreService
+from .amounts import decimal_value, legacy_input_number
 from .db import DataStore
 from .fin_reports_store import FinancialReportsService
 from .gl_store import _safe_excel_val
 from .purchasing_store import PurchasingService
 from .sales_store import SalesService
 from .treasury_store import TreasuryService
+
+def _report_round(value, places=4):
+    # Existing report display precision, not a posting/storage rule.
+    return decimal_value(value).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_EVEN)
+
+
+def _legacy_report_payload(value):
+    """Checked numeric serialization only, after all Decimal calculations."""
+    if isinstance(value, Decimal):
+        return legacy_input_number(value)
+    if isinstance(value, dict):
+        return {k: _legacy_report_payload(v) for k,v in value.items()}
+    if isinstance(value, list):
+        return [_legacy_report_payload(v) for v in value]
+    return value
 
 
 class ExecutiveKPIService:
@@ -58,7 +75,7 @@ class ExecutiveKPIService:
             included = {inv["invoice_id"] for inv in sales}
             lines = [{**ln, "item_code":items[ln["item_id"]]["item_code"], "item_name":items[ln["item_id"]]["item_name"]}
                      for ln in self.store.sales_invoice_lines if ln["invoice_id"] in included]
-            purchases = [{**inv,"total_capitalized_base": inv["net_total_base"]+inv["landed_cost_base"]}
+            purchases = [{**inv,"total_capitalized_base": decimal_value(inv["net_total_base"])+decimal_value(inv["landed_cost_base"])}
                          for inv in self.store.purchase_invoices if selected(inv)]
             return sales, purchases, lines
         with self.store._connect() as conn:
@@ -81,6 +98,11 @@ class ExecutiveKPIService:
             return sales,purchases,lines
 
     def get_executive_dashboard(self, year: Optional[int] = None, branch_id: Optional[int] = None) -> Dict[str, Any]:
+        with localcontext() as ctx:
+            ctx.prec = 48  # SQL SUM(DECIMAL) can reach precision 38.
+            return self._get_executive_dashboard(year, branch_id)
+
+    def _get_executive_dashboard(self, year, branch_id):
         yr = int(year or dt.date.today().year)
         date_from = f"{yr}-01-01"
         date_to = f"{yr}-12-31"
@@ -95,19 +117,22 @@ class ExecutiveKPIService:
 
         # Inventory WAC Valuation
         item_costs = self.purchasing.list_item_costs()
-        inv_val_base = round(sum(float(c["total_value_base"]) for c in item_costs), 4)
+        inv_val_base = _report_round(sum((decimal_value(c["total_value_base"]) for c in item_costs), Decimal(0)))
 
-        total_rev = float(inc["total_revenue"])
-        total_cogs = float(inc["total_cogs"])
-        gross_profit = float(inc["gross_profit"])
-        net_income = float(inc["net_income"])
-        gross_margin_pct = round((gross_profit / total_rev) * 100.0, 2) if total_rev > 0 else 0.0
-        net_margin_pct = round((net_income / total_rev) * 100.0, 2) if total_rev > 0 else 0.0
-        total_liquidity = round(float(trs["total_cash_base"]) + float(trs["total_bank_base"]), 4)
+        total_rev = decimal_value(inc["total_revenue"])
+        total_cogs = decimal_value(inc["total_cogs"])
+        gross_profit = decimal_value(inc["gross_profit"])
+        net_income = decimal_value(inc["net_income"])
+        margin_defined = total_rev > 0
+        # Retain legacy numeric fields for callers; explicit flag prevents
+        # current UI/export from interpreting an undefined percentage as zero.
+        gross_margin_pct = _report_round(gross_profit / total_rev * 100, 2) if margin_defined else Decimal(0)
+        net_margin_pct = _report_round(net_income / total_rev * 100, 2) if margin_defined else Decimal(0)
+        total_liquidity = _report_round(decimal_value(trs["total_cash_base"]) + decimal_value(trs["total_bank_base"]))
 
         # 2. 12-Month Sales, COGS, Gross Profit & Purchases Trend
         months = [
-            {"month": m, "label": f"{yr}-{m:02d}", "sales_base": 0.0, "cogs_base": 0.0, "gross_profit_base": 0.0, "purchases_base": 0.0}
+            {"month": m, "label": f"{yr}-{m:02d}", "sales_base": Decimal(0), "cogs_base": Decimal(0), "gross_profit_base": Decimal(0), "purchases_base": Decimal(0)}
             for m in range(1, 13)
         ]
         sales_invs, purch_invs, product_lines = self._activity(date_from,date_to,branch_id)
@@ -121,31 +146,31 @@ class ExecutiveKPIService:
             if not str(inv["invoice_date"]).startswith(f"{yr}-"):
                 continue
             m_idx = max(0, min(11, int(str(inv["invoice_date"])[5:7]) - 1))
-            months[m_idx]["sales_base"] = round(months[m_idx]["sales_base"] + float(inv["net_total_base"]), 4)
-            months[m_idx]["cogs_base"] = round(months[m_idx]["cogs_base"] + float(inv["total_cogs_base"]), 4)
-            months[m_idx]["gross_profit_base"] = round(months[m_idx]["gross_profit_base"] + float(inv["gross_profit_base"]), 4)
+            months[m_idx]["sales_base"] = _report_round(months[m_idx]["sales_base"] + decimal_value(inv["net_total_base"]))
+            months[m_idx]["cogs_base"] = _report_round(months[m_idx]["cogs_base"] + decimal_value(inv["total_cogs_base"]))
+            months[m_idx]["gross_profit_base"] = _report_round(months[m_idx]["gross_profit_base"] + decimal_value(inv["gross_profit_base"]))
 
             cid = int(inv["customer_id"])
             c_rec = cus_totals.setdefault(cid, {
                 "customer_id": cid, "customer_code": inv.get("customer_code", ""),
                 "customer_name": inv.get("customer_name", ""), "invoices_count": 0,
-                "sales_base": 0.0, "gross_profit_base": 0.0,
+                "sales_base": Decimal(0), "gross_profit_base": Decimal(0),
             })
             c_rec["invoices_count"] += 1
-            c_rec["sales_base"] = round(c_rec["sales_base"] + float(inv["net_total_base"]), 4)
-            c_rec["gross_profit_base"] = round(c_rec["gross_profit_base"] + float(inv["gross_profit_base"]), 4)
+            c_rec["sales_base"] = _report_round(c_rec["sales_base"] + decimal_value(inv["net_total_base"]))
+            c_rec["gross_profit_base"] = _report_round(c_rec["gross_profit_base"] + decimal_value(inv["gross_profit_base"]))
 
         for ln in product_lines:
             iid = int(ln["item_id"])
             i_rec = item_totals.setdefault(iid, {
                 "item_id": iid, "item_code": ln.get("item_code", ""),
-                "item_name": ln.get("item_name", ""), "qty_sold": 0.0,
-                "sales_base": 0.0, "cogs_base": 0.0, "gross_profit_base": 0.0,
+                "item_name": ln.get("item_name", ""), "qty_sold": Decimal(0),
+                "sales_base": Decimal(0), "cogs_base": Decimal(0), "gross_profit_base": Decimal(0),
             })
-            i_rec["qty_sold"] = round(i_rec["qty_sold"] + float(ln["base_quantity"]), 4)
-            i_rec["sales_base"] = round(i_rec["sales_base"] + float(ln["line_total_base"]), 4)
-            i_rec["cogs_base"] = round(i_rec["cogs_base"] + float(ln["line_cogs_base"]), 4)
-            i_rec["gross_profit_base"] = round(i_rec["sales_base"] - i_rec["cogs_base"], 4)
+            i_rec["qty_sold"] = _report_round(i_rec["qty_sold"] + decimal_value(ln["base_quantity"]))
+            i_rec["sales_base"] = _report_round(i_rec["sales_base"] + decimal_value(ln["line_total_base"]))
+            i_rec["cogs_base"] = _report_round(i_rec["cogs_base"] + decimal_value(ln["line_cogs_base"]))
+            i_rec["gross_profit_base"] = _report_round(i_rec["sales_base"] - i_rec["cogs_base"])
 
         for pinv in purch_invs:
             if branch_id and int(pinv["branch_id"]) != int(branch_id):
@@ -153,7 +178,7 @@ class ExecutiveKPIService:
             if not str(pinv["invoice_date"]).startswith(f"{yr}-"):
                 continue
             m_idx = max(0, min(11, int(str(pinv["invoice_date"])[5:7]) - 1))
-            months[m_idx]["purchases_base"] = round(months[m_idx]["purchases_base"] + float(pinv["total_capitalized_base"]), 4)
+            months[m_idx]["purchases_base"] = _report_round(months[m_idx]["purchases_base"] + decimal_value(pinv["total_capitalized_base"]))
 
         top_customers = sorted(cus_totals.values(), key=lambda x: x["sales_base"], reverse=True)[:5]
         top_products = sorted(item_totals.values(), key=lambda x: x["sales_base"], reverse=True)[:5]
@@ -168,17 +193,17 @@ class ExecutiveKPIService:
                 "branch_code": br["branch_code"],
                 "branch_name": br["branch_name"],
                 "revenue_base": b_inc["total_revenue"],
-                "expense_base": round(b_inc["total_cogs"] + b_inc["total_operating_expenses"], 4),
+                "expense_base": _report_round(decimal_value(b_inc["total_cogs"]) + decimal_value(b_inc["total_operating_expenses"])),
                 "net_income_base": b_inc["net_income"],
             })
 
         # 4. Executive Risk Radar
         ar_t = ar_ag["totals"]
         ap_t = ap_ag["totals"]
-        overdue_ar_30 = round(ar_t["d31_60"] + ar_t["d61_90"] + ar_t["d90_plus"], 4)
-        overdue_ap_30 = round(ap_t["d31_60"] + ap_t["d61_90"] + ap_t["d90_plus"], 4)
+        overdue_ar_30 = _report_round(sum((decimal_value(ar_t[key]) for key in ("d31_60","d61_90","d90_plus")), Decimal(0)))
+        overdue_ap_30 = _report_round(sum((decimal_value(ap_t[key]) for key in ("d31_60","d61_90","d90_plus")), Decimal(0)))
 
-        return {
+        return _legacy_report_payload({
             "year": yr,
             "scope": {
                 "date_from": date_from, "date_to": date_to,
@@ -193,6 +218,7 @@ class ExecutiveKPIService:
                 "total_cogs": total_cogs,
                 "gross_profit": gross_profit,
                 "gross_margin_pct": gross_margin_pct,
+                "margin_defined": margin_defined,
                 "net_income": net_income,
                 "net_margin_pct": net_margin_pct,
                 "total_cash_base": trs["total_cash_base"],
@@ -216,7 +242,7 @@ class ExecutiveKPIService:
             "top_customers": top_customers,
             "top_products": top_products,
             "branch_profitability": branch_perf,
-        }
+        })
 
     def export_boardroom_excel(self, dash: Dict[str, Any]) -> bytes:
         wb = Workbook()
@@ -246,9 +272,9 @@ class ExecutiveKPIService:
                 ("إجمالي الإيرادات", k["total_revenue"]),
                 ("تكلفة البضاعة المباعة (COGS)", k["total_cogs"]),
                 ("مجمل الربح (Gross Profit)", k["gross_profit"]),
-                ("هامش مجمل الربح (%)", k["gross_margin_pct"]),
+                ("هامش مجمل الربح (%)", k["gross_margin_pct"] if k.get("margin_defined",True) else "غير معرّف"),
                 ("صافي الربح / (الخسارة)", k["net_income"]),
-                ("هامش صافي الربح (%)", k["net_margin_pct"]),
+                ("هامش صافي الربح (%)", k["net_margin_pct"] if k.get("margin_defined",True) else "غير معرّف"),
                 ("السيولة النقدية والبنكية (حالي، كل الفروع)", k["total_liquidity_base"]),
                 ("تقييم المخزون (WAC) (حالي، كل الفروع)", k["inventory_valuation_base"]),
                 ("إجمالي ذمم العملاء (AR) (حالي، كل الفروع)", k["total_ar_base"]),
