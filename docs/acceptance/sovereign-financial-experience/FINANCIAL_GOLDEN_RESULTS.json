@@ -1,0 +1,9 @@
+{
+  "source_sha": "8319e0fcabe24ecfe76ecf2cdad8263fc21cbc1f",
+  "status": "NOT_RUN_ON_EXACT_HEAD",
+  "tests": [
+    "tests/test_v20_sovereign_kpi.py: large representable aggregate + 0.0001 ticks; reject unrepresentable; workbook undefined margin"
+  ],
+  "scope": "Unit fixture of executive aggregation only; does not certify upstream financial services or complete GL",
+  "results": null
+}

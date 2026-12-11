@@ -1,0 +1,227 @@
+{
+  "schema_version": 1,
+  "base_ref": "PR #4 actual head after archive fix",
+  "base_sha": "512ccec4ec14bd7408acd4c436153c32473f3aea",
+  "work_branch": "feature/v20-sovereign-financial-experience-turbocore",
+  "pr": 5,
+  "checkpoint_code_sha": "8319e0fcabe24ecfe76ecf2cdad8263fc21cbc1f",
+  "head_sha": null,
+  "head_resolution": "Resolve PR #5 HEAD at each resumption; this documentation commit follows checkpoint_code_sha and cannot contain its own hash. Do not use old SHA as current.",
+  "tested_sha": null,
+  "artifact_sha256": null,
+  "ci_runs": [
+    {
+      "run_id": 48889801126,
+      "sha": "a2ca468f4177615dd30fc43ab91f295ef76ae856",
+      "status": "SQL_FAIL_REPRODUCED",
+      "sqlstate": "42S02",
+      "native_code": 208,
+      "source": "app/archive_store.py:391"
+    },
+    {
+      "run_id": 48890202580,
+      "sha": "286b9921eacb0499b1a31fd00d4deb79a2e0a48d",
+      "status": "4/6 jobs passed at observation; SQL and release pending"
+    },
+    {
+      "source_sha": "8319e0fcabe24ecfe76ecf2cdad8263fc21cbc1f",
+      "run_id": 48891520092,
+      "status": "in_progress_at_observation",
+      "url": "https://github.com/abuhussam/MOIT_Inventory_Web/actions/runs/48891520092"
+    }
+  ],
+  "prior_gates": "G0–G6 remain OPEN; see docs/acceptance/v20.0-commercial-reliability/PROGRESS_STATE.json",
+  "E_gates": [
+    {
+      "id": "E0",
+      "title": "تحديد المصدر والجرد",
+      "status": "OPEN",
+      "remaining": "Git tree and PR lineage verified; native clone, full runtime inventory and baseline visuals pending."
+    },
+    {
+      "id": "E1",
+      "title": "التصميم المؤسسي",
+      "status": "OPEN",
+      "remaining": "Scoped ExecutiveKPIs CSS and layout implemented; all remaining screens, dialogs, contrast and true zoom open."
+    },
+    {
+      "id": "E2",
+      "title": "الداشبورد والمؤشرات",
+      "status": "OPEN",
+      "remaining": "Signed/missing chart, scoped groups, confirmed refresh/export, Decimal report aggregation and undefined margins implemented; actual SQL/DOM and KPI dictionary beyond summary, drilldown, full Dashboard open."
+    },
+    {
+      "id": "E3",
+      "title": "الاستجابة ومساحة العمل",
+      "status": "OPEN",
+      "remaining": "Scoped refresh and capture request guard only; full cross-screen performance, focus and PWA not closed."
+    },
+    {
+      "id": "E4",
+      "title": "POS",
+      "status": "OPEN",
+      "remaining": "Prior G2 retained; no claim of new complete commercial cycle, hardware or benchmark."
+    },
+    {
+      "id": "E5",
+      "title": "المال والمخزون",
+      "status": "OPEN",
+      "remaining": "Decimal executive aggregation; prior SQL040 restore fixture; full accounting history and stock evidence open."
+    },
+    {
+      "id": "E6",
+      "title": "SQL والأداء",
+      "status": "OPEN",
+      "remaining": "Archive SQL invalid-object mitigation using XML CTE; real Engine12 and matched performance not verified."
+    },
+    {
+      "id": "E7",
+      "title": "الأرشيف والأمن والاسترداد",
+      "status": "OPEN",
+      "remaining": "42S02/208 reproduced; archive correction and repeated ACL tests pending SQL; broader file, PWA, RBAC, recovery open."
+    },
+    {
+      "id": "E8",
+      "title": "الاختبارات",
+      "status": "OPEN",
+      "remaining": "All 96 criteria registered; tests wired; exact HEAD CI pending; no invented PASS."
+    },
+    {
+      "id": "E9",
+      "title": "التأهيل الأصلي",
+      "status": "OPEN",
+      "remaining": "Windows SQL2014, actual printers/scanner, large workload, pilot and final ZIP unavailable."
+    }
+  ],
+  "completed_tasks": [
+    {
+      "commit_prefix": "826987f",
+      "description": "تشخيص داخلي منقى للأرشيف في مختبر صناعي",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "a2ca468",
+      "description": "إعادة إنتاج خطأ 42S02/208 قبل الأعمال الطويلة",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "4836c05",
+      "description": "إلغاء الاعتماد على جدول SQL المؤقت في ترقيم الأرشيف؛ XML bound/CTE",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "286b992",
+      "description": "اختبارات تكرار القراءة وهوية المستندات والتصفية والحذف المنطقي",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "512ccec",
+      "description": "سجل الاستمرارية للبرمبت السابق؛ نقطة أصل الفرع الجديد",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "3710564",
+      "description": "الرسم الموقّع، التمييز بين الصفر والمفقود، الحماية من فقد سياق التحديث، طلب التقييم",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "aa76213",
+      "description": "تصدير النطاق المعروض بعد فشل تحديث",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "7a2b85d",
+      "description": "CSS محصور في ExecutiveKPIs وثيمات أصلية",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "819248a",
+      "description": "اختبارات Chromium/Firefox للرسم والتحديث والتصدير وتأكيد SQL040",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "31324c7",
+      "description": "تجميع Decimal داخل Executive KPI مع عقد رقمي متحقق",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "b30f4bc",
+      "description": "حالات هامش غير معرّف ومخاطر مفقودة دون شارة نجاح",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "202561b",
+      "description": "اختبار مستقل للكسور وقيمة كبيرة وملف Excel",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "9af1058",
+      "description": "منع تسريب نص استثناء KPI إلى العميل",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "46e09d8",
+      "description": "G0-G6 وE0-E9 fail closed؛ منع اعتماد تلقائي",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "8319e0f",
+      "description": "CI ست مهام على الفرع الجديد",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "gate": "E0",
+      "description": "Git tree and PR lineage verified; native clone, full runtime inventory and baseline visuals pending."
+    },
+    {
+      "gate": "E1",
+      "description": "Scoped ExecutiveKPIs CSS and layout implemented; all remaining screens, dialogs, contrast and true zoom open."
+    },
+    {
+      "gate": "E2",
+      "description": "Signed/missing chart, scoped groups, confirmed refresh/export, Decimal report aggregation and undefined margins implemented; actual SQL/DOM and KPI dictionary beyond summary, drilldown, full Dashboard open."
+    },
+    {
+      "gate": "E3",
+      "description": "Scoped refresh and capture request guard only; full cross-screen performance, focus and PWA not closed."
+    },
+    {
+      "gate": "E4",
+      "description": "Prior G2 retained; no claim of new complete commercial cycle, hardware or benchmark."
+    },
+    {
+      "gate": "E5",
+      "description": "Decimal executive aggregation; prior SQL040 restore fixture; full accounting history and stock evidence open."
+    },
+    {
+      "gate": "E6",
+      "description": "Archive SQL invalid-object mitigation using XML CTE; real Engine12 and matched performance not verified."
+    },
+    {
+      "gate": "E7",
+      "description": "42S02/208 reproduced; archive correction and repeated ACL tests pending SQL; broader file, PWA, RBAC, recovery open."
+    },
+    {
+      "gate": "E8",
+      "description": "All 96 criteria registered; tests wired; exact HEAD CI pending; no invented PASS."
+    },
+    {
+      "gate": "E9",
+      "description": "Windows SQL2014, actual printers/scanner, large workload, pilot and final ZIP unavailable."
+    }
+  ],
+  "blockers": [
+    "Exact archive root object name masked; SQLSTATE 42S02/208 count query confirmed; correction validation pending",
+    "Complete SQL040 populated restore, then full G4 scope/record ACL and G5/G6 closure",
+    "All-screen UX, PWA, commercial and native target evidence",
+    "Container has no GitHub DNS, native Windows SQL2014 or hardware; no full local clone/test",
+    "No historical customer data or 7–14 day pilot"
+  ],
+  "next_action": "Open PR #5, verify exact HEAD and all CI jobs. First address any SQL archive or SQL040 failure; then confirm new browser KPI/Decimal tests and inspect screenshots. Close G4 and E1–E3 before expanding other scopes.",
+  "productionReady": false,
+  "main_merge_authorized": false,
+  "production_deployment_authorized": false,
+  "verdict": "IMPLEMENTED_WITH_BLOCKERS"
+}

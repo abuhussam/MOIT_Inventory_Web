@@ -1,0 +1,6 @@
+screen,action,route,server_permission,scope,effect,status,evidence
+ExecutiveKPIs,refresh,GET /api/kpi/executive,ExecutiveKPIs.view,period branch plus current all branches,read only,NOT_RUN,static/js/executive-kpi.js; app/routes_kpi.py
+ExecutiveKPIs,export,GET /api/kpi/export-excel,ExecutiveKPIs.view+print,confirmed displayed filter,read only,NOT_RUN,acceptance/v192_browser_contract.py
+ExecutiveKPIs,capture,POST /api/kpi/inventory-insight/valuation/capture,ExecutiveKPIs.view+edit; Reports.view; OrganizationSettings.edit,company WAC pilot,prospective evidence no GL,NOT_RUN,app/routes_kpi.py; app/inventory_valuation.py
+ExecutiveKPIs,history,GET /api/kpi/inventory-insight/valuation/history,ExecutiveKPIs.view; Reports.view,store/date,read only,NOT_RUN,app/routes_kpi.py
+Archive,list,GET /api/archive/documents,Archive.view; ArchiveSecret.view when applicable; record ACL,authorized folder and document,read only,NOT_RUN,app/archive_store.py; acceptance/sql_archive_lab.py

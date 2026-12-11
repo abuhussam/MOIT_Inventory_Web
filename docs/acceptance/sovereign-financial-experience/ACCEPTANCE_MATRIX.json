@@ -1,0 +1,776 @@
+{
+  "source_sha": "8319e0fcabe24ecfe76ecf2cdad8263fc21cbc1f",
+  "scope": "All 96 original E-A criteria retained; no PASS from implementation alone",
+  "counts": {
+    "total": 96,
+    "verified_pass": 0,
+    "blocked": 9,
+    "not_run": 87
+  },
+  "criteria": [
+    {
+      "id": "E-A01",
+      "criterion": "تحديد أحدث SHA ومطابقة الفروع/ZIP/manifest وعدم فقد أي منجز موثق.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Git PR #4/#5, full recursive Git trees; final ZIP still unverified"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A02",
+      "criterion": "فرع مستقل وحماية main والـbackup وعدم تشغيل deploy.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "PR #5 draft; ancestor 512ccec; main unchanged; sole workflow read-only CI"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A03",
+      "criterion": "جرد كامل للشاشات والأفعال والمسارات والمهاجرات مع أدلة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "FEATURE_INVENTORY.json; acceptance/g4_control_inventory.py; runtime mapping not complete"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A04",
+      "criterion": "baseline واختبارات G0–G6 الأصلية باقية ومعرفاتها محفوظة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Inherited G0–G6; CI run 48891520092 pending"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A05",
+      "criterion": "لا إضافة محرك مكرر أو اعتماد إلزامي جديد غير مبرر.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Changed source/dependencies: no new runtime dependency in this batch; not whole-product acceptance"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A06",
+      "criterion": "الثيمان فاتح/داكن متناسقان دون كسر CSS أو وظائف.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "static/css/theme.css; acceptance/v192_browser_contract.py, screenshot cases pending"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A07",
+      "criterion": "هوية رسمية وتباين وإشارات حالة لا تعتمد على اللون وحده.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "static/css/theme.css scoped tokens; measured contrast not yet verified"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A08",
+      "criterion": "RTL وBidi وأرقام/عملات/تواريخ/أكواد معروضة صحيحة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "static/js/executive-kpi.js; scoped RTL/number table pending browser run"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A09",
+      "criterion": "هاتف 320/360/393 وتابلت وسطح مكتب وتكبير 200%.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "1366/360 screenshots wired; other sizes/true zoom not run"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A10",
+      "criterion": "keyboard-only وfocus dialog/trap/restore وIME.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Existing GlassModalPro G4 contracts; legacy prompt full accessibility still open"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A11",
+      "criterion": "reduced-motion وإلغاء الرسوم غير الضرورية دون تأخير.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Scoped reduced-motion CSS; actual preference test pending"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A12",
+      "criterion": "مصفوفة صور قبل/بعد لكل شاشة وحوار وحالة فعلية.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Synthetic post-change screenshots wired; before and all-screen review absent"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A13",
+      "criterion": "لا حذف شاشة أو فعل أو route أو shortcut سليم.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Existing Dashboard/ExecutiveKPIs preserved; full control coverage pending"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A14",
+      "criterion": "legacy/GlassModalPro confirmations لا تنفذ قبل موافقة فعلية.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Actual valuation prompt cancel/submit browser test added; other dialogs remain"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A15",
+      "criterion": "Dashboard وExecutiveKPIs موجودان دون ازدواج، ولكل دور عرض صحيح.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Existing Dashboard and ExecutiveKPIs reused; complete role test remains"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A16",
+      "criterion": "KPI dictionary مكتمل لكل رقم مع مصدر وتعريف ونطاق وعملة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "KPI_DICTIONARY.json covers reviewed executive summary only; full dashboard/analytics catalog open"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A17",
+      "criterion": "فصل period/branch عن current all branches في الواجهة والتصدير.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Grouped KPI UI and existing scope contract; browser test pending"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A18",
+      "criterion": "صافي المبيعات والمرتجعات والضريبة وفق مرجع مستقل.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A19",
+      "criterion": "مجمل الربح/COGS ودلالة صافي الربح صحيحة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "app/kpi_store.py Decimal aggregate; independent tests/test_v20_sovereign_kpi.py; full ledger parity pending"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A20",
+      "criterion": "لا جمع عملات خام أو FX افتراضي أو تحويل مجهول إلى صفر.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Missing chart values and margin_defined; checked numeric boundary; upstream sources still need audit"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A21",
+      "criterion": "مخزون وقيمة ودوران وتغطية مفصولة دلاليًا وفق الدليل.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Existing SQL040 semantics retained; capture/history browser fixture"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A22",
+      "criterion": "SVG/chart يعرض سالبًا وصفرًا مرصودًا ومفقودًا دون تضليل.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Signed SVG plus accessible data table in actual JS; browser test pending"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A23",
+      "criterion": "مقارنة الفترات على نفس النطاق؛ أساس صفر/مفقود غير معرّف.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Undefined margins flagged; period-to-period comparator not implemented"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A24",
+      "criterion": "drilldown والتصدير يطابقان المؤشر ولا يتجاوزان الصلاحية.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Confirmed filter scope export and original permission guards; actual report parity and drilldown pending"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A25",
+      "criterion": "تنبيهات مصدرها حقيقي وتوجه لإجراء قائم دون تنفيذ تلقائي.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A26",
+      "criterion": "تبديل سنة/فرع/شاشة/جلسة لا يرسم بيانات قديمة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Request-generation and rendered-view fences; all session cases remain"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A27",
+      "criterion": "فشل كتلة dashboard لا يصفر أو يمحو كتلًا صحيحة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Failed refresh keeps last confirmed data; browser fixture pending; independent block API not implemented"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A28",
+      "criterion": "Skeleton مناسب بلا وميض أو تأخير اصطناعي.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A29",
+      "criterion": "استجابة محلية فورية مع مسودة/انتظار/commit حالات منفصلة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A30",
+      "criterion": "progress معلوم من دليل، وغير محدد إن لا توجد نسبة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A31",
+      "criterion": "الحفاظ على focus/caret/scroll/IME أثناء تحديثات DOM.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A32",
+      "criterion": "بحث exact codes والباركود والأصفار البادئة لا تتغير.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A33",
+      "criterion": "طلبات متكررة/متأخرة dedup/fence صحيحة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Request generation and capture in-flight guard; system-wide dedup incomplete"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A34",
+      "criterion": "الجداول paginated أو virtualized لا تفقد سجلات أو قيم تحرير.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "app/archive_store.py XML bound ACL pagination + repeated real SQL fixture"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A35",
+      "criterion": "موارد DOM/heap مستقرة بعد التنقل المتكرر.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A36",
+      "criterion": "cache/SW لا يعيد بيانات مالية خاصة خارج النطاق.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A37",
+      "criterion": "100 scan في المتصفح FIFO صحيحة بلا فقد/تكرار أو post.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A38",
+      "criterion": "وحدة باركود وتحويل وسعر ورفض ambiguous وفق المصدر.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A39",
+      "criterion": "بحث 100k صنف كثيف hit/miss/ambiguous مع قياس.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A40",
+      "criterion": "سلة POS ومبالغ/ضرائب/خصومات دقيقة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A41",
+      "criterion": "draft hold لا GL/stock/payment، واستئناف مخول.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A42",
+      "criterion": "claim/release/revision تنافسية ودور/وردية صحيحان.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A43",
+      "criterion": "دفع مختلط يطابق الإجمالي وعقد الـpilot دون توسيع السياسة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A44",
+      "criterion": "تغير إجمالي مسودة دفع لا يعيد تخصيص allocations تلقائيًا.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A45",
+      "criterion": "مرتجع جزئي/كامل موزع ومربوط بالأصل بلا تجاوز كميات.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A46",
+      "criterion": "close vs post/resume: لا أثر لعملية مرفوضة أو وردية مغلقة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A47",
+      "criterion": "lost ACK بعد post يسترجع الفاتورة الأصلية بنفس المعرف.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Existing POS recovery; SQL040 same request replay fixture not a POS proof"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A48",
+      "criterion": "فشل طابعة لا يعيد البيع، وإعادة الطباعة من المرجع.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A49",
+      "criterion": "58/80/A4 RTL مرئي ووحدات ومجاميع صحيحة.",
+      "status": "BLOCKED",
+      "implementation_evidence": [],
+      "reason": "Required real target or populated recovery evidence not yet established; do not promote proxy tests."
+    },
+    {
+      "id": "E-A50",
+      "criterion": "Decimal round-trip وحدود scale ومبالغ كبيرة و0.0001.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "tests/test_v20_sovereign_kpi.py, Decimal tick at large magnitude and unrepresentable legacy refusal"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A51",
+      "criterion": "لا float مالي مرجعي أو تقريب يخفي فرقًا.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Executive aggregation only; system-wide upstream source audit incomplete"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A52",
+      "criterion": "القيود المتوازنة صحيحة الحساب/الفرع/العملة/التاريخ/المصدر.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A53",
+      "criterion": "fault injection بعد كل خطوة مالية يحقق rollback للكل.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A54",
+      "criterion": "idempotency مطابق يعيد المرجع، ومختلف payload يرفض.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A55",
+      "criterion": "20 معاملات متنافسة بأثر مالي صحيح ومنع last-unit race.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A56",
+      "criterion": "ذمم ودفعات وتسويات وأعمار ديون وفق دليل مستقل.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A57",
+      "criterion": "نقص mapping تاريخي يعرض REVIEW_REQUIRED لا PASS وهمي.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A58",
+      "criterion": "أصل/إهلاك/استبعاد وGL source links سليمة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A59",
+      "criterion": "خزينة وبنك وشيكات وسندات وحالات عكس سليمة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A60",
+      "criterion": "إغلاق فترة أو سنة وتفويض وعكس طبقًا للسياسة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A61",
+      "criterion": "WAC والتحويلات والجرد لا تغير سياسة التقييم.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A62",
+      "criterion": "SQL036 قواعد نشطة/معطلة ومفقود ومخزون سالب وCAS.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A63",
+      "criterion": "SQL037 count موثق وunknown/expired/stale دون تخمين.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A64",
+      "criterion": "SQL038 opt-in وFEFO digest ومطابقة في transaction.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A65",
+      "criterion": "تتبع شراء/بيع/تحويل/مرتجع/عكس للتشغيلات بلا ازدواج.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A66",
+      "criterion": "SQL039 إعادة تصنيف zero-net دون أثر GL أو WAC زائد.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A67",
+      "criterion": "SQL040 opt-in وprospective evidence والتوزيع الدقيق والimmutability.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "SQL040 opt-in preserved; G3 populated restore fixture and real DOM synthetic capture test"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A68",
+      "criterion": "لا تاريخ أو تكلفة مستقلة للمخزن من غير دليل.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Current WAC scope labels and no historical backfill; all history evidence incomplete"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A69",
+      "criterion": "portfolio كثيف وغير فارغ مع ranking وتعريف وpagination صحيح.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A70",
+      "criterion": "SQL2014 migrations محمية، توافق Engine12 وledger صحيح.",
+      "status": "BLOCKED",
+      "implementation_evidence": [
+        "40 numbered SQL blobs identical to PR #4 checkpoint; native SQL2014 pending"
+      ],
+      "reason": "Required real target or populated recovery evidence not yet established; do not promote proxy tests."
+    },
+    {
+      "id": "E-A71",
+      "criterion": "ODBC cursor drain/close وborrowed connection والـtimeout والتعافي.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Previous regression 448/447/1; archive error 42S02/208 reproduced; current correction CI pending"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A72",
+      "criterion": "actual plans/IO على SQL2014 وفهارس مجدية ولا NOLOCK عام.",
+      "status": "BLOCKED",
+      "implementation_evidence": [],
+      "reason": "Required real target or populated recovery evidence not yet established; do not promote proxy tests."
+    },
+    {
+      "id": "E-A73",
+      "criterion": "لا N+1 غير لازم أو queue/worker غير محدود.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A74",
+      "criterion": "API p95 وUI/CPU/RAM قبل/بعد مع fixture ثابت.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A75",
+      "criterion": "رفع/معاينة/سحب ملفات ضمن scope وحدود وأنواع آمنة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Existing archive ACL; new page tests only; file processing full review remains"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A76",
+      "criterion": "استكمال النقل إذا دعم مع ACK/hash، وإلا fallback صادق.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A77",
+      "criterion": "import preview والأخطاء/duplicate/idempotency وعدم صفر المفقود.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A78",
+      "criterion": "PDF/Excel/print مطابق للبيانات والفلاتر والـRBAC.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Undefined margin real workbook unit test and synthetic export scope; full actual export parity pending"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A79",
+      "criterion": "PDF فعلي لكل نوع وصفحات بلا قص أو صفوف مفقودة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A80",
+      "criterion": "RBAC لكل screen/action/route/record وbranch/store access.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Archive server SQL predicate retained; repeated ACL test pending; branch/store record ACL not completed"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A81",
+      "criterion": "لا تصعيد حقوق أو تجاوز delegation أو كشف بيانات بإعادة الدخول.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A82",
+      "criterion": "JWT/CSRF/origin/host/XSS/injection اختبارات سلبية.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Prior JWT/origin tests inherited; full E7 negative coverage open"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A83",
+      "criterion": "لا أسرار في browser storage أو package أو logs.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Sanitized archive diagnostic and executive API error; package/security audit pending"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A84",
+      "criterion": "PWA assets متوافقة وإبطال session والـoffline network-only.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A85",
+      "criterion": "انقطاع/reload/tab/user-switch لا يفقد أو يكرر معاملة مؤكدة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A86",
+      "criterion": "backup SHA-256 وSQL media identity/ACL/space وopt-in محفوظة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Inherited G1 backup policy, not newly certified"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A87",
+      "criterion": "actual populated restore منفصل مع CHECKDB وdigests/ledger.",
+      "status": "BLOCKED",
+      "implementation_evidence": [
+        "acceptance/sql_business_lab.py populated SQL040 restoration fixture, CI pending"
+      ],
+      "reason": "Required real target or populated recovery evidence not yet established; do not promote proxy tests."
+    },
+    {
+      "id": "E-A88",
+      "criterion": "لا حذف تلقائي ولا restore أو task registration إنتاجي.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "No production task or restore authorized in this batch"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A89",
+      "criterion": "CI النهائي على SHA المنتج نفسه وكل jobs موثقة.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Full six CI jobs enabled; run 48891520092 in progress"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A90",
+      "criterion": "لا استبدال نجاح SQL2014 أو الأجهزة بموك أو SQL2022.",
+      "status": "BLOCKED",
+      "implementation_evidence": [
+        "Native target evidence deliberately separate"
+      ],
+      "reason": "Required real target or populated recovery evidence not yet established; do not promote proxy tests."
+    },
+    {
+      "id": "E-A91",
+      "criterion": "Windows/SQL2014 Engine12 وODBC الحقيقيان مع ترقية واسترداد.",
+      "status": "BLOCKED",
+      "implementation_evidence": [],
+      "reason": "Required real target or populated recovery evidence not yet established; do not promote proxy tests."
+    },
+    {
+      "id": "E-A92",
+      "criterion": "مسح باركود وطباعة وإغلاق وردية على أجهزة حقيقية.",
+      "status": "BLOCKED",
+      "implementation_evidence": [],
+      "reason": "Required real target or populated recovery evidence not yet established; do not promote proxy tests."
+    },
+    {
+      "id": "E-A93",
+      "criterion": "التثبيت من ZIP النهائي في مجلد نظيف والـrollback المجرب.",
+      "status": "BLOCKED",
+      "implementation_evidence": [],
+      "reason": "Required real target or populated recovery evidence not yet established; do not promote proxy tests."
+    },
+    {
+      "id": "E-A94",
+      "criterion": "قياس RPO/RTO وWindows reboot/ACL/interruption مع أدلة.",
+      "status": "BLOCKED",
+      "implementation_evidence": [],
+      "reason": "Required real target or populated recovery evidence not yet established; do not promote proxy tests."
+    },
+    {
+      "id": "E-A95",
+      "criterion": "فحص الحزمة والتراخيص والبصمة والمصدر وسجل الاستمرارية.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Verified Git tree and migration blobs, final package/license evidence pending"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    },
+    {
+      "id": "E-A96",
+      "criterion": "الإغلاق وفق الأدلة دون GoldMaster/دمج/نشر عند وجود موانع.",
+      "status": "NOT_RUN",
+      "implementation_evidence": [
+        "Draft PRs, no merge/publish; productionReady=false"
+      ],
+      "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
+    }
+  ]
+}
