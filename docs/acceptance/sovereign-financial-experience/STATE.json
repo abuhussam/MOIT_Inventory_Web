@@ -4,10 +4,10 @@
   "base_sha": "512ccec4ec14bd7408acd4c436153c32473f3aea",
   "work_branch": "feature/v20-sovereign-financial-experience-turbocore",
   "pr": 5,
-  "checkpoint_code_sha": "8319e0fcabe24ecfe76ecf2cdad8263fc21cbc1f",
+  "checkpoint_code_sha": "d11f73a0f0bd143e131384c462d458fdca2f5c4f",
   "head_sha": null,
   "head_resolution": "Resolve PR #5 HEAD at each resumption; this documentation commit follows checkpoint_code_sha and cannot contain its own hash. Do not use old SHA as current.",
-  "tested_sha": "512ccec4ec14bd7408acd4c436153c32473f3aea",
+  "tested_sha": "f09126de07c7446ce558e530f4b1e40efd87764c",
   "artifact_sha256": null,
   "ci_runs": [
     {
@@ -65,6 +65,27 @@
       "run_id": 48892027414,
       "sha": "1b7480670032d8789a4dca8f741a2f91ff38192f",
       "status": "in_progress at observation"
+    },
+    {
+      "run_id": 48892332989,
+      "sha": "b9b3a236d870fb6552f6b17aa0b2ab685c6b9007",
+      "status": "6/6 PASS"
+    },
+    {
+      "run_id": 48893780025,
+      "sha": "f09126de07c7446ce558e530f4b1e40efd87764c",
+      "status": "6/6 PASS",
+      "regression": 453,
+      "passed": 452,
+      "skipped": 1,
+      "failed": 0,
+      "scope": "G4/E1-E3 report/modal batch; native Windows SQL2014 skipped"
+    },
+    {
+      "run_id": 48894781849,
+      "sha": "1eed8afac3cec2431b3546809d41c87c363de25a",
+      "status": "regression FAIL: obsolete static assertion for deliberately retired __moitQuickNewTxType; updated contract in following commit; full new CI required",
+      "failed_test": "tests/test_workspace_pro_p1.py::test_workspace_pro_and_quick_tabs_wired"
     }
   ],
   "prior_gates": "G0–G6 remain OPEN; see docs/acceptance/v20.0-commercial-reliability/PROGRESS_STATE.json",
@@ -73,25 +94,25 @@
       "id": "E0",
       "title": "تحديد المصدر والجرد",
       "status": "OPEN",
-      "remaining": "Git tree and PR lineage verified; native clone, full runtime inventory and baseline visuals pending."
+      "remaining": "Verified prior source ZIP and visual artifact; new runtime inventory output pending CI; full internal action mapping open."
     },
     {
       "id": "E1",
       "title": "التصميم المؤسسي",
       "status": "OPEN",
-      "remaining": "Scoped ExecutiveKPIs CSS and layout implemented; all remaining screens, dialogs, contrast and true zoom open."
+      "remaining": "Shared workspace CSS, legacy dialogs, mobile rendering mitigation; manual baseline sample inspected; all-screen screenshot capture wired, after review/contrast/zoom/subdialogs open."
     },
     {
       "id": "E2",
       "title": "الداشبورد والمؤشرات",
       "status": "OPEN",
-      "remaining": "Signed/missing chart, scoped groups, confirmed refresh/export, Decimal report aggregation and undefined margins implemented; actual SQL/DOM and KPI dictionary beyond summary, drilldown, full Dashboard open."
+      "remaining": "Income/aging drilldown implemented with target view permission; confirmed report filters and complete print model tested on synthetic browser; all KPI source parity/full live drilldowns open."
     },
     {
       "id": "E3",
       "title": "الاستجابة ومساحة العمل",
       "status": "OPEN",
-      "remaining": "Scoped refresh and capture request guard only; full cross-screen performance, focus and PWA not closed."
+      "remaining": "Shared loading/recovery, stale view fence, keyboard tabs and permission-checked typed movements; final CI and complete action/performance/PWA tests open."
     },
     {
       "id": "E4",
@@ -115,13 +136,13 @@
       "id": "E7",
       "title": "الأرشيف والأمن والاسترداد",
       "status": "OPEN",
-      "remaining": "42S02/208 reproduced; archive correction and repeated ACL tests pending SQL; broader file, PWA, RBAC, recovery open."
+      "remaining": "Archive SQL2022 correction green; financial export view+print verified. Record-level branch/store grants absent; policy and migration required before enforcement, native SQL2014 open."
     },
     {
       "id": "E8",
       "title": "الاختبارات",
       "status": "OPEN",
-      "remaining": "All 96 criteria registered; tests wired; exact HEAD CI pending; no invented PASS."
+      "remaining": "96 full criteria remain unpromoted; intermediate full CI green; obsolete workspace static assertion failed on new code and replaced with new contract. Re-run exact HEAD."
     },
     {
       "id": "E9",
@@ -205,24 +226,49 @@
       "commit_prefix": "8319e0f",
       "description": "CI ست مهام على الفرع الجديد",
       "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "1bc5115",
+      "description": "حالة التحميل المشتركة وحماية الحوارات وdrilldown وتصدير view+print",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "4a2c52e",
+      "description": "نطاق تقرير ثابت ومنع الاستجابة القديمة وطباعة كامل التقرير",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "f09126d",
+      "description": "اختبارات HTTP للصلاحيات ومصفوفة الأذونات واختبارات DOM للحوار والتقرير",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "1eed8af",
+      "description": "تبويبات لوحة المفاتيح واختصار سند محدد النوع والصلاحية وتحسين الهاتف",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
+    },
+    {
+      "commit_prefix": "d11f73a",
+      "description": "جرد runtime ومجموعة لقطات لجميع الشاشات وإغلاق مسار الاختصار خلف حوار مشغول",
+      "status": "IMPLEMENTED_NOT_CERTIFIED"
     }
   ],
   "remaining_tasks": [
     {
       "gate": "E0",
-      "description": "Git tree and PR lineage verified; native clone, full runtime inventory and baseline visuals pending."
+      "description": "Verified prior source ZIP and visual artifact; new runtime inventory output pending CI; full internal action mapping open."
     },
     {
       "gate": "E1",
-      "description": "Scoped ExecutiveKPIs CSS and layout implemented; all remaining screens, dialogs, contrast and true zoom open."
+      "description": "Shared workspace CSS, legacy dialogs, mobile rendering mitigation; manual baseline sample inspected; all-screen screenshot capture wired, after review/contrast/zoom/subdialogs open."
     },
     {
       "gate": "E2",
-      "description": "Signed/missing chart, scoped groups, confirmed refresh/export, Decimal report aggregation and undefined margins implemented; actual SQL/DOM and KPI dictionary beyond summary, drilldown, full Dashboard open."
+      "description": "Income/aging drilldown implemented with target view permission; confirmed report filters and complete print model tested on synthetic browser; all KPI source parity/full live drilldowns open."
     },
     {
       "gate": "E3",
-      "description": "Scoped refresh and capture request guard only; full cross-screen performance, focus and PWA not closed."
+      "description": "Shared loading/recovery, stale view fence, keyboard tabs and permission-checked typed movements; final CI and complete action/performance/PWA tests open."
     },
     {
       "gate": "E4",
@@ -238,11 +284,11 @@
     },
     {
       "gate": "E7",
-      "description": "42S02/208 reproduced; archive correction and repeated ACL tests pending SQL; broader file, PWA, RBAC, recovery open."
+      "description": "Archive SQL2022 correction green; financial export view+print verified. Record-level branch/store grants absent; policy and migration required before enforcement, native SQL2014 open."
     },
     {
       "gate": "E8",
-      "description": "All 96 criteria registered; tests wired; exact HEAD CI pending; no invented PASS."
+      "description": "96 full criteria remain unpromoted; intermediate full CI green; obsolete workspace static assertion failed on new code and replaced with new contract. Re-run exact HEAD."
     },
     {
       "gate": "E9",
@@ -250,20 +296,19 @@
     }
   ],
   "blockers": [
-    "Archive correction and SQL040 populated restore passed three prior SQL2022 CI cycles; native SQL2014 and full exact Sovereign final-SHA evidence remain required.",
-    "Underlying error is confirmed 42S02/208 at count query; original raw object name unavailable. Removing temp table dependency validated by three successful runs.",
-    "Finish G4 runtime critical actions/record ACL, G5/G6 and E1–E9; actual UI contract step succeeded, visual manual review and full CI still open.",
-    "All-screen UX, PWA, commercial and native target evidence",
-    "Container has no GitHub DNS, native Windows SQL2014 or hardware; no full local clone/test",
-    "No historical customer data or 7–14 day pilot"
+    "Full branch/store/record authorization not implemented: BranchStores is organizational mapping, not per-user grants; approved mapping/default policy and migration required. No legacy access rules silently changed.",
+    "Full runtime action/subdialog execution and final screenshot manual review remain open; capture matrix is visible unexercised inventory only.",
+    "Latest workspace static regression expected obsolete global, contract updated; exact final HEAD CI required.",
+    "Native Windows SQL Server 2014, actual printers/scanner, matched performance and operational pilot not run.",
+    "No historical customer data or 7–14 day pilot."
   ],
-  "next_action": "Resolve latest PR #5 HEAD and exact CI. Do not reopen archive or SQL040 populated restore unless regression appears; retain native SQL2014 and scope limitations. Verify full browser, SQL and release jobs; inspect Sovereign screenshots; complete all-screen G4/E1/E3, KPI dictionary/drilldowns and remaining E gates.",
+  "next_action": "Resolve PR #5 HEAD; inspect new full CI and new ALL_SCREENS_CONTROL_MATRIX.csv plus all-screens screenshots; repair any genuine failure. Complete record grant policy/migration and deny-path tests across read/write/export/search/attachment, subdialog workflows, actual KPI source parity, accessibility zoom/contrast and native G5/G6. Do not merge/deploy.",
   "productionReady": false,
   "main_merge_authorized": false,
   "production_deployment_authorized": false,
   "verdict": "IMPLEMENTED_WITH_BLOCKERS",
-  "observed_head_before_evidence_commit": "1b7480670032d8789a4dca8f741a2f91ff38192f",
-  "tested_sha_scope": "Latest full six-job passing checkpoint PR #4; Sovereign exact final HEAD not certified",
+  "observed_head_before_evidence_commit": "d11f73a0f0bd143e131384c462d458fdca2f5c4f",
+  "tested_sha_scope": "Latest observed full green: first Deep Finalization batch. Subsequent navigation/mobile/runtime inventory changes not yet certified.",
   "verified_checkpoint_evidence": {
     "prior_archive_and_restore": {
       "source_sha": "512ccec4ec14bd7408acd4c436153c32473f3aea",

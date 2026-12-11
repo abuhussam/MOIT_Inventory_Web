@@ -3,3 +3,6 @@
 
 ## Verified follow-up
 PR #4 exact head 512ccec: 6/6 PASS (run 48890272649), plus two preceding full successful runs. Archive repeated page ACL and populated SQL040 restore passed. Sovereign source 8319e0f: Regression 451 total/450 pass/0 failures/1 native skip, all 3 new Decimal tests pass. New Chromium/Firefox contract step succeeds; full browser/SQL/release pending. No full candidate or GoldMaster. Continue from latest PR #5 HEAD and retain these evidence scopes. Never re-run successful work solely to inflate numbers; exact final SHA rerun still required.
+
+## دفعة Enterprise UI & Financial Workspace
+راجع G4_E1_E2_E3_DEEP_FINALIZATION_AR.md. CI 48893780025 كامل 6/6 (452+1 skip). أحدث عقد navigation يحتاج إعادة CI بعد تصحيح اختبار global القديم؛ G4/E1/E2/E3 مفتوحة ولا اعتماد نهائي.

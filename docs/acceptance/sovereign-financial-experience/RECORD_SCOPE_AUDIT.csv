@@ -1,0 +1,7 @@
+area,source,observed_scope,gap,status
+Session,app/main.py,SessionContext screen/action permissions,no actor branch or store grants,OPEN
+BranchStores,sql/006_AccountingCore.sql,BranchId and StoreId organizational association,not an actor grant table,OPEN
+Financial reports,app/routes_fin_reports.py and app/fin_reports_store.py,screen view and requested branch filtering,no actor branch predicate,OPEN
+Inventory movements,app/routes_ops.py,screen action checks,no actor grant across source and target stores,OPEN
+Sales and purchases,app/routes_sales.py and app/routes_purchasing.py,screen action permissions,document-level branch/store grant and line scope not established,OPEN
+Archive,app/archive_acl.py and app/archive_store.py,existing record predicates,review folder grant administration and legacy global admin policy without locking administrators out,OPEN
