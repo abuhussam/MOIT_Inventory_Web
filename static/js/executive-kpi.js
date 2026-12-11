@@ -96,6 +96,7 @@
 
   async function renderExecutiveKPIs(item, container, ctx) {
     const { apiFetch, escapeHtml, isActive = () => true } = ctx;
+    if(!isActive())return;
     container.innerHTML='<section class="panel section-card sovereign-kpi"><h3>المؤشرات التنفيذية</h3><p role="status" aria-live="polite">جارٍ قراءة نطاق الفروع...</p></section>';
     let brRes;
     try { brRes = await apiFetch('/api/accounting/branches'); }
@@ -557,7 +558,8 @@
         expBtn.addEventListener('click', async () => {
           if(expBtn.disabled)return;
           expBtn.disabled=true;
-          const current=()=>isActive()&&version===loadVersion&&request===requestVersion;
+          const exportRequest=requestVersion;
+          const current=()=>isActive()&&version===loadVersion&&exportRequest===requestVersion;
           try {
             const exQs = new URLSearchParams({ year: String(requestYear) });
             if (requestBranch) exQs.set('branch_id', requestBranch);
