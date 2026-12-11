@@ -250,7 +250,8 @@ def run(server, evidence=None):
         # Compare ordered complete rows of the critical tables for this small fixture.
         # Do not include audit rows: backup/restore intentionally append audit events.
         tables=('PurchaseInvoices','PurchaseInvoiceLines','Transactions','TransactionLines',
-                'JournalHeaders','JournalLines','ItemCosts','StockBalances','PostingRequests','TransactionAttachments')
+                'JournalHeaders','JournalLines','ItemCosts','StockBalances','PostingRequests','TransactionAttachments',
+                'SalesInvoices','SalesInvoiceLines','PosUnitBarcodes','PosDrafts','PosShifts','PosInvoicePayments','PosShiftInvoices')
         result={}
         with state.store._connect() as db:
             cur=db.cursor()
@@ -266,6 +267,11 @@ def run(server, evidence=None):
     backup_seconds=perf_counter()-backup_start
     target=backup_service.backup_dir/backup['file_name']
     require(backup['verified'] and target.is_file() and target.stat().st_size>0,'populated physical backup')
+    from app.backup_store import verify_backup_manifest, backup_digest
+    verify_backup_manifest(target,cfg.sql.database)
+    require(backup["sha256"]==backup_digest(target),"actual populated backup SHA-256")
+    require(backup["restore_tested"] is False,"VERIFYONLY not misrepresented as restore proof")
+
     mutation=dict(purchase,request_id=str(uuid4()),lines=[dict(purchase['lines'][0],quantity=1)])
     svc.create_purchase_invoice(mutation,1)
     require(snapshot()!=before_restore,'post-backup mutation exists')
@@ -289,7 +295,7 @@ def run(server, evidence=None):
         require(c.get(f'/api/ops/attachments/{attachment_id}').content==attachment_bytes,'exact attachment after restore')
         require(c.get('/api/fin-reports/trial-balance',params={'date_from':today,'date_to':today}).status_code==200,'financial report after restore')
     result={'status':'PASS','backup_seconds':round(backup_seconds,3),'restore_seconds':round(restore_seconds,3),
-            'backup_bytes':target.stat().st_size,'table_digests':before_restore,'checkdb_errors':0,
+            'backup_bytes':target.stat().st_size,'backup_sha256':backup['sha256'],'table_digests':before_restore,'checkdb_errors':0,
             'scope':'isolated populated synthetic lab, full backup; no PITR or production RPO/RTO certification'}
     print('PASS populated financial restore',json.dumps(result),flush=True)
     if evidence:
@@ -444,6 +450,142 @@ def run(server, evidence=None):
         saved=json.loads(evidence_path.read_text(encoding='utf-8'))
         saved['movement_parity']={'status':'PASS','cases':scenarios}
         evidence_path.write_text(json.dumps(saved,indent=2),encoding='utf-8')
+
+
+    # C02: actual bounded POS HTTP lookup against 100,000 synthetic items.
+    # Isolated DB only, same server and fixture, exact expected identities.
+    prefix="POSUAT"+uuid4().hex[:8]
+    with state.store._connect() as db:
+        cur=db.cursor()
+        cur.execute(""";WITH n AS (
+           SELECT TOP (100000) ROW_NUMBER() OVER(ORDER BY (SELECT NULL)) AS v
+           FROM sys.all_objects a CROSS JOIN sys.all_objects b CROSS JOIN sys.all_objects c)
+           INSERT dbo.Items(ItemCode,ItemName,CategoryId,UnitId,IsActive)
+           SELECT ?+RIGHT('000000'+CONVERT(varchar(6),v),6),
+                  N'صنف اختبار '+?+N' '+RIGHT('000000'+CONVERT(varchar(6),v),6),?,?,1 FROM n""",
+                    (prefix,prefix,category,uid))
+        db.commit()
+        count=cur.execute("SELECT COUNT_BIG(*) FROM dbo.Items WHERE ItemCode LIKE ?",(prefix+"%",)).fetchone()[0]
+        require(count==100000,'C02 exact fixture size')
+        index=cur.execute("SELECT COUNT(*) FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.Items') AND name=N'IX_Items_PosActiveName' AND is_disabled=0").fetchone()[0]
+        require(index==1,'C02 index enabled')
+    samples=[]
+    with TestClient(app) as lookup_client:
+        require(lookup_client.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'C02 login')
+        def lookup(q,contains=False):
+            t=perf_counter()
+            resp=lookup_client.get('/api/sales/pos-search',params={'search':q,'contains':str(contains).lower(),'limit':40})
+            elapsed=(perf_counter()-t)*1000
+            require(resp.status_code==200,'C02 HTTP '+str(resp.status_code))
+            rows=resp.json()['items']
+            require(len(rows)<=40,'C02 bounded response')
+            return rows,elapsed,len(resp.content)
+        for code in (1,100000,50000):
+            rows,_,_=lookup(prefix+str(code).zfill(6))
+            require(len(rows)==1 and rows[0]['item_code']==prefix+str(code).zfill(6),'C02 warmup exact identity')
+        for i in range(30):
+            code=1+(i*3571)%100000
+            expected=prefix+str(code).zfill(6)
+            q=expected if i%2==0 else "صنف اختبار "+prefix+" "+str(code).zfill(6)
+            rows,elapsed,size=lookup(q)
+            require(len(rows)==1 and rows[0]['item_code']==expected,'C02 exact code/name search')
+            samples.append({"ms":elapsed,"bytes":size,"mode":"CODE" if i%2==0 else "NAME"})
+        rows,_,_=lookup(prefix)
+        require(len(rows)==40,'C02 common-prefix bounded results')
+        rows,_,_=lookup(prefix+"NO_MATCH")
+        require(not rows,'C02 missing result')
+        rows,_,_=lookup(prefix+"%")
+        require(not rows,'C02 wildcard literal')
+        rows,contains_ms,_=lookup(prefix+" 100000",True)
+        require(len(rows)==1 and rows[0]['item_code']==prefix+"100000",'C02 substring fallback')
+    times=sorted(x["ms"] for x in samples)
+    lookup_evidence={"fixture_items":int(count),"samples":samples,"p50_ms":median(times),
+        "p95_ms":times[math.ceil(len(times)*.95)-1],"max_ms":max(times),
+        "contains_sample_ms":contains_ms,"index_present":True,
+        "scope":"isolated SQL HTTP TestClient warm, sequential indexed prefix requests",
+        "threshold_p95_ms":500}
+    print("C02 POS lookup",json.dumps(lookup_evidence),flush=True)
+    if evidence:
+        saved=json.loads(Path(evidence).read_text(encoding='utf-8'))
+        saved["pos_search_100k"]=lookup_evidence
+        Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
+    require(lookup_evidence["p95_ms"]<=500,"C02 POS 100k prefix P95 exceeds 500ms")
+    print("PASS C02 100k bounded indexed POS search",flush=True)
+
+    # G3 portfolio scaling: existing 100k-item catalogue plus actual posted
+    # documents in the isolated lab store. Do not invent financial movements.
+    # This measures sparse activity, not a fully populated 100k-SKU sales history.
+    portfolio_results={}
+    with TestClient(app) as portfolio_client:
+        require(portfolio_client.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'G3 portfolio login')
+        # Real financial activity on the same store, with independent expected values.
+        # Retain an unsold positive item and create two sold items with distinct profit.
+        branch=next(b for b in state.acct_svc.list_branches() if b.get("is_main"))["branch_id"]
+        cc=state.acct_svc.list_cost_centers(include_inactive=False)
+        if cc:
+            ccid=cc[0]["cost_center_id"]
+        else:
+            r=portfolio_client.post("/api/accounting/cost-centers",json=dict(center_name="G3 portfolio lab",center_code="G3PORT",branch_id=branch))
+            require(r.status_code==200,"G3 cost center "+r.text[:300])
+            ccid=r.json()["item"]["cost_center_id"]
+        r=portfolio_client.post("/api/sales/customers",json=dict(customer_name="G3 portfolio lab customer"))
+        require(r.status_code==200,"G3 customer "+r.text[:300])
+        customer=r.json()["item"]["customer_id"]
+        expected={}
+        for n,qty,price in ((1,2,15),(2,1,14)):
+            product=store.create_item("G3 active portfolio "+str(n),category,uid,1)["item_id"]
+            r=portfolio_client.post("/api/purchasing/invoices",json=dict(request_id=str(uuid4()),supplier_id=supplier,
+                store_id=sid,invoice_date=today,payment_type="CREDIT",
+                lines=[dict(item_id=product,unit_id=uid,quantity=5,unit_price_foreign=10)]))
+            require(r.status_code==200,"G3 receipt "+r.text[:300])
+            r=portfolio_client.post("/api/sales/invoices",json=dict(request_id=str(uuid4()),customer_id=customer,branch_id=branch,
+                store_id=sid,cost_center_id=ccid,invoice_date=today,payment_type="CREDIT",
+                lines=[dict(item_id=product,unit_id=uid,quantity=qty,unit_price_foreign=price)]))
+            require(r.status_code==200,"G3 sale "+r.text[:300])
+            expected[product]=Decimal(qty*(price-10))
+        for mode in ('profit','fast','idle'):
+            observations=[]
+            baseline=None
+            for iteration in range(33):
+                start=perf_counter()
+                resp=portfolio_client.get('/api/kpi/inventory-insight/portfolio',params={
+                    'store_id':sid,'date_from':today,'date_to':today,'mode':mode,'limit':50})
+                elapsed=(perf_counter()-start)*1000
+                require(resp.status_code==200,'G3 portfolio HTTP '+mode+' '+str(resp.status_code))
+                data=resp.json()
+                require(data['store_id']==sid and data['mode']==mode and len(data['items'])<=50,
+                        'G3 portfolio scope or cap')
+                require(data['posting'] is False and data['historical_coverage_verified'] is False,
+                        'G3 portfolio not an audited historical statement')
+                if baseline is None:baseline=data
+                require(data==baseline,'G3 portfolio stable repeated result '+mode)
+                if mode=='profit':
+                    require(all(r['gross_profit'] is not None for r in data['items']),'G3 missing cost evidence')
+                    values=[Decimal(r['gross_profit']) for r in data['items']]
+                    require(values==sorted(values,reverse=True),'G3 profit ordering')
+                    require({r['item_id']:Decimal(r['gross_profit']) for r in data['items'] if r['item_id'] in expected}==expected,'G3 actual posted profit evidence')
+                elif mode=='fast':
+                    values=[r['sale_lines'] for r in data['items']]
+                    require(all(v>0 for v in values) and values==sorted(values,reverse=True),'G3 activity ordering')
+                    require(set(expected)<=set(r['item_id'] for r in data['items']),'G3 active items returned')
+                else:
+                    require(all(r['stock_quantity'] is not None and Decimal(r['stock_quantity'])>0 and r['sale_lines']==0
+                                for r in data['items']),'G3 idle recorded positive stock only')
+                    require(iid in {r['item_id'] for r in data['items']},'G3 idle fixture returned')
+                if iteration>=3:observations.append({"ms":elapsed,"bytes":len(resp.content)})
+            times=sorted(r['ms'] for r in observations)
+            result={"samples":observations,"p50_ms":median(times),"p95_ms":times[math.ceil(len(times)*.95)-1],
+                    "max_ms":max(times),"returned_rows":len(baseline['items']),"threshold_p95_ms":1000}
+            portfolio_results[mode]=result
+            require(result['p95_ms']<=1000,'G3 portfolio 100k P95 > 1000ms '+mode)
+    portfolio_evidence={"fixture_items":int(count),"store_id":sid,"modes":portfolio_results,
+        "scope":"isolated SQL HTTP TestClient, 100k additional catalogue items, existing sparse posted activity, 3 warmup + 30 sequential per mode"}
+    if evidence:
+        saved=json.loads(Path(evidence).read_text(encoding='utf-8'))
+        saved["g3_portfolio_100k"]=portfolio_evidence
+        Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
+    print("PASS G3 portfolio 100k",json.dumps(portfolio_evidence),flush=True)
+
 
 
 if __name__=="__main__":

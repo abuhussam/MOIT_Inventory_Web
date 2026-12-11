@@ -10,10 +10,11 @@ import re
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from app.config import AppSettings
 from app.db import SqlServerDataStore, _AutoCloseConn
+from app.posting_transaction import transaction
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -72,8 +73,26 @@ class TestV1901RC3Sql2014UiPerf(unittest.TestCase):
         store = SqlServerDataStore(AppSettings())
         connect_calls = {"n": 0}
         database = {"active": True, "view": True}
+        cursors = []
+        case = self
 
         class _MockCur:
+            def __init__(self):
+                self.drained = False
+                self.closed = False
+                cursors.append(self)
+
+            def nextset(self):
+                case.assertFalse(self.closed)
+                case.assertFalse(self.drained)
+                self.drained = True
+                return None  # No additional ODBC result sets.
+
+            def close(self):
+                case.assertTrue(self.drained)
+                case.assertFalse(self.closed)
+                self.closed = True
+
             def execute(self, sql, params=()):
                 self._sql = sql
 
@@ -106,11 +125,38 @@ class TestV1901RC3Sql2014UiPerf(unittest.TestCase):
             self.assertEqual(u["username"], "admin")
             self.assertTrue(p["Dashboard"]["can_view"])
         self.assertEqual(connect_calls["n"], 6)
+        self.assertEqual(len(cursors), 6)
+        self.assertTrue(all(cur.closed and cur.drained for cur in cursors))
 
         database.update(active=False,view=False)
         self.assertIsNone(store.get_active_user_by_id(1))
         self.assertFalse(store.get_user_permissions(1)["Dashboard"]["can_view"])
         self.assertEqual(connect_calls["n"], 8)
+        self.assertEqual(len(cursors), 8)
+        self.assertTrue(all(cur.closed and cur.drained for cur in cursors))
+
+    def test_03b_sql_permission_reads_drain_borrowed_cursors_without_closing_transaction(self):
+        store = SqlServerDataStore(AppSettings())
+        raw = MagicMock()
+        setup, user, perms = [MagicMock() for _ in range(3)]
+        for cur in (setup, user, perms):
+            cur.nextset.side_effect = [True, None]
+        user.fetchone.return_value = (1, "admin", "مدير النظام", "hash", "salt")
+        perms.fetchall.return_value = [("Dashboard", 0, 1, 1, 1, 1)]
+        raw.cursor.side_effect = [setup, user, perms]
+        with patch("pyodbc.connect", return_value=raw) as connect:
+            with transaction(store):
+                self.assertEqual(store.get_active_user_by_id(1)["username"], "admin")
+                self.assertFalse(store.get_user_permissions(1)["Dashboard"]["can_view"])
+                for cur in (setup, user, perms):
+                    self.assertEqual(cur.nextset.call_count, 2)
+                    cur.close.assert_called_once()
+                raw.close.assert_not_called()
+                raw.commit.assert_not_called()
+            connect.assert_called_once()
+        raw.commit.assert_called_once()
+        raw.rollback.assert_not_called()
+        raw.close.assert_called_once()
 
     def test_04_light_and_cyber_prism_erp_subtab_active_contrast_and_skeleton_debounce(self):
         css = (ROOT / "static/css/theme.css").read_text(encoding="utf-8")

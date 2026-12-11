@@ -3,13 +3,15 @@
 Example: python -m acceptance.run_historical_audit --server .\\SQLEXPRESS
  --database ERP_AUDIT_COPY --enqueue --drain --confirm-isolated-copy
 Never point at the live database. Restart the same command without --enqueue.
+Transient failures are delayed (30/60 seconds); a drain with pending work exits 2.
+Permanent target/identity failures require operator review, not automatic replay.
 """
 import argparse
 import json
 import hashlib
 from contextlib import closing
 from pathlib import Path
-from app.audit_jobs import AuditJobs, CLONE_NAME
+from app.audit_jobs import AuditJobs, CLONE_NAME, PermanentAuditError
 from app.config import SqlServerConfig
 from app.reconciliation import audit_cursor
 
@@ -20,9 +22,9 @@ def clone_identity(cur,target):
         CAST(SERVERPROPERTY('ServerName') AS nvarchar(128)),create_date
         FROM sys.databases WHERE name=DB_NAME()""").fetchone()
     if not row or str(row[0]).casefold()!=target.casefold() or str(row[1]).upper()!="READ_ONLY":
-        raise RuntimeError("Target must be an explicitly read-only clone.")
+        raise PermanentAuditError("Target must be an explicitly read-only clone.")
     if not row[3] or row[4] is None:
-        raise RuntimeError("Missing SQL clone identity.")
+        raise PermanentAuditError("Missing SQL clone identity.")
     return {"database":str(row[0]),"engine":str(row[2]),"server":str(row[3]),"created":str(row[4])}
 
 
@@ -33,14 +35,14 @@ def audit_clone(server, target, *, identity_only=False, expected=None, config=No
     # Trusted local login only; no passwords persisted in queue.
     cfg=config or SqlServerConfig(server=server,database=target)
     if cfg.database.casefold()!=target.casefold():
-        raise ValueError('Configuration target mismatch.')
+        raise PermanentAuditError("Configuration target mismatch.")
     with closing(pyodbc.connect(cfg.build_connection_string(),autocommit=True)) as db:
         db.timeout=120
         cur=db.cursor()
         try:
             identity=clone_identity(cur,target)
             if expected is not None and identity!=expected:
-                raise RuntimeError("SQL clone identity changed.")
+                raise PermanentAuditError("SQL clone identity changed.")
             if identity_only:
                 return identity
             result=audit_cursor(cur)

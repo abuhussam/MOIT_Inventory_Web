@@ -356,7 +356,6 @@ class ArchiveDmsService:
 
     def _sql_documents_paged(self, actor_id, folder_id, search, confidentiality, page, page_size):
         """Authorize, count and page in SQL, not in a full Python document snapshot."""
-        import math
         q = search.strip()
         conf_int = CONF_TO_INT.get(confidentiality) if confidentiality else None
         if confidentiality and conf_int is None:
@@ -366,12 +365,18 @@ class ArchiveDmsService:
             if not has_permission(rights.permissions, "Archive", "view"):
                 raise PermissionError("لا توجد صلاحية عرض الأرشيف.")
             secret = has_permission(rights.permissions, "ArchiveSecret", "view")
-            allowed = [(fid,) for fid in rights.folders if rights.folder(fid, "view")]
+            # Carry only server-authorized integer folder IDs in a bound XML
+            # value. SQL Server 2014 supports xml.nodes; no session temp table,
+            # prepared temp-table metadata or 2100-parameter expansion is needed.
+            allowed = sorted(int(fid) for fid in rights.folders if rights.folder(fid, "view"))
+            allowed_xml = "<folders>" + "".join(f"<id>{fid}</id>" for fid in allowed) + "</folders>"
+            folder_prefix = """DECLARE @ArchiveAllowedXml xml=CONVERT(xml,CAST(? AS nvarchar(max)));
+                ;WITH AllowedFolders AS (
+                    SELECT A.N.value('(text())[1]','int') AS FolderId
+                    FROM @ArchiveAllowedXml.nodes('/folders/id') AS A(N)
+                ) """
             cur = conn.cursor()
             try:
-                cur.execute("CREATE TABLE #ArchivePageFolders (FolderId int NOT NULL PRIMARY KEY)")
-                if allowed:
-                    cur.executemany("INSERT INTO #ArchivePageFolders(FolderId) VALUES (?)", allowed)
                 # Mirrors ArchiveACL.document(view): explicit document rules are restrictive;
                 # an owner exception exists only if no rule for the requesting principal.
                 where = """FROM dbo.ArchiveDocuments D WITH (HOLDLOCK)
@@ -379,7 +384,7 @@ class ArchiveDmsService:
                     AND (?=1 OR ISNULL(D.ConfidentialityLevel,0)<2)
                     AND (? IS NULL OR ISNULL(D.ConfidentialityLevel,0)=?)
                     AND (? IS NULL OR D.FolderId=?)
-                    AND (EXISTS (SELECT 1 FROM #ArchivePageFolders A WHERE A.FolderId=D.FolderId)
+                    AND (EXISTS (SELECT 1 FROM AllowedFolders A WHERE A.FolderId=D.FolderId)
                          OR (D.FolderId IS NULL AND ?=1))
                     AND (?=N'' OR D.Title LIKE N'%' + ? + N'%' OR D.DocumentNo LIKE N'%' + ? + N'%' OR ISNULL(D.EntityName,N'') LIKE N'%' + ? + N'%')
                     AND (NOT EXISTS (SELECT 1 FROM dbo.ArchiveDocumentPermissions P WITH (HOLDLOCK) WHERE P.DocumentId=D.DocumentId)
@@ -388,12 +393,12 @@ class ArchiveDmsService:
                          OR (D.OwnerUserId=? AND NOT EXISTS (SELECT 1 FROM dbo.ArchiveDocumentPermissions P WITH (HOLDLOCK) WHERE P.DocumentId=D.DocumentId AND P.UserId=?)))"""
                 args = (int(secret), conf_int, conf_int, folder_id, folder_id, int(not rights.rules), q, q, q, q,
                         actor_id, actor_id, actor_id, actor_id)
-                cur.execute("SELECT COUNT_BIG(*) " + where, args)
+                cur.execute(folder_prefix + "SELECT COUNT_BIG(*) " + where, (allowed_xml,) + args)
                 total = int(cur.fetchone()[0])
-                pages = max(1, math.ceil(total / page_size))
+                pages = max(1, (total + page_size - 1) // page_size)
                 cur_page = min(page, pages)
                 # Select the authorized page IDs before obtaining attachment metadata; never SELECT FileData.
-                cur.execute("""WITH PageIds AS (SELECT D.DocumentId """ + where + """
+                cur.execute(folder_prefix + """, PageIds AS (SELECT D.DocumentId """ + where + """
                         ORDER BY D.DocumentId DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY)
                     SELECT D.DocumentId,D.DocumentNo,ISNULL(D.DocumentType,N''),ISNULL(D.ReferenceNo,N''),
                            CONVERT(nvarchar(10),D.DocumentDate,120),ISNULL(D.EntityName,N''),D.Title,D.FolderId,
@@ -403,7 +408,7 @@ class ArchiveDmsService:
                     LEFT JOIN dbo.ArchiveFolders F WITH (HOLDLOCK) ON F.FolderId=D.FolderId
                     OUTER APPLY (SELECT TOP 1 FileId,FileName,ISNULL(FileSizeBytes,DATALENGTH(FileData)) FileSizeBytes
                                  FROM dbo.ArchiveDocumentFiles WITH (HOLDLOCK) WHERE DocumentId=D.DocumentId ORDER BY IsPrimary DESC,FileId ASC) AF
-                    ORDER BY D.DocumentId DESC;""", args + ((cur_page - 1) * page_size, page_size))
+                    ORDER BY D.DocumentId DESC;""", (allowed_xml,) + args + ((cur_page - 1) * page_size, page_size))
                 rows = [{"document_id":int(r[0]),"document_no":str(r[1]),"document_type":str(r[2]),
                          "reference_no":str(r[3]),"document_date":str(r[4]),"entity_name":str(r[5]),"title":str(r[6]),
                          "folder_id":int(r[7]) if r[7] else None,"folder_path":str(r[8] or ""),"is_protected":bool(r[9]),

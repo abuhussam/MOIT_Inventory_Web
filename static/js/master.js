@@ -855,6 +855,32 @@
           });
       };
 
+      const openUnitBarcodeModal = async (rec, u) => {
+        const endpoint = `/api/master/items/units/${u.item_unit_id}/barcodes`;
+        const res = await apiFetch(endpoint);
+        const codes = res.items || [];
+        const modal = openDynamicModal('باركود الوحدة — ' + u.unit_name, `
+          <p style="color:var(--muted);">ربط رمز مسح مستقل بهذه الوحدة. الأصفار البادئة محفوظة.</p>
+          <div class="table-wrap"><table><thead><tr><th>الباركود</th><th>الإجراء</th></tr></thead><tbody>
+          ${codes.map(b=>`<tr><td class="mono">${escapeHtml(b.barcode)}</td><td>${item.can_delete ? `<button type="button" class="btn btn-sm btn-danger del-unit-code" data-code="${escapeHtml(b.barcode)}">إلغاء الربط</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="2">لا توجد أكواد مرتبطة</td></tr>'}
+          </tbody></table></div>
+          ${item.can_edit ? '<form><div class="field"><label>باركود الوحدة</label><input name="barcode" class="input mono" type="text" maxlength="64" pattern="[A-Za-z0-9._-]+" required></div><button type="submit" class="btn btn-primary">ربط الباركود</button></form>' : ''}
+          <button type="button" class="btn" id="backToItemUnits">العودة إلى الوحدات</button>`, async(form,close)=>{
+            await apiFetch(endpoint,{method:'POST',body:JSON.stringify({barcode:new FormData(form).get('barcode')})});
+            close(); await openUnitBarcodeModal(rec,u);
+          });
+        modal.backdrop.querySelector('#backToItemUnits').addEventListener('click',async()=>{
+          modal.close(); await openUnitsModal(rec);
+        });
+        modal.backdrop.querySelectorAll('.del-unit-code').forEach(btn=>btn.addEventListener('click',async()=>{
+          if (typeof window.openGlassConfirmModal!=='function' || !await window.openGlassConfirmModal('إلغاء ربط هذا الباركود؟')) return;
+          btn.disabled=true;
+          try {
+            await apiFetch(endpoint+'/'+encodeURIComponent(btn.dataset.code),{method:'DELETE'});
+            modal.close(); await openUnitBarcodeModal(rec,u);
+          } catch(err) { if(window.showToast) window.showToast(err.message,'error'); btn.disabled=false; }
+        }));
+      };
       const openUnitsModal = async (rec) => {
         const res = await apiFetch(`/api/master/items/${rec.item_id}/units`);
         const iuRows = res.items || [];
@@ -862,13 +888,14 @@
         const { close } = openDynamicModal(`وحدات ومعاملات التحويل — ${escapeHtml(rec.item_name)}`, `
           <div class="table-wrap" style="margin-bottom:18px;">
             <table>
-              <thead><tr><th>الوحدة</th><th>معامل التحويل</th><th>افتراضية</th><th>حذف</th></tr></thead>
+              <thead><tr><th>الوحدة</th><th>معامل التحويل</th><th>افتراضية</th><th>الباركود</th><th>حذف</th></tr></thead>
               <tbody>
                 ${iuRows.map((u) => `
                   <tr>
                     <td>${escapeHtml(u.unit_name)}</td>
                     <td class="mono">${u.conversion_factor}</td>
                     <td>${u.is_default ? '<span class="pill pill-ok">افتراضية</span>' : '—'}</td>
+                    <td><button type="button" class="btn btn-sm unit-barcode-btn" data-iuid="${u.item_unit_id}">إدارة الباركود</button></td>
                     <td>${item.can_delete ? `<button type="button" class="btn btn-sm btn-danger del-iu" data-iuid="${u.item_unit_id}">حذف</button>` : ''}</td>
                   </tr>`).join('')}
               </tbody>
@@ -899,6 +926,12 @@
             openUnitsModal(rec);
             load();
           }, true);
+        document.querySelectorAll('.unit-barcode-btn').forEach(btn=>btn.addEventListener('click',async()=>{
+          const unit=iuRows.find(u=>Number(u.item_unit_id)===Number(btn.dataset.iuid));
+          if(!unit) return;
+          try { await openUnitBarcodeModal(rec,unit); }
+          catch(err) { if(window.showToast) window.showToast(err.message,'error'); }
+        }));
         document.querySelectorAll('.del-iu').forEach((b) => b.addEventListener('click', async () => {
           await apiFetch(`/api/master/items/units/${b.dataset.iuid}`, { method: 'DELETE' });
           close();

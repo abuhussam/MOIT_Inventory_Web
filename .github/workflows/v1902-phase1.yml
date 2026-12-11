@@ -1,8 +1,8 @@
 name: v19.0.2 verification (candidate)
 on:
   push:
-    branches: [fix/v19.0.2-hardening, fix/v19.1-financial-integrity, feature/v19.2-enterprise-ux-turbocore, feature/v19.2-phase2-workspace-lab, feature/v19.2-phase3-financial-entry-lab, feature/v19.2-phase4-design-performance-lab, feature/v19.2-phase5-certification-lab, feature/v19.3-financial-turbocore]
-    paths: ['app/**', 'sql/**', 'static/**', 'tests/**', 'requirements.txt', 'acceptance/**.py', 'acceptance/**.sh', 'acceptance/**.cjs', '.github/workflows/v1902-phase1.yml']
+    branches: [fix/v19.0.2-hardening, fix/v19.1-financial-integrity, feature/v19.2-enterprise-ux-turbocore, feature/v19.2-phase2-workspace-lab, feature/v19.2-phase3-financial-entry-lab, feature/v19.2-phase4-design-performance-lab, feature/v19.2-phase5-certification-lab, feature/v19.3-financial-turbocore, feature/v20.0-commercial-reliability]
+    paths: ['app/**', 'sql/**', 'static/**', 'tests/**', 'requirements.txt', 'acceptance/**.py', 'acceptance/**.sh', 'acceptance/**.cjs', 'docs/acceptance/v20.0-commercial-reliability/**', '.github/workflows/v1902-phase1.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +12,7 @@ concurrency:
 jobs:
   regression:
     # Explicit focused SQL iterations are not final certification.
-    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[sql-lab-only]') }}
+    if: ${{ github.ref == 'refs/heads/feature/v20.0-commercial-reliability' || github.event_name != 'push' || !contains(github.event.head_commit.message, '[sql-lab-only]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -36,6 +36,9 @@ jobs:
           node acceptance/v192_phase3_contract.cjs
           node acceptance/v192_phase4_contract.cjs
           node acceptance/v1902/phase3_sw_contract.cjs
+      - name: G4 source action inventory (not certification)
+        if: ${{ github.ref == 'refs/heads/feature/v20.0-commercial-reliability' }}
+        run: python acceptance/g4_control_inventory.py
       - name: Regression
         run: |
           set -o pipefail
@@ -44,7 +47,9 @@ jobs:
         if: always()
         with:
           name: regression-evidence
-          path: regression.log
+          path: |
+            regression.log
+            g4-inventory-evidence/
           retention-days: 7
   sql2022:
     runs-on: ubuntu-24.04
@@ -73,7 +78,7 @@ jobs:
             release-package/
           retention-days: 7
   browser:
-    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[sql-lab-only]') }}
+    if: ${{ github.ref == 'refs/heads/feature/v20.0-commercial-reliability' || github.event_name != 'push' || !contains(github.event.head_commit.message, '[sql-lab-only]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -100,7 +105,7 @@ jobs:
           retention-days: 7
   invoice-dom:
     # Dedicated diagnostic: very large UI fixture; no SQL writes or production data.
-    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore') }}
+    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore' || github.ref == 'refs/heads/feature/v20.0-commercial-reliability') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -122,7 +127,7 @@ jobs:
           path: invoice-catalog-evidence/
           retention-days: 7
   supply-chain:
-    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore') }}
+    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore' || github.ref == 'refs/heads/feature/v20.0-commercial-reliability') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -152,7 +157,7 @@ jobs:
           retention-days: 14
 
   release-evidence:
-    if: ${{ always() && (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore') }}
+    if: ${{ always() && (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore' || github.ref == 'refs/heads/feature/v20.0-commercial-reliability') }}
     needs: [regression, sql2022, browser, invoice-dom, supply-chain]
     runs-on: ubuntu-24.04
     timeout-minutes: 10

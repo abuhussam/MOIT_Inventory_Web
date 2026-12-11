@@ -67,6 +67,25 @@ with sync_playwright() as p:
         assert page.locator('#'+other).inner_text() == 'second'
         assert page.locator('#f1').get_attribute('aria-describedby') == 'help'
         results.append({'browser':name,'case':'UX-0004/0030 actual field error isolation','status':'PASS'})
+        # Actual shared modal: accessible title, keyboard focus containment and return.
+        page.evaluate("""() => {
+          const b=document.createElement('button');b.id='g4Launcher';b.textContent='Launch';document.body.append(b);b.focus();
+          window.g4Dialog=GlassModalPro.open({title:'اختبار لوحة المفاتيح',bodyHtml:'<label>المبلغ <input id="g4Amount"></label><button id="g4Last" type="button">آخر</button>'});
+        }""")
+        page.wait_for_function("document.activeElement.id==='g4Amount'")
+        dialog=page.get_by_role('dialog',name='اختبار لوحة المفاتيح')
+        assert dialog.count()==1
+        page.locator('#g4Last').focus()
+        page.keyboard.press('Tab')
+        assert page.evaluate("document.activeElement.classList.contains('erp-m-close')")
+        page.keyboard.press('Shift+Tab')
+        assert page.evaluate("document.activeElement.id")=='g4Last'
+        page.locator('#g4Launcher').focus()
+        page.keyboard.press('Tab')
+        assert dialog.evaluate("el=>el.contains(document.activeElement)")
+        page.keyboard.press('Escape')
+        page.wait_for_function("document.activeElement.id==='g4Launcher'")
+        results.append({'browser':name,'case':'G4 shared dialog accessible name, keyboard containment, Escape and return','status':'PASS'})
         page.add_script_tag(content=excerpt(source('app.js'), '  window.openGlassConfirmModal = function', '  window.validateDateRangeUI'))
         page.add_script_tag(content=source('sales.js'))
         page.evaluate("""async () => {
@@ -74,12 +93,29 @@ with sync_playwright() as p:
           window.newPostingId=()=>crypto.randomUUID();
           window.showToast=()=>{};
           window.postCalls=0;
+          window.lotPlanCalls=0;
+          window.posPostingPayload=null;
+          window.scanLookups=[];
+          window.scanGate=new Promise(resolve=>{window.scanRelease=resolve;});
           const fixture = async (url,opts={})=>{
-            if(opts.method==='POST') { window.postCalls++; throw Error('posting prohibited in fixture'); }
+            if(url==='/api/sales/pos/lot-plan'&&opts.method==='POST'){
+              window.lotPlanCalls++;
+              return {required:true,items:[{item_name:'Fixture item',batch_code:'B-EARLY',expiry_date:'2099-01-01',quantity:'100'}],confirmation:'a'.repeat(64),posting:false};
+            }
+            if(opts.method==='POST') { window.postCalls++;window.posPostingPayload=JSON.parse(opts.body);throw Error('posting prohibited in fixture'); }
             if(url.includes('/customers')) return {items:[{customer_id:1,customer_name:'Fixture customer'}]};
             if(url.includes('/stores')) return {items:[{store_id:1,store_name:'Fixture store',is_leaf:true,is_active:true}]};
             if(url.includes('/units')) return {items:[{unit_id:1,unit_name:'Unit'}]};
             if(url.includes('/prices/resolve')) return {source:'LIST',sale_price_base:12.3456};
+            if(url.includes('/pos-item/')) {
+              const code=decodeURIComponent(url.split('/').pop());
+              window.scanLookups.push(code);
+              await window.scanGate;
+              if(code!=='001') throw Error('unknown fixture barcode');
+              return {item:{item_id:1,item_code:'001',item_name:'Fixture item',unit_id:1}};
+            }
+            if(url==='/api/sales/pos/workspace') return {enabled:false};
+            if(url.startsWith('/api/sales/pos-search?')) return {items:[{item_id:1,item_code:'001',item_name:'Fixture item',unit_id:1}],limit:40,mode:'PREFIX'};
             if(url.includes('/items')) return {items:[{item_id:1,item_code:'001',item_name:'Fixture item',unit_id:1}]};
             throw Error('unexpected fixture URL: '+url);
           };
@@ -110,6 +146,48 @@ with sync_playwright() as p:
         assert page.locator('.pos-c-qty').count() == 0
         assert page.evaluate('window.postCalls') == 0
         results.append({'browser':name,'case':'UX-0019/0022 actual POS invalid values and confirmed clear','status':'PASS'})
+        # Use the actual input/Enter listener while the first API lookup is held.
+        # 100 rapid valid scans plus an unknown code must not overwrite input or
+        # allow posting before the queue settles. Synthetic keyboard events.
+        page.evaluate("""() => {
+          const search=document.querySelector('#posSearch');
+          search.focus();
+          for(let i=0;i<101;i++){
+            search.value=i===50?'missing':'001';
+            search.dispatchEvent(new Event('input',{bubbles:true}));
+            search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+            if(search.value!=='') throw Error('scan input not cleared synchronously');
+          }
+        }""")
+        assert page.locator('#posPayCash').is_disabled()
+        assert page.locator('#posClear').is_disabled()
+        assert page.evaluate('window.scanLookups') == ['001']
+        assert page.evaluate('window.postCalls') == 0
+        page.evaluate('window.scanRelease()')
+        page.wait_for_function("""() => document.querySelector('#posScanStatus').textContent.includes('معلقة: 0') &&
+          document.querySelector('.pos-c-qty')?.value==='100'""")
+        assert page.evaluate('window.scanLookups') == ['001']*50+['missing']+['001']*50
+        assert 'مضافة: 100' in page.locator('#posScanStatus').inner_text()
+        assert 'مرفوضة: 1' in page.locator('#posScanStatus').inner_text()
+        assert page.locator('#posPayCash').is_enabled()
+        assert page.evaluate('window.postCalls') == 0
+        results.append({'browser':name,'case':'v20 POS FIFO 100 valid scans + one rejection, actual DOM with synthetic API','status':'PASS'})
+        # The physical FEFO confirmation must await a real affirmative click.
+        page.locator('#posPayCash').click()
+        page.locator('#gcNo').wait_for()
+        assert 'B-EARLY' in page.locator('#glassConfirmBackdrop').inner_text()
+        assert page.evaluate('window.postCalls')==0
+        page.locator('#gcNo').click()
+        page.wait_for_function("!document.querySelector('#posPayCash').disabled")
+        assert page.evaluate('window.postCalls')==0
+        page.locator('#posPayCash').click()
+        page.locator('#gcYes').wait_for()
+        assert page.evaluate('window.postCalls')==0
+        page.locator('#gcYes').click()
+        page.wait_for_function('window.postCalls===1')
+        assert page.evaluate('window.posPostingPayload.lot_confirmation')=='a'*64
+        results.append({'browser':name,'case':'G3 POS FEFO operator cancel/confirm gates actual posting call','status':'PASS'})
+
         # Actual shared paste preview UI, deliberately no backend writes.
         page.reload()
         page.set_content('<main id="masterView"></main>')
@@ -137,12 +215,12 @@ with sync_playwright() as p:
         # Real returns screen, simulated lost response after a committed write.
         page.reload()
         page.set_content('<main id="masterView"></main>')
+        page.add_script_tag(content=excerpt(source('app.js'), '  window.openGlassConfirmModal = function', '  window.validateDateRangeUI'))
         page.add_script_tag(content=source('returns.js'))
         page.evaluate("""async () => {
           sessionStorage.clear();
           window.newPostingId=()=>crypto.randomUUID();
           window.showToast=()=>{};
-          window.GlassModalPro={askConfirm:async()=>true};
           window.returnWrites=[];
           window.fixture=async(url,opts={})=>{
             if(opts.method==='POST') { window.returnWrites.push(JSON.parse(opts.body)); throw Error('response lost'); }
@@ -157,6 +235,15 @@ with sync_playwright() as p:
         page.locator('#retLoadLinesBtn').click()
         page.locator('.ret-qty-input').fill('0.125')
         page.locator('#retSubmitBtn').click()
+        page.locator('#gcNo').wait_for()
+        assert page.evaluate('returnWrites.length')==0
+        page.locator('#gcNo').click()
+        page.wait_for_function("!document.querySelector('#retSubmitBtn').disabled")
+        assert page.evaluate('returnWrites.length')==0
+        page.locator('#retSubmitBtn').click()
+        page.locator('#gcYes').wait_for()
+        assert page.evaluate('returnWrites.length')==0
+        page.locator('#gcYes').click()
         page.locator('#retCheckPending').wait_for()
         assert page.evaluate('returnWrites.length')==1
         assert page.evaluate('returnWrites[0].lines[0].quantity')=='0.125'

@@ -3588,6 +3588,7 @@ tbody tr:hover {
 
 .erp-glass-modal {
   width: min(var(--erp-modal-w, 680px), calc(100vw - 20px));
+  max-width: min(var(--erp-modal-w, 680px), calc(100vw - 20px));
   max-height: 92vh;
   overflow-y: auto;
   background: var(--bg-elev);

@@ -133,24 +133,30 @@ def issue_session_token(
 
 def decode_and_verify_token(token: str, signing_secret: str) -> Optional[Dict[str, Any]]:
     """Verifies HS256 signature and expiration; returns payload dict or None."""
-    if not token or token.count(".") != 2:
+    import re
+    if not isinstance(token,str) or len(token)>8192 or not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",token):
         return None
     h_b64, p_b64, s_b64 = token.split(".")
     signing_input = f"{h_b64}.{p_b64}".encode("ascii")
     expected_sig = hmac.new(signing_secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
     try:
         actual_sig = _b64url_decode(s_b64)
-    except Exception:
+        if _b64url_encode(actual_sig)!=s_b64 or not hmac.compare_digest(expected_sig,actual_sig):
+            return None
+        header=json.loads(_b64url_decode(h_b64).decode("utf-8"))
+        payload=json.loads(_b64url_decode(p_b64).decode("utf-8"))
+        if header!={"alg":"HS256","typ":"JWT"} or not isinstance(payload,dict):
+            return None
+        if any(type(payload.get(k)) is not int for k in ("sub","ver","iat","exp")):
+            return None
+        now=int(time.time())
+        if payload["sub"]<=0 or payload["ver"]<0 or payload["iat"]>now+60 or payload["exp"]<=now or payload["exp"]<=payload["iat"]:
+            return None
+        if not isinstance(payload.get("jti"),str) or not re.fullmatch(r"[0-9a-f]{32}",payload["jti"]):
+            return None
+        return payload
+    except (ValueError,TypeError,UnicodeError):
         return None
-    if not hmac.compare_digest(expected_sig, actual_sig):
-        return None
-    try:
-        payload = json.loads(_b64url_decode(p_b64).decode("utf-8"))
-    except Exception:
-        return None
-    if int(payload.get("exp", 0)) < int(time.time()):
-        return None
-    return payload
 
 
 def build_content_disposition(disposition: str, filename: str) -> str:
@@ -168,3 +174,29 @@ def build_content_disposition(disposition: str, filename: str) -> str:
     ascii_fallback = (ascii_stem or "document") + ext
     utf8_encoded = quote(clean, safe="")
     return f'{disposition}; filename="{ascii_fallback}"; filename*=UTF-8\'\'{utf8_encoded}'
+
+def request_origin_allowed(origin,referer,host,scheme,fetch_site):
+    """Same-origin browser mutations; preserve native API clients without browser headers.
+    Do not trust Forwarded/X-Forwarded-Host; deployment must configure trusted proxy.
+    """
+    from urllib.parse import urlsplit
+    def normalize(raw,*,origin_only=False):
+        try:
+            u=urlsplit(raw)
+            if u.scheme not in ("http","https") or not u.hostname or u.username is not None or u.password is not None:
+                return None
+            if origin_only and (u.path not in ("","/") or u.query or u.fragment):
+                return None
+            if any(c.isspace() or ord(c)<32 for c in raw) or "\\" in raw:
+                return None
+            port=u.port if u.port is not None else (443 if u.scheme=="https" else 80)
+            if not 1<=port<=65535:return None
+            return (u.scheme,u.hostname.lower(),port)
+        except ValueError:return None
+    if fetch_site.lower() in ("cross-site","same-site"):
+        return False
+    target=normalize(scheme+"://"+host,origin_only=True)
+    if target is None:return False
+    if origin:return normalize(origin,origin_only=True)==target
+    if referer:return normalize(referer)==target
+    return fetch_site.lower() in ("","same-origin","none")
