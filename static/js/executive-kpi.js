@@ -150,6 +150,9 @@
       const scope = dash.scope;
       const k = dash.kpis;
       const r = dash.risk_radar;
+      const marginDefined=k.margin_defined===true||(k.margin_defined===undefined&&metricNumber(k.total_revenue)>0);
+      const marginText=v=>marginDefined&&metricNumber(v)!==null?fmtNum(v)+'%':'غير معرّف';
+      const severity=(v,alert)=>metricNumber(v)===null?'':metricNumber(v)>0?alert:'pill-ok';
 
       const brOpts = ['<option value="">كل الفروع (موحد)</option>'].concat(
         branches.map((b) => `<option value="${b.branch_id}" ${String(b.branch_id) === selBranch ? 'selected' : ''}>${escapeHtml(b.branch_name)}</option>`)
@@ -176,18 +179,18 @@
             السيولة والمخزون والذمم والشيكات: جميع الفروع، الوضع الحالي بتاريخ ${escapeHtml(scope.position_as_of)}، وليست أرصدة تاريخية للفرع.
           </div>` : ''}
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
-            <span class="pill ${r.trial_balance_balanced ? 'pill-ok' : 'pill-out'}">${r.trial_balance_balanced ? '⚖️ ميزان المراجعة متوازن' : '⚠️ مراجعة التوازن مطلوبة'}</span>
-            <span class="pill ${r.overdue_ar_over_30d > 0 ? 'pill-out' : 'pill-ok'}">ذمم عملاء متأخرة (+30 يوم): ${fmtNum(r.overdue_ar_over_30d)}</span>
-            <span class="pill ${r.overdue_ap_over_30d > 0 ? 'pill-transfer' : 'pill-ok'}">ذمم موردين متأخرة (+30 يوم): ${fmtNum(r.overdue_ap_over_30d)}</span>
-            <span class="pill ${r.due_soon_cheques > 0 ? 'pill-transfer' : 'pill-ok'}">شيكات مستحقة قريباً: ${r.due_soon_cheques}</span>
+            <span class="pill ${r.trial_balance_balanced===true ? 'pill-ok' : r.trial_balance_balanced===false ? 'pill-out' : ''}">${r.trial_balance_balanced===true ? '⚖️ ميزان المراجعة متوازن' : r.trial_balance_balanced===false ? '⚠️ مراجعة التوازن مطلوبة' : 'حالة ميزان المراجعة غير متاحة'}</span>
+            <span class="pill ${severity(r.overdue_ar_over_30d,'pill-out')}">ذمم عملاء متأخرة (+30 يوم): ${fmtNum(r.overdue_ar_over_30d)}</span>
+            <span class="pill ${severity(r.overdue_ap_over_30d,'pill-transfer')}">ذمم موردين متأخرة (+30 يوم): ${fmtNum(r.overdue_ap_over_30d)}</span>
+            <span class="pill ${severity(r.due_soon_cheques,'pill-transfer')}">شيكات مستحقة قريباً: ${fmtNum(r.due_soon_cheques,0)}</span>
           </div>
         </div>
 
         <h4 class="sovereign-kpi-group-title">نتائج الفترة والفرع المختار</h4>
         <div class="kpi-grid sovereign-kpi-cards" style="margin-bottom:16px;">
           <div class="panel kpi-card" style="--kpi-accent:var(--primary);"><div class="kpi-label">الإيرادات المحاسبية</div><div class="kpi-value mono">${fmtNum(k.total_revenue)}</div><div class="kpi-sub">${k.sales_invoices_count} فاتورة مبيعات مرحلة</div></div>
-          <div class="panel kpi-card" style="--kpi-accent:var(--emerald);"><div class="kpi-label">مجمل الربح (Gross Profit)</div><div class="kpi-value mono">${fmtNum(k.gross_profit)}</div><div class="kpi-sub">هامش الربح الإجمالي: ${k.gross_margin_pct}%</div></div>
-          <div class="panel kpi-card" style="--kpi-accent:${k.net_income >= 0 ? 'var(--emerald)' : 'var(--rose)'};"><div class="kpi-label">صافي الربح / (الخسارة)</div><div class="kpi-value mono">${fmtNum(k.net_income)}</div><div class="kpi-sub">هامش صافي الربح: ${k.net_margin_pct}%</div></div>
+          <div class="panel kpi-card" style="--kpi-accent:var(--emerald);"><div class="kpi-label">مجمل الربح (Gross Profit)</div><div class="kpi-value mono">${fmtNum(k.gross_profit)}</div><div class="kpi-sub">هامش الربح الإجمالي: ${marginText(k.gross_margin_pct)}</div></div>
+          <div class="panel kpi-card" style="--kpi-accent:${k.net_income >= 0 ? 'var(--emerald)' : 'var(--rose)'};"><div class="kpi-label">صافي الربح / (الخسارة)</div><div class="kpi-value mono">${fmtNum(k.net_income)}</div><div class="kpi-sub">هامش صافي الربح: ${marginText(k.net_margin_pct)}</div></div>
           <div class="panel kpi-card" style="--kpi-accent:var(--amber);"><div class="kpi-label">تكلفة البضاعة المباعة (COGS)</div><div class="kpi-value mono">${fmtNum(k.total_cogs)}</div><div class="kpi-sub">مخصومة آلياً من المخزون</div></div>
         </div>
         <h4 class="sovereign-kpi-group-title">الوضع الحالي — جميع الفروع</h4>
