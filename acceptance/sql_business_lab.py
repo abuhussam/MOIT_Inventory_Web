@@ -208,6 +208,117 @@ class BusinessCycle:
         self.ev.equal(name+' BS flag',bs['is_balanced'],True)
         return pnl
 
+    def verify_populated_valuation_restore(self,password,body,invoice,vbody,latest,inv):
+        """Restore populated SQL040 evidence after a real financial mutation.
+        The database is the generated, explicitly isolated laboratory only.
+        """
+        import hashlib
+        import os
+        from time import perf_counter
+        from app.backup_store import BackupRestoreService,backup_digest,verify_backup_manifest
+        from app.db_bootstrap import ensure_database_initialized
+        from app.posting_transaction import finish_sql_cursor
+        cfg=self.app.state.settings
+        lab_config(cfg.sql.server,cfg.sql.database)
+        vp='/api/kpi/inventory-insight/valuation'
+        history_args=dict(store_id=self.s1,date_from=self.today,date_to=self.today)
+        tables=("InventoryValuationSnapshots","InventoryValuationItems","InventoryValuationStores",
+                "InventoryReorderRules","InventoryLotCounts","InventoryLotCountLines",
+                "InventoryLotScopes","InventoryLiveLots","InventoryLotBalances",
+                "InventoryLotMovements","InventoryLotCancellations","InventoryLotReclassifications",
+                "AnnualInventorySessions","AnnualInventoryLines","AnnualInventoryAudit",
+                "StockBalances","Transactions","TransactionLines","SalesInvoices","SalesInvoiceLines",
+                "PurchaseInvoices","PurchaseInvoiceLines","SalesReturns","SalesReturnLines",
+                "PurchaseReturns","PurchaseReturnLines","JournalHeaders","JournalLines","ItemCosts",
+                "PostingRequests","SchemaMigrations")
+        def snapshot():
+            result={}
+            for table in tables:
+                rows=[repr(tuple(bytes(v) if isinstance(v,bytearray) else v for v in row))
+                      for row in self.query("SELECT * FROM dbo."+table)]
+                result[table]={"rows":len(rows),"sha256":hashlib.sha256(
+                    "\n".join(sorted(rows)).encode("utf-8")).hexdigest()}
+            return result
+
+        def verify_allocations():
+            totals=self.query("""SELECT H.SnapshotId,H.TotalValue,H.LedgerValue,
+                (SELECT SUM(I.CompanyValue) FROM dbo.InventoryValuationItems I WHERE I.SnapshotId=H.SnapshotId),
+                (SELECT SUM(S.AllocatedValue) FROM dbo.InventoryValuationStores S WHERE S.SnapshotId=H.SnapshotId)
+                FROM dbo.InventoryValuationSnapshots H ORDER BY H.SnapshotId""")
+            self.ev.equal('valuation restore multiple snapshots',len(totals)>=2,True)
+            for sid,total,ledger,items,stores in totals:
+                self.ev.equal('valuation header and allocation parity '+str(sid),
+                              (ledger,items,stores),(total,total,total))
+            self.ev.equal('valuation per-item quantity/value allocation parity',self.query("""
+                SELECT I.SnapshotId,I.ItemId FROM dbo.InventoryValuationItems I
+                OUTER APPLY (SELECT SUM(S.Quantity) Q,SUM(S.AllocatedValue) V
+                    FROM dbo.InventoryValuationStores S WHERE S.SnapshotId=I.SnapshotId AND S.ItemId=I.ItemId) X
+                WHERE X.Q IS NULL OR X.V IS NULL OR X.Q<>I.CompanyQuantity OR X.V<>I.CompanyValue
+                """),[])
+
+        before=snapshot()
+        for table in tables[:3]:
+            self.ev.equal('valuation restore populated '+table,before[table]['rows']>0,True)
+        verify_allocations()
+        history=self.get(vp+'/history',**history_args)
+        self.ev.equal('valuation restore latest snapshot ID',history['items'][0]['snapshot_id'],latest['snapshot_id'])
+        self.ev.amount('valuation restore current GL before backup',latest['company_value'],self.expected[inv])
+        svc=BackupRestoreService(cfg,self.store)
+        start=perf_counter()
+        backup=svc.create_backup(1)
+        backup_seconds=perf_counter()-start
+        target=svc.backup_dir/backup['file_name']
+        verify_backup_manifest(target,cfg.sql.database)
+        self.ev.equal('valuation backup verified digest',backup_digest(target),backup['sha256'])
+        # This cancellation and subsequent capture really change stock, GL, and
+        # all SQL040 tables. Do not update the independent expected ledger:
+        # the successful restore must return to the exact pre-cancellation state.
+        cancel_path=f"/api/purchasing/invoices/{invoice['invoice_id']}/cancel"
+        self.post(cancel_path,cancel_date=self.today,reason='UAT post-backup mutation')
+        self.ev.amount('valuation real post-backup ledger mutation',
+                       self.ledger().get(inv,ZERO),self.expected[inv]-D(100))
+        with patch.dict(os.environ,{'MOIT_STORE_VALUATION_PILOT':'1'}):
+            after=self.post(vp+'/capture',request_id=str(uuid4()),evidence_ref='UAT post-backup valuation')
+        self.ev.amount('valuation changed post-backup value',after['company_value'],self.expected[inv]-D(100))
+        changed=snapshot()
+        self.ev.equal('valuation post-backup snapshot row count',
+                      changed['InventoryValuationSnapshots']['rows'],before['InventoryValuationSnapshots']['rows']+1)
+        for table in ('InventoryValuationItems','InventoryValuationStores','StockBalances','JournalLines'):
+            self.ev.equal('valuation post-backup mutation '+table,changed[table]!=before[table],True)
+        start=perf_counter()
+        self.ev.equal('valuation physical restore',svc.restore_backup(str(target),'RESTORE',1)['ok'],True)
+        restore_seconds=perf_counter()-start
+        self.ev.equal('valuation restore exact table digests',snapshot(),before)
+        with self.store._connect() as db:
+            verify_engine(db,database=True)
+            cur=db.cursor()
+            try:
+                cur.execute("DBCC CHECKDB WITH NO_INFOMSGS, ALL_ERRORMSGS, TABLERESULTS;")
+                errors=[]
+                while True:
+                    if cur.description:errors.extend(cur.fetchall())
+                    if not cur.nextset():break
+                self.ev.equal('valuation restore CHECKDB',len(errors),0)
+                self.ev.equal('valuation restore MULTI_USER',cur.execute(
+                    "SELECT user_access_desc FROM sys.databases WHERE name=DB_NAME()").fetchone()[0],"MULTI_USER")
+            finally:finish_sql_cursor(cur)
+        ensure_database_initialized(cfg)
+        self.post('/api/auth/login',username='admin',password=password)
+        verify_allocations()
+        self.ev.equal('valuation restore history/timestamps exact',self.get(vp+'/history',**history_args),history)
+        with patch.dict(os.environ,{'MOIT_STORE_VALUATION_PILOT':'1'}):
+            self.ev.equal('valuation restore original RequestId replay',self.post(vp+'/capture',**vbody),latest)
+        replay=self.post('/api/purchasing/invoices',**body)['invoice']
+        self.ev.equal('valuation restore original purchase receipt',replay['invoice_id'],invoice['invoice_id'])
+        self.ev.equal('valuation bootstrap and replay table digests',snapshot(),before)
+        self.check('valuation restore exact independent ledger')
+        self.ev.data['populated_valuation_restore']={'status':'PASS','backup_seconds':round(backup_seconds,3),
+            'restore_seconds':round(restore_seconds,3),'backup_bytes':target.stat().st_size,
+            'backup_sha256':backup['sha256'],'table_digests':before,'checkdb_errors':0,
+            'scope':'isolated synthetic SQL lab only; prospective company WAC allocation'}
+        self.ev.save()
+        print('PASS populated valuation restore',json.dumps(self.ev.data['populated_valuation_restore']),flush=True)
+
     def verify_populated_lot_restore(self,password,code,item_id,lotpath,expected_balances):
         import hashlib
         from time import perf_counter
@@ -1245,6 +1356,18 @@ class BusinessCycle:
                 after=self.get(path,date_from=self.today,date_to=self.today)
                 self.ev.amount('GL turnover preserves opening after later reversal',after['opening_inventory_base'],100)
                 self.ev.amount('GL turnover closing after later reversal',after['closing_inventory_base'],self.expected[inv])
+            # A second real observed valuation is required even on January 1.
+            # Keep the ordinary business fixture balanced after the restore.
+            restore_item=master.create_item('UAT SQL040 populated restore',cat,self.unit,1)['item_id']
+            restore_body=self.invoice_body('purchasing',restore_item,5,20,'CREDIT')
+            restore_invoice=self.invoice('purchasing',restore_body,'valuation restore purchase',[(inv,100),(ap,-100)],100)
+            restore_vbody=dict(request_id=str(uuid4()),evidence_ref='UAT populated restore baseline')
+            with patch.dict(os.environ,{'MOIT_STORE_VALUATION_PILOT':'1'}):
+                restore_snap=self.post(vp+'/capture',**restore_vbody)
+            self.verify_populated_valuation_restore(password,restore_body,restore_invoice,restore_vbody,restore_snap,inv)
+            self.post(f"/api/purchasing/invoices/{restore_invoice['invoice_id']}/cancel",
+                      cancel_date=self.today,reason='UAT restore fixture reversal')
+            self.check('valuation restore fixture reversed',[(inv,-100),(ap,100)])
         pnl=self.reports('pre-close')
         prev=self.get('/api/closing/year-end/preview',fiscal_year_id=self.fy);self.ev.amount('closing preview',prev['net_income_base'],pnl)
         close_entries=[(aid,-amt) for aid,amt in self.expected.items() if amt and self.roots[aid] in ('REVENUE','EXPENSE')]+[(a['3103'],-pnl)]
