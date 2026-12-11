@@ -61,8 +61,9 @@ def build_kpi_router(
         enforce_permission(session.permissions, "ExecutiveKPIs", "view")
         try:
             return kpi_svc.get_executive_dashboard(year=year, branch_id=branch_id)
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"تعذّر تحميل مؤشرات الأداء التنفيذية: {exc}")
+        except Exception:
+            # Do not send raw driver errors, SQL or internal values to clients.
+            raise HTTPException(status_code=500, detail="تعذّر تحميل المؤشرات التنفيذية دون نتيجة مؤكدة.")
 
     @router.get("/inventory-insight/stores")
     def insight_stores(session=Depends(get_current_session)):
@@ -248,8 +249,11 @@ def build_kpi_router(
     ):
         enforce_permission(session.permissions, "ExecutiveKPIs", "view")
         enforce_permission(session.permissions, "ExecutiveKPIs", "print")
-        dash = kpi_svc.get_executive_dashboard(year=year, branch_id=branch_id)
-        xlsx = kpi_svc.export_boardroom_excel(dash)
+        try:
+            dash = kpi_svc.get_executive_dashboard(year=year, branch_id=branch_id)
+            xlsx = kpi_svc.export_boardroom_excel(dash)
+        except Exception:
+            raise HTTPException(status_code=500, detail="تعذّر تجهيز التقرير التنفيذي دون نتيجة مؤكدة.")
         return Response(
             content=xlsx,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
