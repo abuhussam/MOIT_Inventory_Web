@@ -17,23 +17,26 @@
 
   let storageKey = null;
   let allowedScreens = new Map();
+  let canCreateMovement=false;
 
   function resetSession() {
     if (storageKey) { try { sessionStorage.removeItem(storageKey); } catch (_) {} }
     storageKey = null;
     allowedScreens = new Map();
-    openTabs = [{screen_name:'Dashboard',title_ar:'لوحة القيادة',pinned:true}];
-    activeScreen = 'Dashboard';
+    canCreateMovement=false;
+    openTabs=[];
+    activeScreen='';
     renderTabsBar();
   }
   function configureSession(identity, items) {
     try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
     if (!identity || !Array.isArray(items)) { resetSession(); return; }
     allowedScreens = new Map(items.map(i => [i.screen_name,i.title_ar]));
-    allowedScreens.set('Dashboard','لوحة القيادة');
+    canCreateMovement=items.some(i=>i.screen_name==='Transactions'&&i.can_add===true);
     storageKey = STORAGE_KEY + ':' + encodeURIComponent(identity);
-    openTabs = [{screen_name:'Dashboard',title_ar:allowedScreens.get('Dashboard'),pinned:true}];
-    activeScreen = 'Dashboard';
+    const home=allowedScreens.has('Dashboard')?'Dashboard':(items[0]?.screen_name||'');
+    openTabs=home?[{screen_name:home,title_ar:allowedScreens.get(home),pinned:true}]:[];
+    activeScreen=home;
     try {
       const raw = JSON.parse(sessionStorage.getItem(storageKey) || '[]');
       if (Array.isArray(raw)) for (const t of raw) {
@@ -72,21 +75,24 @@
     const bar = ensureBarMount();
     if (!bar) return;
 
+    const previousFocus=document.activeElement;
+    const previousScreen=previousFocus?.closest?.('.ws-tab')?.dataset.screen;
+    const focusAction=previousFocus?.dataset?.pin?'pin':previousFocus?.dataset?.close?'close':'select';
     const tabsHtml = openTabs.map((t) => {
       const isAct = t.screen_name === activeScreen;
       const canClose = t.screen_name !== 'Dashboard' && !t.pinned;
       return `
         <div class="ws-tab ${isAct ? 'is-active' : ''} ${t.pinned ? 'is-pinned' : ''}" data-screen="${esc(t.screen_name)}">
-          <span class="ws-tab-title">${esc(t.title_ar)}</span>
-          ${t.screen_name !== 'Dashboard' ? `<button type="button" class="ws-tab-pin" data-pin="${esc(t.screen_name)}" title="${t.pinned ? 'إلغاء التثبيت' : 'تثبيت التبويب'}">${t.pinned ? '📌' : '📍'}</button>` : ''}
-          ${canClose ? `<button type="button" class="ws-tab-close" data-close="${esc(t.screen_name)}" title="إغلاق التبويب">×</button>` : ''}
+          <button type="button" class="ws-tab-title" aria-current="${isAct?'page':'false'}">${esc(t.title_ar)}</button>
+          ${t.screen_name !== 'Dashboard' ? `<button type="button" class="ws-tab-pin" data-pin="${esc(t.screen_name)}" aria-label="${t.pinned ? 'إلغاء تثبيت ' : 'تثبيت '}${esc(t.title_ar)}" aria-pressed="${t.pinned===true}" title="${t.pinned ? 'إلغاء التثبيت' : 'تثبيت التبويب'}">${t.pinned ? '📌' : '📍'}</button>` : ''}
+          ${canClose ? `<button type="button" class="ws-tab-close" data-close="${esc(t.screen_name)}" aria-label="إغلاق ${esc(t.title_ar)}" title="إغلاق التبويب">×</button>` : ''}
         </div>`;
     }).join('');
 
     bar.innerHTML = `
-      <div class="ws-tabs-list">${tabsHtml}</div>
+      <div class="ws-tabs-list" role="navigation" aria-label="تبويبات مساحة العمل">${tabsHtml}</div>
       <div class="ws-tabs-right">
-        <button type="button" id="wsQuickNewTxBtn" class="ws-util-btn" title="حركة مخزنية جديدة (Alt+N)">⚡ سند جديد <kbd>Alt+N</kbd></button>
+        <button type="button" id="wsQuickNewTxBtn" class="ws-util-btn" ${canCreateMovement?'':'disabled aria-disabled="true"'} title="حركة مخزنية جديدة (Alt+N)">⚡ سند جديد <kbd>Alt+N</kbd></button>
         <button type="button" id="wsShortcutsBtn" class="ws-util-btn" title="دليل اختصارات لوحة المفاتيح (Shift+?)">⌨️ اختصارات</button>
       </div>`;
 
@@ -118,7 +124,8 @@
           renderTabsBar();
         };
         if (activeScreen === target && typeof window.moitNavigateToScreen === 'function') {
-          Promise.resolve(window.moitNavigateToScreen('Dashboard')).then(ok => { if (ok !== false && activeScreen !== target) removeTab(); });
+          const fallback=openTabs.find(x=>x.screen_name!==target)?.screen_name;
+          if(fallback)Promise.resolve(window.moitNavigateToScreen(fallback)).then(ok => { if (ok !== false && activeScreen !== target) removeTab(); });
         } else removeTab();
       });
     });
@@ -127,6 +134,17 @@
     if (qBtn) qBtn.addEventListener('click', () => triggerQuickNewTx('ANY'));
     const sBtn = document.getElementById('wsShortcutsBtn');
     if (sBtn) sBtn.addEventListener('click', openShortcutsModal);
+    const selected=Array.from(bar.querySelectorAll('.ws-tab')).find(x=>x.dataset.screen===activeScreen);
+    const strip=bar.querySelector('.ws-tabs-list');
+    if(selected&&strip.scrollWidth>strip.clientWidth){
+      const a=selected.getBoundingClientRect(),b=strip.getBoundingClientRect();
+      if(a.left<b.left||a.right>b.right)strip.scrollLeft+=a.left<b.left?a.left-b.left:a.right-b.right;
+    }
+    if(previousScreen){
+      const same=Array.from(bar.querySelectorAll('.ws-tab')).find(x=>x.dataset.screen===previousScreen)||selected;
+      const focus=same?.querySelector(focusAction==='pin'?'.ws-tab-pin':focusAction==='close'?'.ws-tab-close':'.ws-tab-title')||same?.querySelector('.ws-tab-title');
+      focus?.focus({preventScroll:true});
+    }
   }
 
   function registerOpenTab(screenName, titleAr) {
@@ -149,18 +167,26 @@
   }
 
   function triggerQuickNewTx(txType = 'ANY') {
-    window.__moitQuickNewTxType = txType;
+    if(!canCreateMovement||!['ANY','IN','OUT','TRANSFER'].includes(txType)||topDialog()){
+      if(window.showToast)window.showToast('إنشاء حركة جديدة غير متاح في السياق الحالي.','error');
+      return false;
+    }
     if (activeScreen === 'Transactions') {
       const btn = document.getElementById('newTxBtn');
-      if (btn) btn.click();
-    } else if (typeof window.moitNavigateToScreen === 'function') {
-      window.moitNavigateToScreen('Transactions');
+      if (btn && actionable(btn)) {
+        btn.dispatchEvent(new CustomEvent('moit:new-transaction',{detail:{type:txType}}));
+        return true;
+      }
+      return false;
     }
+    return typeof window.moitNavigateToScreen === 'function' ?
+      window.moitNavigateToScreen('Transactions',{quickNewTxType:txType}) : false;
   }
 
   function openShortcutsModal() {
+    if(topDialog())return;
     let bd = document.getElementById('wsShortcutsBackdrop');
-    if (bd) bd.remove();
+    if (bd) return;
     bd = document.createElement('div');
     bd.id = 'wsShortcutsBackdrop';
     bd.className = 'modal-backdrop open';
@@ -199,7 +225,7 @@
 
   function actionable(el) {
     return el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible' &&
-      !el.closest('[inert], [aria-hidden="true"]') && !el.matches(':disabled, [aria-disabled="true"], [aria-busy="true"]');
+      !el.closest('[inert], [aria-hidden="true"], [aria-busy="true"]') && !el.matches(':disabled, [aria-disabled="true"]');
   }
   function topDialog() {
     const layers = Array.from(document.querySelectorAll('.modal-backdrop.open, [role="dialog"][aria-modal="true"], dialog[open]')).filter(actionable);
@@ -219,6 +245,7 @@
     document.body.dataset.wsShortcutsBound = '1';
 
     document.addEventListener('keydown', (e) => {
+      if(e.defaultPrevented||e.isComposing||e.repeat)return;
       const key = (e.key || '').toLowerCase();
       const typing = isTypingTarget(document.activeElement);
 
@@ -248,7 +275,7 @@
 
       // Ctrl+P: Print active report / audit A4
       if ((e.ctrlKey || e.metaKey) && key === 'p') {
-        const printBtn = activeTarget('#rfPrint, #tsPrint, #imPrint, #oilPrint, #auditPrintBtn');
+        const printBtn = activeTarget('#rfPrint, #tsPrint, #imPrint, #oilPrint, #auditPrintBtn, #fsPrintBtn, #agPrintBtn');
         if (printBtn) {
           e.preventDefault();
           printBtn.click();

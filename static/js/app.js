@@ -472,6 +472,7 @@
       return window.openGlassConfirmModal('توجد سلة بيع غير محفوظة. هل تريد تجاهلها والانتقال؟', 'تجاهل والانتقال')
         .then(ok => ok === true ? selectScreen(item, record, true) : false);
     }
+    if(!state.flatNav.some(x=>x.screen_name===item.screen_name))return false;
     if (window.WorkspacePro && !window.WorkspacePro.registerOpenTab(item.screen_name, item.title_ar)) return false;
     if (activeViewController) activeViewController.abort();
     const viewController = new AbortController();
@@ -993,6 +994,7 @@
 
   let dashboardGeneration = 0;
   async function loadDashboard() {
+    if(!state.user||!state.flatNav.some(x=>x.screen_name==='Dashboard'))return;
     const generation = ++dashboardGeneration;
     const status = document.getElementById('dashboardLoadStatus') || document.createElement('div');
     status.id = 'dashboardLoadStatus';
@@ -1286,16 +1288,23 @@
       renderSidebar();
       window.WorkspacePro?.configureSession(JSON.stringify([me.user.user_id,me.org_name,me.mode]), state.flatNav);
       window.TurboSearch?.clearCache();
+      window.moitCanNavigateToScreen = screenName => state.flatNav.some(x=>x.screen_name===screenName);
       window.moitNavigateToScreen = function (screenName, opts = {}) {
-        if (opts && opts.tab) window.__moitPendingReportTab = opts.tab;
         const found = state.flatNav.find((x) => x.screen_name === screenName);
-        if (found) return selectScreen(found);
-        return false;
+        if(!found)return false;
+        if(opts?.quickNewTxType){
+          if(screenName!=='Transactions'||found.can_add!==true||!['ANY','IN','OUT','TRANSFER'].includes(opts.quickNewTxType))return false;
+          return selectScreen(found,{quickNewTxType:opts.quickNewTxType});
+        }
+        if (opts && opts.tab) window.__moitPendingReportTab = opts.tab;
+        return selectScreen(found);
       };
+      document.dispatchEvent(new Event('moit:authorized-navigation'));
       const fullAuditBtn = document.getElementById('openFullAuditBtn');
       
       // v11.0 Mobile Bottom Navigation Bar wiring
       document.querySelectorAll('#mobileBottomNav .mbn-btn').forEach((btn) => {
+        if(btn.dataset.mbn!=='__MENU__')btn.disabled=!window.moitCanNavigateToScreen(btn.dataset.mbn);
         btn.addEventListener('click', () => {
           const target = btn.dataset.mbn;
           if (target === '__MENU__') {
@@ -1304,8 +1313,9 @@
             return;
           }
           if (typeof window.moitNavigateToScreen === 'function') {
-            window.moitNavigateToScreen(target);
-            document.querySelectorAll('#mobileBottomNav .mbn-btn').forEach((x) => x.classList.toggle('active', x === btn));
+            Promise.resolve(window.moitNavigateToScreen(target)).then(ok=>{
+              if(ok!==false&&state.activeScreen===target)document.querySelectorAll('#mobileBottomNav .mbn-btn').forEach(x=>x.classList.toggle('active', x===btn));
+            });
           }
         });
       });
@@ -1318,7 +1328,15 @@
       if (refAlertsBtn) {
         refAlertsBtn.addEventListener('click', () => { if (window.AlertsUI) window.AlertsUI.refresh(); });
       }
-      await loadDashboard();
+      if(window.moitCanNavigateToScreen('Dashboard'))await loadDashboard();
+      else if(state.flatNav.length)selectScreen(state.flatNav[0]);
+      else{
+        document.getElementById('dashboardView').style.display='none';
+        document.getElementById('moduleStageView').style.display='none';
+        const empty=document.getElementById('masterView');
+        empty.style.display='block';
+        empty.textContent='لا توجد شاشات متاحة لهذا الحساب. راجع مسؤول الصلاحيات.';
+      }
       if (window.AlertsUI) await window.AlertsUI.init({ apiFetch, escapeHtml });
     } catch (err) {
       console.error(err);

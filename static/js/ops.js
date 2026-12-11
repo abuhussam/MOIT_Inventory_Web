@@ -246,21 +246,6 @@
         page = 1;
         load();
       });
-      const _qNewBtn = document.getElementById('newTxBtn');
-      if (_qNewBtn && window.__moitQuickNewTxType) {
-        const qType = window.__moitQuickNewTxType;
-        window.__moitQuickNewTxType = null;
-        setTimeout(() => {
-          _qNewBtn.click();
-          if (['IN', 'OUT', 'TRANSFER'].includes(qType)) {
-            setTimeout(() => {
-              const sel = document.getElementById('tType');
-              if (sel) { sel.value = qType; sel.dispatchEvent(new Event('change')); }
-            }, 60);
-          }
-        }, 40);
-      }
-
       const recoveryBtn = container.querySelector('#txRecoverBtn');
       if (recoveryBtn) recoveryBtn.addEventListener('click', async () => {
         if (recoveryBtn.disabled) return;
@@ -268,7 +253,13 @@
         try { await recoverPending(); } finally { recoveryBtn.disabled = false; }
       });
       const addBtn = document.getElementById('newTxBtn');
-      if (addBtn) addBtn.addEventListener('click', () => openComposer(null));
+      if(addBtn){
+        addBtn.addEventListener('click',()=>openComposer(null));
+        addBtn.addEventListener('moit:new-transaction',e=>{
+          const type=e.detail?.type;
+          if(item.can_add===true&&container.isConnected&&['ANY','IN','OUT','TRANSFER'].includes(type))openComposer(null,null,type);
+        });
+      }
 
       container.querySelectorAll('.view-tx').forEach((b) => b.addEventListener('click', () => openDetail(Number(b.dataset.id))));
       container.querySelectorAll('.edit-tx').forEach((b) => b.addEventListener('click', async () => {
@@ -354,7 +345,7 @@
       document.getElementById('ilQuery').addEventListener('input', (e) => debouncedIl(e.target.value));
     }
 
-    function openComposer(existing = null, recovery = null) {
+    function openComposer(existing = null, recovery = null, initialType = 'ANY') {
       const isEdit = Boolean(existing && existing.trans_id);
       const operation = isEdit ? 'update' : 'create';
       try {
@@ -376,7 +367,7 @@
       const vehOpts = ['<option value="">— بدون مركبة —</option>']
         .concat((lookups.vehicles || []).map((v) => `<option value="${v.vehicle_id}" ${existing && existing.vehicle_id === v.vehicle_id ? 'selected' : ''}>${escapeHtml(v.unique_no)}${v.plate_no ? " — " + escapeHtml(v.plate_no) : ""} (${escapeHtml(v.vehicle_type)})</option>`)).join('');
       const today = (existing && existing.trans_date) || new Date().toISOString().slice(0, 10);
-      const curType = (existing && existing.trans_type) || 'IN';
+      const curType = (existing && existing.trans_type) || (['IN','OUT','TRANSFER'].includes(initialType)?initialType:'IN');
       const pendingAttachments = [];
       const requestId = recovery ? recovery.request_id : window.newPostingId();
       let submittedBody = null;
@@ -1049,6 +1040,8 @@
     await load();
     if (ctx.record?.type === 'transaction' && container.isConnected) {
       await openDetail(ctx.record.id);
+    }else if(item.can_add===true&&container.isConnected&&['ANY','IN','OUT','TRANSFER'].includes(ctx.record?.quickNewTxType)){
+      openComposer(null,null,ctx.record.quickNewTxType);
     }
   }
 

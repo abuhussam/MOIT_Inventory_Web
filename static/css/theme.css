@@ -5342,3 +5342,22 @@ table tbody tr:hover {
 @media (prefers-reduced-motion:reduce) {
   .enterprise-workspace :is(.btn,.kpi-card,.erp-subtab), .modal-backdrop .modal-box { transition:none!important; animation:none!important; }
 }
+
+/* G4/E1: native keyboard tab buttons, compact mobile strips and less compositing.
+   Preserve the five existing theme palettes; disable only costly blur/tilt on small screens. */
+.ws-tab-title { border:0;background:transparent;color:inherit;font:inherit;padding:2px;cursor:pointer; }
+.ws-tab-title:focus-visible,.ws-tab-pin:focus-visible,.ws-tab-close:focus-visible { outline:2px solid var(--primary);outline-offset:2px;border-radius:4px; }
+@media (max-width: 860px) {
+  :is(#masterView,#dashboardView,.sovereign-kpi) :is(.panel,.section-card,.kpi-card) {backdrop-filter:none!important;-webkit-backdrop-filter:none!important;will-change:auto!important;transform-style:flat!important;}
+  :is(#masterView,#dashboardView,.sovereign-kpi) .kpi-card { transform:none!important; }
+  .sov-top-banner .sov-top-row {gap:8px;min-width:0;}
+  .sov-top-banner .sov-brand-title {font-size:15px;}
+  .sov-top-banner .sov-brand-sub {font-size:11px;}
+  .sov-top-banner .sov-pills-row {display:flex;flex-wrap:nowrap;overflow-x:auto;width:100%;min-width:0;padding:2px 2px 6px;scrollbar-width:thin;}
+  .sov-top-banner .sov-pills-row > * {flex:0 0 auto;white-space:nowrap;}
+  #workspaceTabsBar {display:flex;flex-direction:column;align-items:stretch;gap:5px;overflow:visible!important;}
+  #workspaceTabsBar .ws-tabs-list {flex-wrap:nowrap;overflow-x:auto;min-width:0;max-width:100%;padding:3px 2px 5px;scrollbar-width:thin;}
+  #workspaceTabsBar .ws-tab {flex:0 0 auto;white-space:nowrap;}
+  #workspaceTabsBar .ws-tabs-right {justify-content:flex-end;flex-wrap:nowrap;min-width:0;}
+  #workspaceTabsBar .ws-util-btn {white-space:nowrap;min-block-size:34px;}
+}
