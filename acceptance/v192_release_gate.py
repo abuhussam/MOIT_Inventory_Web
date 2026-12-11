@@ -9,11 +9,16 @@ OUT.mkdir(exist_ok=True)
 def git(*args):
     return subprocess.check_output(['git',*args],cwd=ROOT)
 sha=git('rev-parse','HEAD').decode().strip()
-assert sha==os.environ['GITHUB_SHA'], 'CI SHA mismatch'
+if sha!=os.environ['GITHUB_SHA']:
+    raise RuntimeError('CI SHA mismatch')
 needs=json.loads(os.environ['MOIT_CI_RESULTS'])
 expected=('regression','sql2022','browser','invoice-dom','supply-chain')
-assert set(needs)==set(expected), 'CI job inventory mismatch'
-results={name:needs[name]['result'] for name in expected}
+if not isinstance(needs,dict):
+    raise RuntimeError('Invalid CI dependency evidence')
+missing=sorted(set(expected)-set(needs))
+unexpected=sorted(set(needs)-set(expected))
+results={name:(needs[name].get('result','missing') if isinstance(needs.get(name),dict) else 'missing') for name in expected}
+ci_all_passed=not missing and not unexpected and all(v=='success' for v in results.values())
 rows=[]
 blocked_ext={'.bak','.mdf','.ldf','.pfx','.p12','.key','.pem','.sqlite','.sqlite3','.db'}
 for name in sorted(filter(None,git('ls-files','-z').decode('utf8').split('\0'))):
@@ -32,9 +37,35 @@ blockers=['SQL Server 2014 Express actual Windows lab evidence on exact SHA not 
           'Candidate source ZIP tested on isolated SQL2022; actual Windows install/upgrade/rollback delivery not certified',
           'Historical accounting copy reconciliation and complete financial/browser precision inventory not certified',
           'Durable audit queue is operator-run; no production scheduled worker certification']
-verdict='NO_GO' if any(v=='failure' for v in results.values()) else 'RC_WITH_BLOCKERS'
-write('RELEASE_DECISION.json',{'source_sha':sha,'verdict':verdict,'ci_all_passed':all(v=='success' for v in results.values()),'mandatory_blockers':blockers,'main_merge_authorized':False})
+# A missing, failed, skipped, cancelled or unexpected mandatory dependency
+# is a failed CI gate, not a certified candidate. Keep the diagnostic evidence.
+verdict='RC_WITH_BLOCKERS' if ci_all_passed else 'NO_GO'
+decision={'source_sha':sha,'run_id':os.environ['GITHUB_RUN_ID'],'verdict':verdict,
+          'ci_all_passed':ci_all_passed,'mandatory_blockers':blockers,
+          'missing_jobs':missing,'unexpected_jobs':unexpected,
+          'ci_jobs':results,'main_merge_authorized':False,
+          'production_deployment_authorized':False,'pilot_approved':False,'goldmaster_approved':False}
+if os.environ.get('GITHUB_REF')=='refs/heads/feature/v20.0-commercial-reliability':
+    # These CI jobs are partial evidence only. Do not promote any full G gate
+    # on their success; external and case-level evidence remains mandatory.
+    outstanding={
+        'G0':'Exact candidate package/complete finding and baseline evidence',
+        'G1':'Complete party/asset/GL historical reconciliation and recovery',
+        'G2':'Complete POS end-to-end, isolation, real hardware and performance',
+        'G3':'SQL040 populated restore/UI, SQL039/FEFO and native SQL2014',
+        'G4':'Runtime critical action matrix, branch/store ACL, zoom and PWA',
+        'G5':'Native Windows installation/upgrade/rollback and SQL2014 Express',
+        'G6':'Full C01-C16, sustained load, historical audit and commercial pilot'}
+    gates=[{'id':key,'status':'BLOCKED','blockers':[reason],
+            'evidence':[],'source_sha':sha} for key,reason in outstanding.items()]
+    decision['gates']=gates
+    decision['package_sha256']=None  # No package-byte artifact is read in this job.
+    write('PROGRESS_STATE.json',{'source_sha':sha,'run_id':os.environ['GITHUB_RUN_ID'],
+          'verdict':verdict,'ci_jobs':results,'gates':gates,
+          'next_action':'Review actual failing jobs first; otherwise close documented G1-G6 blockers.',
+          'scope':'CI checkpoint only; tracked-source and case-level evidence are separate',
+          'main_merge_authorized':False,'production_deployment_authorized':False})
+write('RELEASE_DECISION.json',decision)
 print(verdict,results)
-# A failed/skipped/cancelled mandatory job must not produce a green candidate gate.
-if not all(v=='success' for v in results.values()):
+if not ci_all_passed:
     raise SystemExit(1)
