@@ -259,6 +259,7 @@
       if (root.classList && root.classList.contains('modal-backdrop')) {
         const top = _modalStack[_modalStack.length - 1];
         if (top && top.bd !== root) return;
+        if (topVisibleDialog()!==root) return;
         if (document.getElementById('glassConfirmBackdrop') || document.getElementById('glassPromptBackdrop') || document.getElementById('wsShortcutsBackdrop')) return;
       }
       if (e.key === 'F2' && typeof h.onF2 === 'function') {
@@ -356,6 +357,74 @@
     try{target.focus({preventScroll:true});}catch(_){}
   }
 
+  // Legacy reusable backdrops must participate in the same top-layer
+  // keyboard contract as glass dialogs. Do not let an underlying modal
+  // receive Escape, Tab or submit shortcuts while another dialog is open.
+  function topVisibleDialog() {
+    const all=Array.from(document.querySelectorAll('.modal-backdrop.open,dialog[open],[role="dialog"][aria-modal="true"]'))
+      .filter(el=>el.getClientRects().length&&getComputedStyle(el).visibility==='visible'&&!el.closest('[inert],[aria-hidden="true"]'));
+    const roots=all.filter(el=>!all.some(parent=>parent!==el&&parent.contains(el)));
+    return roots.map((el,i)=>({el,i,z:Number(getComputedStyle(el).zIndex)||0}))
+      .sort((a,b)=>a.z-b.z||a.i-b.i).pop()?.el||null;
+  }
+
+  function attachLegacyDialog(bd,{close,protectDirty=false,closeButton}={}) {
+    // Reusing a backdrop must remove its old document listener.
+    bd._erpLegacyCleanup?.(false);
+    const prior=document.activeElement;
+    let active=true,dirty=false,confirm=null;
+    bd.setAttribute('role','dialog');bd.setAttribute('aria-modal','true');
+    bd.removeAttribute('aria-hidden');bd.tabIndex=-1;
+    const heading=bd.querySelector('h3');
+    if(heading){heading.id='erp-legacy-dialog-title-'+(++_dialogSerial);bd.setAttribute('aria-labelledby',heading.id);}
+    if(closeButton){closeButton.setAttribute('aria-label','إغلاق');closeButton.title='إغلاق (Esc)';}
+    // Associate only unambiguous sibling field labels with existing IDs.
+    bd.querySelectorAll('.field').forEach(field=>{
+      const labels=Array.from(field.children).filter(x=>x.tagName==='LABEL');
+      const controls=Array.from(field.children).filter(x=>['INPUT','SELECT','TEXTAREA'].includes(x.tagName)&&x.type!=='hidden');
+      if(labels.length===1&&controls.length===1&&controls[0].id&&!labels[0].htmlFor&&!labels[0].querySelector('input,select,textarea'))labels[0].htmlFor=controls[0].id;
+    });
+    const mark=()=>{dirty=true;};
+    bd.addEventListener('input',mark);bd.addEventListener('change',mark);
+    const requestClose=()=>{
+      if(!active||topVisibleDialog()!==bd||bd.querySelector('[data-submitting="1"],[aria-busy="true"],.is-busy'))return;
+      if(!protectDirty||!dirty||!bd.querySelector('form')){close();return;}
+      if(confirm?.bd?.isConnected&&confirm.bd.classList.contains('open'))return;
+      confirm=openGlassConfirm({title:'مدخلات لم تُحفظ',messageHtml:'هل تريد تجاهل المدخلات غير المحفوظة؟',
+        confirmText:'تجاهل وإغلاق',cancelText:'متابعة الإدخال',onConfirm:()=>{if(active)close();}});
+    };
+    const key=e=>{
+      if(!active||!bd.classList.contains('open')||topVisibleDialog()!==bd||e.defaultPrevented||e.isComposing)return;
+      if(e.key==='Escape'){
+        e.preventDefault();e.stopImmediatePropagation();
+        if(!e.repeat)requestClose();
+      }else if(e.key==='Tab'){
+        const nodes=focusableDialogNodes(bd),first=nodes[0],last=nodes[nodes.length-1],current=document.activeElement;
+        if(!first||!bd.contains(current)||(e.shiftKey?current===first:current===last)){
+          e.preventDefault();e.stopImmediatePropagation();focusDialog(bd,e.shiftKey?last:first);
+        }
+      }
+    };
+    const cleanup=(restore=true)=>{
+      if(!active)return;
+      active=false;document.removeEventListener('keydown',key,true);
+      bd.removeEventListener('input',mark);bd.removeEventListener('change',mark);
+      bd.setAttribute('aria-hidden','true');bd.removeAttribute('aria-modal');
+      if(bd._erpLegacyCleanup===cleanup)delete bd._erpLegacyCleanup;
+      if(restore)requestAnimationFrame(()=>{
+        const top=topVisibleDialog();
+        if(prior?.isConnected&&prior.getClientRects().length&&(!top||top.contains(prior)))prior.focus({preventScroll:true});
+        else if(top&&!top.contains(document.activeElement))focusDialog(top);
+      });
+    };
+    bd._erpLegacyCleanup=cleanup;
+    document.addEventListener('keydown',key,true);
+    requestAnimationFrame(()=>{if(active&&topVisibleDialog()===bd&&!bd.contains(document.activeElement)){
+      focusDialog(bd,bd.querySelector('form input:not([type="hidden"]):not([disabled]),form select:not([disabled]),form textarea:not([disabled])'));
+    }});
+    return {requestClose,cleanup};
+  }
+
   function ensureEscListener() {
     if (_escBound) return;
     _escBound = true;
@@ -363,7 +432,7 @@
       if(e.key==='Tab'&&!e.defaultPrevented&&_modalStack.length){
         if(document.getElementById('glassConfirmBackdrop')||document.getElementById('glassPromptBackdrop')||document.getElementById('wsShortcutsBackdrop'))return;
         const top=_modalStack[_modalStack.length-1];
-        if(top?.bd?.isConnected){
+        if(top?.bd?.isConnected&&topVisibleDialog()===top.bd){
           const nodes=focusableDialogNodes(top.bd),first=nodes[0],last=nodes[nodes.length-1],active=document.activeElement;
           if(!first||!top.bd.contains(active)||(e.shiftKey?active===first:active===last)){
             e.preventDefault();
@@ -375,7 +444,7 @@
         // The legacy Glass confirmation and shortcuts overlay own their own Escape.
         if (document.getElementById('glassConfirmBackdrop') || document.getElementById('glassPromptBackdrop') || document.getElementById('wsShortcutsBackdrop')) return;
         const top = _modalStack[_modalStack.length - 1];
-        if (top && typeof top.close === 'function') {
+        if (top && topVisibleDialog()===top.bd && typeof top.close === 'function') {
           e.preventDefault();
           (top.requestClose || top.close)();
         }
@@ -1180,6 +1249,7 @@
   window.GlassModalPro = {
     open: openGlassModal,
     askConfirm: openGlassConfirm,
+    attachLegacy: attachLegacyDialog,
   };
   window.ErpFxPro = {
     animateCounters,

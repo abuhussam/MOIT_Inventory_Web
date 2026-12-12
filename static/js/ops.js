@@ -21,11 +21,12 @@
     backdrop.classList.add('open');
     const modalBody = backdrop.firstElementChild;
     let decidingClose = false;
+    let lifecycle;
     const close = () => {
       if (decidingClose || backdrop.firstElementChild !== modalBody) return;
       const decision = canClose();
       const apply = (allowed) => {
-        if (allowed && backdrop.firstElementChild === modalBody) backdrop.classList.remove('open');
+        if (allowed && backdrop.firstElementChild === modalBody) {backdrop.classList.remove('open');lifecycle?.cleanup();}
       };
       if (decision && typeof decision.then === 'function') {
         decidingClose = true;
@@ -34,8 +35,11 @@
         }).finally(() => { decidingClose = false; });
       } else apply(decision);
     };
-    document.getElementById('opsModalClose').addEventListener('click', close);
-    backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+    const closeBtn=document.getElementById('opsModalClose');
+    lifecycle=window.GlassModalPro?.attachLegacy?.(backdrop,{close,closeButton:closeBtn});
+    const requestClose=lifecycle?.requestClose||close;
+    closeBtn.addEventListener('click', requestClose);
+    backdrop.onclick = (e) => { if (e.target === backdrop) requestClose(); };
     return { close, backdrop };
   }
 

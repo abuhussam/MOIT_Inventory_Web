@@ -511,6 +511,43 @@ def run(server, evidence=None):
         Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
     require(lookup_evidence["p95_ms"]<=500,"C02 POS 100k prefix P95 exceeds 500ms")
     print("PASS C02 100k bounded indexed POS search",flush=True)
+    # Matched same-process SQL measurement of the old N+1 path against
+    # the batched path. Both use the same actual catalogue filter, rows and
+    # numeric fields; no synthetic timing or comparison against another host.
+    cost_search=prefix+"000"
+    def old_costs():
+        items=state.master_svc.list_items(search=cost_search)
+        out=[]
+        for it in items:
+            row=svc.get_item_cost(it["item_id"])
+            out.append({"item_id":it["item_id"],"item_code":it.get("item_code",""),
+                "item_name":it.get("item_name",""),"base_unit_name":it.get("base_unit_name",""),
+                "avg_cost_base":row["avg_cost_base"],"last_purchase_cost_base":row["last_purchase_cost_base"],
+                "total_qty_on_hand":row["total_qty_on_hand"],"total_value_base":row["carrying_value_base"]})
+        return out
+    def new_costs():return svc.list_item_costs(cost_search)
+    reference=old_costs()
+    require(len(reference)==999,"matched cost benchmark exact catalogue fixture")
+    require(new_costs()==reference,"matched cost benchmark warm parity")
+    cost_samples={"old":[],"batch":[]}
+    for iteration in range(5):
+        order=(("old",old_costs),("batch",new_costs)) if iteration%2==0 else (("batch",new_costs),("old",old_costs))
+        for name,fn in order:
+            started=perf_counter();actual=fn();elapsed=(perf_counter()-started)*1000
+            require(actual==reference,"matched cost benchmark exact values "+name)
+            cost_samples[name].append(elapsed)
+    cost_metrics={"status":"PASS","catalogue_items":100000,"matched_items":len(reference),
+        "samples_ms":cost_samples,"old_p50_ms":median(cost_samples["old"]),"batch_p50_ms":median(cost_samples["batch"]),
+        "old_queries_for_costs":len(reference),"batch_queries_for_costs":1,
+        "scope":"real isolated SQL; same filter and data, warmup plus five interleaved runs; sparse item costs, not production load"}
+    cost_metrics["speedup"]=cost_metrics["old_p50_ms"]/max(cost_metrics["batch_p50_ms"],0.001)
+    if cost_metrics["batch_p50_ms"]>cost_metrics["old_p50_ms"]*.80:cost_metrics["status"]="FAIL"
+    if evidence:
+        saved=json.loads(Path(evidence).read_text(encoding="utf8"))
+        saved["matched_item_cost_batch"]=cost_metrics
+        Path(evidence).write_text(json.dumps(saved,indent=2),encoding="utf8")
+    print("Matched cost lookup",json.dumps(cost_metrics),flush=True)
+    require(cost_metrics["status"]=="PASS","matched cost batch median not at least 20% faster")
 
     # G3 portfolio scaling: existing 100k-item catalogue plus actual posted
     # documents in the isolated lab store. Do not invent financial movements.
