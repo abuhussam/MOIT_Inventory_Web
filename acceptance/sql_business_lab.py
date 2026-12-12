@@ -260,6 +260,15 @@ class BusinessCycle:
                 self.ev.amount(tag+" workbook customer sales",wb.worksheets[3]["D2"].value,6000)
                 self.ev.amount(tag+" workbook product quantity",wb.worksheets[4]["C2"].value,40)
             finally:wb.close()
+        svc=self.app.state.purchasing_svc
+        for search in ("","UAT item A","UAT item VAT","NONEXISTENT_SCOPE_FIXTURE"):
+            batch=svc.list_item_costs(search)
+            catalogue=self.app.state.master_svc.list_items(search=search)
+            self.ev.equal("batch cost catalogue exact "+search,[r["item_id"] for r in batch],[r["item_id"] for r in catalogue])
+            for row in batch:
+                old=svc.get_item_cost(row["item_id"])
+                for key,source in (("avg_cost_base","avg_cost_base"),("last_purchase_cost_base","last_purchase_cost_base"),("total_qty_on_hand","total_qty_on_hand"),("total_value_base","carrying_value_base")):
+                    self.ev.amount("batch cost exact "+key,row[key],old[source])
         print("PASS executive independent core KPI and workbook parity",flush=True)
 
     def verify_populated_valuation_restore(self,password,body,invoice,vbody,latest,inv):
