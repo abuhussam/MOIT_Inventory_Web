@@ -23,6 +23,8 @@ class Grant:
 def _ids(values):
     if not isinstance(values,list) or any(type(v) is not int or not 1<=v<=2147483647 for v in values):
         raise ValueError("record scope requires positive integer IDs")
+    if len(values)>500:
+        raise ValueError("record scope supports at most 500 IDs per dimension")
     if len(values)!=len(set(values)):
         raise ValueError("record scope duplicate IDs")
     return frozenset(values)
@@ -75,5 +77,37 @@ def enforce_record_scope(grants,user,request):
         require_id(request.query_params,"branch_id",grant.branch_ids)
     elif path in STORE_READS:
         require_id(request.query_params,"store_id",grant.store_ids)
+    elif path=="/api/ops/transactions":
+        if request.query_params.getlist("store_id"):
+            require_id(request.query_params,"store_id",grant.store_ids)
+    elif getattr(request.scope.get("route"),"path",None) in (
+        "/api/ops/transactions/{trans_id}","/api/ops/attachments/{attachment_id}"):
+        # The route passes the actor grant to the SQL row predicate.
+        pass
     else:
         deny()
+
+
+def movement_allowed(allowed, source, target):
+    if allowed is None:
+        return True
+    return (source is not None or target is not None) and all(
+        sid is None or sid in allowed for sid in (source,target))
+
+
+def movement_predicate(allowed):
+    """SQL alias T fixed by callers. Every non-null end must be granted.
+    None is unrestricted legacy; an empty grant matches nothing.
+    """
+    if allowed is None:
+        return "",()
+    ids=tuple(sorted(set(allowed)))
+    if not ids:
+        return " AND 1=0",()
+    if len(ids)>500 or any(type(x) is not int or not 1<=x<=2147483647 for x in ids):
+        raise ValueError("invalid movement scope")
+    marks=",".join("?" for _ in ids)
+    return (" AND (T.FromStoreId IS NOT NULL OR T.ToStoreId IS NOT NULL)"
+            f" AND (T.FromStoreId IS NULL OR T.FromStoreId IN ({marks}))"
+            f" AND (T.ToStoreId IS NULL OR T.ToStoreId IN ({marks}))",ids+ids)
+

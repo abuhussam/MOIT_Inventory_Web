@@ -5,6 +5,7 @@ and full transactional DemoDataStore for instant preview and automated testing.
 """
 from __future__ import annotations
 from .posting_transaction import financial_operation, finish_sql_cursor
+from .record_scope import movement_allowed, movement_predicate
 from . import inventory_lot_live as lots
 from .amounts import decimal_value, quant, legacy_exact_number, exact_stock_input, stock_quantity, add_amount, subtract_amount, product
 from decimal import Decimal
@@ -344,6 +345,7 @@ class OperationsService:
         search: str = "",
         include_cancelled: bool = True,
         limit: int = 100,
+        allowed_stores=None,
     ) -> List[Dict[str, Any]]:
         if self.is_demo:
             stores_map = {s["store_id"]: s["store_path"] for s in self.master.list_stores()}
@@ -351,6 +353,8 @@ class OperationsService:
             q = search.strip().lower()
             out = []
             for t in reversed(self.store.transactions):  # type: ignore
+                if not movement_allowed(allowed_stores,t['from_store_id'],t['to_store_id']):
+                    continue
                 if not include_cancelled and t["is_cancelled"]:
                     continue
                 if trans_type and t["trans_type"] != trans_type.upper():
@@ -398,11 +402,13 @@ class OperationsService:
           AND (? = N'' OR T.TransType = ?)
           AND (? IS NULL OR T.FromStoreId = ? OR T.ToStoreId = ?)
           AND (? = N'' OR T.TransNo LIKE N'%' + ? + N'%' OR ISNULL(T.OrderedBy, N'') LIKE N'%' + ? + N'%')
+        {scope}
         ORDER BY T.TransDate DESC, T.TransId DESC;
         """
+        predicate,scope_args=movement_predicate(allowed_stores)
         with sql_store._connect() as conn:
             cur = conn.cursor()
-            cur.execute(sql, (limit, 1 if include_cancelled else 0, tt, tt, store_id, store_id, store_id, q, q, q))
+            cur.execute(sql.format(scope=predicate), (limit, 1 if include_cancelled else 0, tt, tt, store_id, store_id, store_id, q, q, q,*scope_args))
             return [
                 {
                     "trans_id": int(r[0]), "trans_no": str(r[1]), "trans_type": str(r[2]),
@@ -426,6 +432,7 @@ class OperationsService:
         cancelled_only: bool = False,
         page: int = 1,
         page_size: int = 25,
+        allowed_stores=None,
     ) -> Dict[str, Any]:
         import math
         page = max(1, int(page))
@@ -433,7 +440,7 @@ class OperationsService:
         if self.is_demo:
             all_rows = self.list_transactions(
                 trans_type=trans_type, store_id=store_id, search=search,
-                include_cancelled=(True if cancelled_only else include_cancelled), limit=100000,
+                include_cancelled=(True if cancelled_only else include_cancelled), limit=100000, allowed_stores=allowed_stores,
             )
             if oil_only:
                 all_rows = [r for r in all_rows if r.get("is_oil_change")]
@@ -465,7 +472,9 @@ class OperationsService:
               AND (? IS NULL OR T.FromStoreId = ? OR T.ToStoreId = ?)
               AND (? = N'' OR T.TransNo LIKE N'%' + ? + N'%' OR ISNULL(T.OrderedBy, N'') LIKE N'%' + ? + N'%' OR ISNULL(T.Notes, N'') LIKE N'%' + ? + N'%')
         """
-        params = (inc_c, can_f, oil_f, tt, tt, store_id, store_id, store_id, q, q, q, q)
+        predicate,scope_args=movement_predicate(allowed_stores)
+        where_sql+=predicate
+        params = (inc_c, can_f, oil_f, tt, tt, store_id, store_id, store_id, q, q, q, q,*scope_args)
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute(f"SELECT COUNT(1) FROM dbo.Transactions T {where_sql};", params)
@@ -509,10 +518,10 @@ class OperationsService:
             "total_pages": total_pages,
         }
 
-    def get_transaction_detail(self, trans_id: int) -> Dict[str, Any]:
+    def get_transaction_detail(self, trans_id: int, allowed_stores=None) -> Dict[str, Any]:
         if self.is_demo:
             t = next((x for x in self.store.transactions if x["trans_id"] == trans_id), None)  # type: ignore
-            if not t:
+            if not t or not movement_allowed(allowed_stores,t['from_store_id'],t['to_store_id']):
                 raise KeyError("السند غير موجود.")
             stores_map = {s["store_id"]: s["store_path"] for s in self.master.list_stores()}
             items_map = {i["item_id"]: i for i in self.store.items}  # type: ignore
@@ -553,21 +562,24 @@ class OperationsService:
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
             cur = conn.cursor()
+            predicate,scope_args=movement_predicate(allowed_stores)
+            # Hold the authorized header until detail/attachment metadata reads finish.
+            lock_hint=' WITH (HOLDLOCK)' if allowed_stores is not None else ''
             cur.execute(
-                """
+                f"""
                 SELECT T.TransId, T.TransNo, T.TransType, T.FromStoreId, T.ToStoreId,
                        CONVERT(NVARCHAR(10), T.TransDate, 120), ISNULL(T.OrderedBy, N''), ISNULL(T.Notes, N''),
                        ISNULL(T.IsOilChange, 0), ISNULL(T.IsCancelled, 0), ISNULL(T.CancelReason, N''),
                        ISNULL(FS.StorePath, N''), ISNULL(TS.StorePath, N''), ISNULL(U.FullName, N''),
                        ISNULL(V.UniqueNo, N''), T.CurrentMeter, T.NextMeter
-                FROM dbo.Transactions T
+                FROM dbo.Transactions T{lock_hint}
                 LEFT JOIN dbo.vw_StorePaths FS ON FS.StoreId = T.FromStoreId
                 LEFT JOIN dbo.vw_StorePaths TS ON TS.StoreId = T.ToStoreId
                 LEFT JOIN dbo.Users U ON U.UserId = T.CreatedBy
                 LEFT JOIN dbo.Vehicles V ON V.VehicleId = T.VehicleId
-                WHERE T.TransId = ?;
+                WHERE T.TransId = ?{predicate};
                 """,
-                (trans_id,),
+                (trans_id,*scope_args),
             )
             r = cur.fetchone()
             if not r:
@@ -1178,18 +1190,26 @@ class OperationsService:
         self.store.write_audit_log("TransactionAttachments", new_id, "ADD", f"إرفاق ملف {file_name} للسند {trans_id}", actor_id)
         return {"attachment_id": new_id, "file_name": file_name, "file_extension": ext, "size_bytes": len(file_bytes)}
 
-    def get_attachment_content(self, attachment_id: int) -> Tuple[str, str, bytes]:
+    def get_attachment_content(self, attachment_id: int, allowed_stores=None) -> Tuple[str, str, bytes]:
         if self.is_demo:
             a = next((x for x in self.store.transaction_attachments if x["attachment_id"] == attachment_id), None)  # type: ignore
             if not a:
                 raise KeyError("المرفق غير موجود.")
+            if allowed_stores is not None:
+                parent=next((t for t in self.store.transactions if t["trans_id"]==a["trans_id"]),None)
+                if not parent or not movement_allowed(allowed_stores,parent["from_store_id"],parent["to_store_id"]):
+                    raise KeyError("المرفق غير موجود.")
             mime = mimetypes.guess_type(a["file_name"])[0] or "application/octet-stream"
             return a["file_name"], mime, a["file_data"]
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
             cur = conn.cursor()
-            cur.execute("SELECT FileName, FileData FROM dbo.TransactionAttachments WHERE AttachmentId = ?;", (attachment_id,))
+            predicate,scope_args=movement_predicate(allowed_stores)
+            if allowed_stores is None:
+                cur.execute("SELECT FileName, FileData FROM dbo.TransactionAttachments WHERE AttachmentId = ?;", (attachment_id,))
+            else:
+                cur.execute("SELECT A.FileName,A.FileData FROM dbo.TransactionAttachments A JOIN dbo.Transactions T ON T.TransId=A.TransId WHERE A.AttachmentId=?"+predicate+";",(attachment_id,*scope_args))
             row = cur.fetchone()
             if not row:
                 raise KeyError("المرفق غير موجود.")

@@ -138,10 +138,11 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
         session=Depends(get_current_session),
     ):
         enforce_permission(session.permissions, "Transactions", "view")
-        if page is not None:
+        scope=getattr(session,'scoped_store_ids',None)
+        if page is not None or scope is not None:
             return ops_svc.list_transactions_paged(
                 trans_type=trans_type, store_id=store_id, search=search,
-                include_cancelled=include_cancelled, oil_only=oil_only, cancelled_only=cancelled_only, page=page, page_size=page_size,
+                include_cancelled=include_cancelled, oil_only=oil_only, cancelled_only=cancelled_only, page=page or 1, page_size=page_size, allowed_stores=scope,
             )
         rows = ops_svc.list_transactions(trans_type=trans_type, store_id=store_id, search=search, include_cancelled=include_cancelled)
         return {"items": rows, "total_count": len(rows), "page": 1, "page_size": len(rows) or page_size, "total_pages": 1}
@@ -150,7 +151,7 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
     def api_get_transaction(trans_id: int, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "Transactions", "view")
         try:
-            return {"item": ops_svc.get_transaction_detail(trans_id)}
+            return {"item": ops_svc.get_transaction_detail(trans_id,allowed_stores=getattr(session,'scoped_store_ids',None))}
         except Exception as exc:
             raise _map_err(exc)
 
@@ -226,7 +227,7 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
     def api_stream_attachment(attachment_id: int, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "Transactions", "view")
         try:
-            fname, mime, raw = ops_svc.get_attachment_content(attachment_id)
+            fname, mime, raw = ops_svc.get_attachment_content(attachment_id,allowed_stores=getattr(session,'scoped_store_ids',None))
             etag = hashlib.sha256(raw).hexdigest()[:16]
             return Response(
                 content=raw,
