@@ -621,6 +621,7 @@ class BusinessCycle:
         self.stock(self.i1,{self.s1:100,self.s2:0},10000,100)
         pbody=self.invoice_body('purchasing',self.i1,100,120,'CREDIT')
         p=self.invoice('purchasing',pbody,'credit purchase',[(inv,12000),(ap,-12000)],12000)
+        scope_purchase_id=p['invoice_id']
         self.ev.equal('same purchase replay ID',self.post('/api/purchasing/invoices',**pbody)['invoice']['invoice_id'],p['invoice_id']);self.check('purchase replay unchanged')
         self.stock(self.i1,{self.s1:200,self.s2:0},22000,110)
         if self.sql:
@@ -638,6 +639,7 @@ class BusinessCycle:
             self.ev.equal('receipt attachment SQL bytes',bytes(linked_rows[0][1]).hex(),doc.hex())
         self.check('financial document attachment unchanged GL')
         s=self.invoice('sales',self.invoice_body('sales',self.i1,40,150,'CREDIT'),'credit sale',[(ar,6000),(rev,-6000),(cogs,4400),(inv,-4400)],6000,4400)
+        scope_sale_id=s['invoice_id']
         self.stock(self.i1,{self.s1:160,self.s2:0},17600,110)
         rbody=dict(original_invoice_id=s['invoice_id'],return_date=self.today,refund_type='CREDIT_NOTE',reason='UAT return',lines=[dict(original_line_id=s['lines'][0]['line_id'],quantity=10)])
         r=self.item('/api/returns/sales',**rbody);self.ev.amount('sales return amount',r['net_total_base'],1500)
@@ -1112,7 +1114,7 @@ class BusinessCycle:
                     self.ev.equal("scope allowed attachment bytes",fetched.content.hex(),doc.hex())
                     self.call("GET","/api/ops/transactions",client=scoped,status=403,params={"store_id":self.s2})
                     self.call("POST","/api/ops/transactions",client=scoped,status=403,json={"trans_type":"IN"})
-                    for name,table,iid in (("sales","SalesInvoices",s["invoice_id"]),("purchasing","PurchaseInvoices",p["invoice_id"])):
+                    for name,table,iid in (("sales","SalesInvoices",scope_sale_id),("purchasing","PurchaseInvoices",scope_purchase_id)):
                         route=f"/api/{name}/invoices"
                         result=self.call("GET",route,client=scoped,params={"page_size":200})
                         expected_ids=self.query(f"SELECT InvoiceId FROM dbo.{table} WHERE BranchId=? AND StoreId=? ORDER BY InvoiceDate DESC,InvoiceId DESC",self.branch,self.s1)
@@ -1125,9 +1127,12 @@ class BusinessCycle:
                     other_app=create_app(settings=other_cfg,security_state=SecurityStateStore(Path(directory)/"other-state.json"))
                     with TestClient(other_app) as other:
                         self.call("POST","/api/auth/login",client=other,json={"username":"admin","password":password})
-                        for name,iid in (("sales",s["invoice_id"]),("purchasing",p["invoice_id"])):
+                        for name,table,iid in (("sales","SalesInvoices",scope_sale_id),("purchasing","PurchaseInvoices",scope_purchase_id)):
                             route=f"/api/{name}/invoices"
-                            self.ev.equal("foreign scope invoice count "+name,self.call("GET",route,client=other)["total_count"],0)
+                            result=self.call("GET",route,client=other,params={"page_size":200})
+                            reference=self.query(f"SELECT InvoiceId FROM dbo.{table} WHERE BranchId=? AND StoreId=? ORDER BY InvoiceDate DESC,InvoiceId DESC",branches[0],stores[0]) if branches and stores else []
+                            self.ev.equal("foreign scope invoice count "+name,result["total_count"],len(reference))
+                            self.ev.equal("foreign scope invoice list "+name,[r["invoice_id"] for r in result["items"]],[r[0] for r in reference[:200]])
                             self.call("GET",f"{route}/{iid}",client=other,status=404)
                 # Explicit opt-in for transfer create only. Verify posting and
                 # idempotency on actual isolated SQL. No extra financial posting.

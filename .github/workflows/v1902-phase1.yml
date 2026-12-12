@@ -99,6 +99,8 @@ jobs:
           python -m playwright install --with-deps chromium firefox
       - name: v19.2 actual browser financial UX contracts
         run: python acceptance/v192_browser_contract.py
+      - name: Actual create-dialog keyboard and no-write acceptance
+        run: python acceptance/v20_dialog_acceptance.py
       - name: Reference view layout and screenshot evidence
         run: python acceptance/v192_visual_gate.py
       - name: Navigation and layout only (not full UI certification)
