@@ -53,7 +53,26 @@ class TestRecordScope(unittest.TestCase):
                     report.reset_mock()
                     self.assertEqual(client.get(income,params={**dates,"branch_id":1}).status_code,403)
                     report.assert_not_called()
-                for path in ("/api/kpi/executive","/api/ops/transactions","/api/ops/attachments/1","/api/sales/invoices","/api/accounting/branches"):
+                # Seed isolated read fixtures using existing shape; no financial posting.
+                sample=dict(store.transactions[0])
+                store.transactions.extend([
+                    dict(sample,trans_id=90001,trans_no="SCOPE-OK",from_store_id=None,to_store_id=2),
+                    dict(sample,trans_id=90002,trans_no="SCOPE-DENIED",from_store_id=2,to_store_id=3,trans_type="TRANSFER"),
+                    dict(sample,trans_id=90003,trans_no="SCOPE-OTHER",from_store_id=None,to_store_id=3),
+                ])
+                for aid,tid in ((90001,90001),(90002,90002)):
+                    store.transaction_attachments.append(dict(attachment_id=aid,trans_id=tid,file_name="scope.txt",file_extension=".txt",file_data=b"scope",uploaded_at="2026-01-01"))
+                result=client.get("/api/ops/transactions",params={"search":"SCOPE-","page":1,"page_size":1})
+                self.assertEqual(result.status_code,200)
+                self.assertEqual(result.json()["total_count"],1)
+                self.assertEqual([r["trans_id"] for r in result.json()["items"]],[90001])
+                self.assertEqual(client.get("/api/ops/transactions",params={"store_id":3}).status_code,403)
+                self.assertEqual(client.get("/api/ops/transactions/90001").status_code,200)
+                self.assertEqual(client.get("/api/ops/transactions/90002").status_code,404)
+                self.assertEqual(client.get("/api/ops/transactions/90003").status_code,404)
+                self.assertEqual(client.get("/api/ops/attachments/90001").content,b"scope")
+                self.assertEqual(client.get("/api/ops/attachments/90002").status_code,404)
+                for path in ("/api/kpi/executive","/api/sales/invoices","/api/accounting/branches"):
                     self.assertEqual(client.get(path).status_code,403,path)
                 self.assertEqual(client.post("/api/ops/transactions",json={}).status_code,403)
                 self.assertEqual(client.get("/api/auth/me").status_code,200)

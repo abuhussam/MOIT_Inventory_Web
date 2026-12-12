@@ -68,7 +68,7 @@ if os.environ.get('GITHUB_REF') in ('refs/heads/feature/v20.0-commercial-reliabi
         decision['sovereign_gates']=[{'id':f'E{i}','status':'BLOCKED','source_sha':sha,
             'blockers':[reason],'evidence':[]} for i,reason in enumerate(remaining)]
         decision['productionReady']=False
-        decision['sovereign_verdict']='IMPLEMENTED_WITH_BLOCKERS'
+        decision['sovereign_verdict']='IMPLEMENTED_WITH_BLOCKERS' if ci_all_passed else 'NO_GO'
     decision['package_sha256']=None  # No package-byte artifact is read in this job.
     write('PROGRESS_STATE.json',{'source_sha':sha,'run_id':os.environ['GITHUB_RUN_ID'],
           'verdict':verdict,'ci_jobs':results,'gates':gates,

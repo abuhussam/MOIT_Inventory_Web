@@ -421,9 +421,26 @@ class PurchasingService:
         items_res = self.master.list_items(search=search)
         items = items_res.get("items", []) if isinstance(items_res, dict) else items_res
         out = []
+        # Same catalogue/filter and legacy conversion as get_item_cost.
+        # Bound batches avoid SQL Server's 2100-parameter limit and N+1 calls.
+        cost_map={}
+        if not self.is_demo and items:
+            ids=list(dict.fromkeys(int(it["item_id"]) for it in items))
+            with self.store._connect() as conn:
+                cur=conn.cursor()
+                try:
+                    for offset in range(0,len(ids),1000):
+                        batch=ids[offset:offset+1000]
+                        marks=",".join("?" for _ in batch)
+                        cur.execute("SELECT ItemId,AvgCostBase,LastPurchaseCostBase,TotalQtyOnHand,CarryingValueBase FROM dbo.ItemCosts WHERE ItemId IN ("+marks+");",tuple(batch))
+                        for r in cur.fetchall():
+                            cost_map[int(r[0])]={"carrying_value_base":legacy_exact_number(r[4]) if r[4] is not None else product(r[1],r[3]),"avg_cost_base":legacy_exact_number(r[1],6),"last_purchase_cost_base":legacy_exact_number(r[2],6),"total_qty_on_hand":legacy_exact_number(r[3])}
+                finally:
+                    finish_sql_cursor(cur)
+        zero={"carrying_value_base":0.0,"avg_cost_base":0.0,"last_purchase_cost_base":0.0,"total_qty_on_hand":0.0}
         for it in items:
             iid = int(it["item_id"])
-            c = self.get_item_cost(iid)
+            c = self.get_item_cost(iid) if self.is_demo else cost_map.get(iid,zero)
             out.append({
                 "item_id": iid,
                 "item_code": it.get("item_code", ""),

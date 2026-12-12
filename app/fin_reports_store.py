@@ -58,7 +58,8 @@ class FinancialReportsService:
         self.is_demo = isinstance(store, DemoDataStore)
 
     def _fetch_posted_lines(
-        self, branch_id: Optional[int] = None, cost_center_id: Optional[int] = None
+        self, branch_id: Optional[int] = None, cost_center_id: Optional[int] = None,
+        date_from: Optional[str] = None, date_to: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         if self.is_demo:
             hmap = {
@@ -70,6 +71,8 @@ class FinancialReportsService:
             for ln in self.store.journal_lines:  # type: ignore
                 h = hmap.get(int(ln["journal_id"]))
                 if not h:
+                    continue
+                if (date_from is not None and h['journal_date'] < date_from) or (date_to is not None and h['journal_date'] > date_to):
                     continue
                 if branch_id and int(h["branch_id"]) != int(branch_id):
                     continue
@@ -94,9 +97,11 @@ class FinancialReportsService:
                 WHERE H.Status IN (N'POSTED', N'REVERSED')
                   AND (? IS NULL OR H.BranchId = ?)
                   AND (? IS NULL OR L.CostCenterId = ?)
+                  AND (? IS NULL OR H.JournalDate >= ?)
+                  AND (? IS NULL OR H.JournalDate <= ?)
                 GROUP BY H.JournalDate,L.AccountId;
                 """,
-                (branch_id, branch_id, cost_center_id, cost_center_id),
+                (branch_id, branch_id, cost_center_id, cost_center_id,date_from,date_from,date_to,date_to),
             )
             return [
                 {"journal_date": str(r[0]), "account_id": int(r[1]), "debit_base": decimal_value(r[2]), "credit_base": decimal_value(r[3])}
@@ -117,7 +122,7 @@ class FinancialReportsService:
         validate_date_range(df, dt_to)
 
         accts = [a for a in self.acct.list_accounts(include_inactive=True) if a["is_posting"]]
-        lines = self._fetch_posted_lines(branch_id, cost_center_id)
+        lines = self._fetch_posted_lines(branch_id, cost_center_id,date_to=dt_to)
 
         agg: Dict[int, Dict[str, Decimal]] = {
             int(a["account_id"]): {"op_dr": Decimal(0), "op_cr": Decimal(0), "per_dr": Decimal(0), "per_cr": Decimal(0)}
@@ -201,7 +206,7 @@ class FinancialReportsService:
         validate_date_range(df, dt_to)
 
         accts = {int(a["account_id"]): a for a in self.acct.list_accounts(include_inactive=True) if a["is_posting"]}
-        lines = self._fetch_posted_lines(branch_id, cost_center_id)
+        lines = self._fetch_posted_lines(branch_id, cost_center_id,date_from=df,date_to=dt_to)
         settings = self.gl.get_settings()
         cogs_id = int(settings.get("COGS") or 0)
 
@@ -254,7 +259,7 @@ class FinancialReportsService:
     def get_balance_sheet(self, as_of_date: str, branch_id: Optional[int] = None) -> Dict[str, Any]:
         as_of = validate_iso_date(as_of_date, "حتى تاريخ")
         accts = {int(a["account_id"]): a for a in self.acct.list_accounts(include_inactive=True) if a["is_posting"]}
-        lines = self._fetch_posted_lines(branch_id, None)
+        lines = self._fetch_posted_lines(branch_id, None,date_to=as_of)
 
         bal: Dict[int, Decimal] = {}
         unclosed_net_income = Decimal(0)

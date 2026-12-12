@@ -1075,8 +1075,35 @@ class BusinessCycle:
         self.stock(self.i1,{self.s1:165,self.s2:0},18150,110)
         if self.sql:
             self.ev.equal('oversale no partial rows',[self.query('SELECT COUNT(*) FROM dbo.'+t)[0][0] for t in tables],before)
-        self.item('/api/ops/transactions',request_id=str(uuid4()),trans_type='TRANSFER',from_store_id=self.s1,to_store_id=self.s2,trans_date=self.today,lines=[dict(item_id=self.i1,unit_id=self.unit,quantity=20)])
+        scope_transfer=self.item('/api/ops/transactions',request_id=str(uuid4()),trans_type='TRANSFER',from_store_id=self.s1,to_store_id=self.s2,trans_date=self.today,lines=[dict(item_id=self.i1,unit_id=self.unit,quantity=20)])
         self.check('transfer no net GL');self.stock(self.i1,{self.s1:145,self.s2:20},18150,110)
+        if self.sql:
+            # Separate isolated app/session on same laboratory DB. Explicitly
+            # constrain the lab admin for this HTTP test; no production changes.
+            from app.main import create_app
+            from app.config import SecurityStateStore
+            from fastapi.testclient import TestClient
+            tid=scope_transfer['trans_id']
+            blob=b"synthetic cross-store restricted attachment"
+            cross_att=self.post(f'/api/ops/transactions/{tid}/attachments',file_name='scope-test.txt',content_base64=base64.b64encode(blob).decode())['attachment']
+            with tempfile.TemporaryDirectory() as directory:
+                scoped_cfg=replace(self.app.state.settings,record_scope_pilot={"1":{"username":"admin","branch_ids":[self.branch],"store_ids":[self.s1]}})
+                scoped_app=create_app(settings=scoped_cfg,security_state=SecurityStateStore(Path(directory)/"state.json"))
+                with TestClient(scoped_app) as scoped:
+                    self.call("POST","/api/auth/login",client=scoped,json={"username":"admin","password":password})
+                    rows=self.call("GET","/api/ops/transactions",client=scoped,params={"page":1,"page_size":500}) 
+                    reference=self.query("SELECT TransId FROM dbo.Transactions WHERE (FromStoreId IS NOT NULL OR ToStoreId IS NOT NULL) AND (FromStoreId IS NULL OR FromStoreId=?) AND (ToStoreId IS NULL OR ToStoreId=?) ORDER BY TransId DESC",self.s1,self.s1)
+                    self.ev.equal("scope SQL count",rows["total_count"],len(reference))
+                    self.ev.equal("scope SQL page exact",[r["trans_id"] for r in rows["items"]],[r[0] for r in reference[:500]])
+                    self.call("GET",f"/api/ops/transactions/{tid}",client=scoped,status=404)
+                    self.call("GET",f"/api/ops/attachments/{cross_att['attachment_id']}",client=scoped,status=404)
+                    self.call("GET",f"/api/ops/transactions/{linked}",client=scoped)
+                    fetched=scoped.get(f"/api/ops/attachments/{attachment['attachment_id']}")
+                    self.ev.equal("scope allowed attachment HTTP",fetched.status_code,200)
+                    self.ev.equal("scope allowed attachment bytes",fetched.content.hex(),doc.hex())
+                    self.call("GET","/api/ops/transactions",client=scoped,status=403,params={"store_id":self.s2})
+                    self.call("POST","/api/ops/transactions",client=scoped,status=403,json={"trans_type":"IN"})
+            print("PASS scoped movement paging/detail/attachment SQL both endpoints",flush=True)
         self.policies(mod_vat=True,vat_mode='EXCLUSIVE',default_vat_rate='15.0000')
         pv=self.invoice('purchasing',self.invoice_body('purchasing',self.i2,10,100,'CREDIT'),'VAT purchase',[(inv,1000),(a['1107'],150),(ap,-1150)],1150)
         self.ev.amount('VAT purchase snapshot taxable',pv['lines'][0]['line_taxable_base'],1000)

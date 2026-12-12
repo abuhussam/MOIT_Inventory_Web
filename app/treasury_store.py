@@ -1514,13 +1514,13 @@ class TreasuryService:
         due_soon = [c for c in chqs if c["status"] == "PENDING" and c["due_date"] <= soon_cut]
 
         return {
-            "total_cash_base": round(sum(b["balance_base"] for b in boxes), 4),
-            "total_bank_base": round(sum(b["balance_base"] for b in banks), 4),
+            "total_cash_base": legacy_exact_number(sum((decimal_value(b["balance_base"]) for b in boxes), Decimal(0))),
+            "total_bank_base": legacy_exact_number(sum((decimal_value(b["balance_base"]) for b in banks), Decimal(0))),
             "cash_boxes_count": len(boxes),
             "bank_accounts_count": len(banks),
-            "pending_incoming_amount": round(sum(c["amount_base"] for c in pending_in), 4),
+            "pending_incoming_amount": legacy_exact_number(sum((decimal_value(c["amount_base"]) for c in pending_in), Decimal(0))),
             "pending_incoming_count": len(pending_in),
-            "pending_outgoing_amount": round(sum(c["amount_base"] for c in pending_out), 4),
+            "pending_outgoing_amount": legacy_exact_number(sum((decimal_value(c["amount_base"]) for c in pending_out), Decimal(0))),
             "pending_outgoing_count": len(pending_out),
             "due_soon_count": len(due_soon),
             "cleared_count": sum(1 for c in chqs if c["status"] == "CLEARED"),
