@@ -213,11 +213,14 @@
       </div>`;
     mainArea.insertBefore(banner, topbar);
 
-    banner.querySelectorAll('[data-jump]').forEach((b) => {
-      b.addEventListener('click', () => {
-        const target = document.querySelector(`.sidebar .nav-item[data-screen="${b.dataset.jump}"]`);
-        if (target) target.click();
-      });
+    const updateAuthorization=()=>banner.querySelectorAll('[data-jump]').forEach(b=>{
+      b.disabled=window.moitCanNavigateToScreen?.(b.dataset.jump)!==true;
+      b.setAttribute('aria-disabled',String(b.disabled));
+    });
+    document.addEventListener('moit:authorized-navigation',updateAuthorization);
+    updateAuthorization();
+    banner.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>{
+      if(!b.disabled)window.moitNavigateToScreen?.(b.dataset.jump);
     });
     document.getElementById('sovReplayBtn').addEventListener('click', () => showSovereignSplash(true));
 

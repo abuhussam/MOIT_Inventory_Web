@@ -43,18 +43,27 @@ with pyodbc.connect(SqlServerConfig(server=os.environ['MOIT_LAB_SERVER'],databas
         if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw 'Missing extracted file.' }
         if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.Value) { throw 'Extracted file hash mismatch.' }
     }
+    $expectedFiles = @($fileInfo.files.PSObject.Properties.Name | Sort-Object)
+    $actualFiles = @(Get-ChildItem -LiteralPath $extracted -Recurse -Force -File | ForEach-Object {
+        $_.FullName.Substring($extracted.Length + 1).Replace('\','/')
+    } | Sort-Object)
+    if (Compare-Object -ReferenceObject $expectedFiles -DifferenceObject $actualFiles -CaseSensitive) {
+        throw 'Extracted package file set differs from the pinned Git manifest.'
+    }
+    # Run every functional SQL lab against the extracted candidate, not the
+    # development checkout. All evidence/log paths remain outside that package.
     Push-Location $extracted
     try {
         Invoke-LabStep 'install-upgrade-restore' @('acceptance/sql_lab.py','--server',$Server)
+        Invoke-LabStep 'financial' @('acceptance/sql_financial_lab.py','--server',$Server,'--evidence',(Join-Path $out 'financial.json'))
+        Invoke-LabStep 'archive' @('acceptance/sql_archive_lab.py','--server',$Server)
+        foreach ($cycle in 1,2) {
+            Invoke-LabStep "business-cycle-$cycle" @('acceptance/sql_business_lab.py','--server',$Server,'--evidence',(Join-Path $out "business-cycle-$cycle.json"))
+        }
+        Invoke-LabStep 'vat-report' @('acceptance/sql_vat_report_lab.py','--server',$Server)
+        Invoke-LabStep 'browser-operations' @('acceptance/sql_browser_operations.py','--server',$Server,'--output',(Join-Path $out 'browser-operations.json'))
     } finally { Pop-Location }
-    Invoke-LabStep 'financial' @('acceptance/sql_financial_lab.py','--server',$Server,'--evidence',(Join-Path $out 'financial.json'))
-    Invoke-LabStep 'archive' @('acceptance/sql_archive_lab.py','--server',$Server)
-    foreach ($cycle in 1,2) {
-        Invoke-LabStep "business-cycle-$cycle" @('acceptance/sql_business_lab.py','--server',$Server,'--evidence',(Join-Path $out "business-cycle-$cycle.json"))
-    }
-    Invoke-LabStep 'vat-report' @('acceptance/sql_vat_report_lab.py','--server',$Server)
-    Invoke-LabStep 'browser-operations' @('acceptance/sql_browser_operations.py','--server',$Server,'--output',(Join-Path $out 'browser-operations.json'))
-    @{source_sha=$sha;package_sha256=$packageInfo.sha256;engine='SQL Server 2014 Express';status='LAB_STEPS_PASSED';scope='isolated lab, including extracted package; not full product certification'} | ConvertTo-Json | Set-Content (Join-Path $out 'lab-result.json') -Encoding UTF8
+    @{source_sha=$sha;package_sha256=$packageInfo.sha256;engine='SQL Server 2014 Express';status='LAB_STEPS_PASSED';scope='all listed functional SQL labs from the verified extracted package; not full product certification'} | ConvertTo-Json | Set-Content (Join-Path $out 'lab-result.json') -Encoding UTF8
 } catch {
     @{source_sha=$sha;status='FAIL';scope='isolated lab';error=$_.Exception.Message} | ConvertTo-Json | Set-Content (Join-Path $out 'lab-result.json') -Encoding UTF8
     throw

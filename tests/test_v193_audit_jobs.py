@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from app.audit_jobs import AuditJobs
+from app.audit_jobs import AuditJobs, PermanentAuditError, RETRY_BASE_SECONDS
 from app.reconciliation import audit_cursor, CHECKS, REVIEW
 
 
@@ -90,12 +90,38 @@ class DurableAuditJobs(unittest.TestCase):
         jid=self.q.enqueue(self.target)
         def fail(t):
             raise RuntimeError("secret must not persist")
-        for _ in range(3):
-            self.q.run_one(self.target,fail)
+        for attempt in range(3):
+            self.assertIsNotNone(self.q.run_one(self.target,fail))
+            if attempt < 2:
+                self.assertIsNone(self.q.claim(self.target))
+                self.now += RETRY_BASE_SECONDS * (attempt+1)-1
+                self.assertIsNone(AuditJobs(self.path,self.clock).claim(self.target))
+                self.now += 1
         result=self.q.get(jid)
         self.assertEqual((result["state"],result["attempts"]),("FAILED",3))
         self.assertNotIn("secret",str(result))
         self.assertIsNone(self.q.claim(self.target))
+
+    def test_permanent_failure_does_not_retry(self):
+        jid=self.q.enqueue(self.target)
+        def fail(t):
+            raise PermanentAuditError("private identity must not persist")
+        self.q.run_one(self.target,fail)
+        result=self.q.get(jid)
+        self.assertEqual((result["state"],result["attempts"]),("FAILED",1))
+        self.assertNotIn("private identity",str(result))
+        self.now += 1000
+        self.assertIsNone(self.q.claim(self.target))
+
+    def test_delayed_job_does_not_block_other_work(self):
+        jid=self.q.enqueue(self.target)
+        _,token=self.q.claim(self.target)
+        self.assertTrue(self.q.finish(jid,token,{"status":"FAILED"},failed=True))
+        other=self.q.enqueue(self.target)
+        self.assertEqual(self.q.run_one(self.target,lambda t:{"status":"CHECKS_PASSED"})["id"],other)
+        self.assertEqual(self.q.get(jid)["state"],"QUEUED")
+        self.now += RETRY_BASE_SECONDS
+        self.assertEqual(self.q.run_one(self.target,lambda t:{"status":"CHECKS_PASSED"})["state"],"DONE")
 
     def test_target_isolation(self):
         with self.assertRaises(ValueError):

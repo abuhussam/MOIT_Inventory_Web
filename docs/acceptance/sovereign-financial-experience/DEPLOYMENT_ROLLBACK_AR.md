@@ -1,0 +1,2 @@
+# التشغيل والرجوع
+لا دمج أو نشر. المرجع المحفوظ PR #4 512ccec4ec14bd7408acd4c436153c32473f3aea؛ main 6a4a1b3189987664c64091972b532a63bf708958. استئناف من PR #5 HEAD الحقيقي. لا رجوع باستخدام force push؛ فرع مستقل من المرجع عند التفويض. عند تأهيل Windows في مختبر معزول فقط: powershell -ExecutionPolicy Bypass -File ".\\acceptance\\run_sqlserver2014_lab.ps1" -Server "localhost\\SQLEXPRESS" -ConfirmIsolatedLab. الحزمة ZIP الفعلية والبصمة من CI بعد اكتمالها، لا اعتماد أو تثبيت إنتاجي الآن.

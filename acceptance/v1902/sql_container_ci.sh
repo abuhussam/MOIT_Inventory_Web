@@ -14,20 +14,25 @@ package_root="$PWD/package-work"
 mkdir -p "$package_root"
 python -m zipfile -e "$(find release-package -name 'MOIT_ERP_v19.3_candidate_*.zip' -print -quit)" "$package_root"
 mkdir -p "$package_root/backups"
-chmod 0777 "$package_root/backups"
+chmod 0700 "$package_root/backups"
 cp release-package/package-evidence.json sql-evidence/package-evidence.json
 printf '%s\n' "$GITHUB_SHA" > sql-evidence/source-sha.txt
 python -c 'import json,os,platform,sys,pyodbc; print(json.dumps({"python":sys.version,"os":platform.platform(),"cpu_count":os.cpu_count(),"odbc_drivers":pyodbc.drivers()}))' > sql-evidence/runtime-environment.json
-chmod 0777 backups
-cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; unset MSSQL_SA_PASSWORD MOIT_SQL_LAB_PASSWORD; }
+chmod 0700 backups
+# SQL backup files must remain readable by the lab application identity without
+# world-readable media or bypassing SHA-256. Use the runner UID for this isolated
+# container only, with an owned data directory and the image root group.
+sql_data=$(mktemp -d "${RUNNER_TEMP:?}/moit-sql-data.XXXXXX")
+chmod 0700 "$sql_data"
+cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf -- "$sql_data"; unset MSSQL_SA_PASSWORD MOIT_SQL_LAB_PASSWORD; }
 trap cleanup EXIT
 # Resolve the official image to an immutable digest for this run; record it for replay.
 docker pull mcr.microsoft.com/mssql/server:2022-latest
 image=$(docker image inspect mcr.microsoft.com/mssql/server:2022-latest --format '{{index .RepoDigests 0}}')
 case "$image" in mcr.microsoft.com/mssql/server@sha256:*) ;; *) exit 1;; esac
 printf '%s\n' "$image" > sql-evidence/image.txt
-docker run -d --name "$name" -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD \
-  -p 127.0.0.1:14333:1433 -v "$PWD/backups:$PWD/backups" -v "$package_root/backups:$package_root/backups" "$image" >/dev/null
+docker run -d --name "$name" --user "$(id -u):0" -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD \
+  -p 127.0.0.1:14333:1433 -v "$sql_data:/var/opt/mssql" -v "$PWD/backups:$PWD/backups" -v "$package_root/backups:$package_root/backups" "$image" >/dev/null
 python - <<'PY'
 import os,time,pyodbc
 from dataclasses import replace
@@ -47,15 +52,16 @@ for _ in range(60):
 else:
     raise RuntimeError('SQL readiness timeout')
 PY
-(cd "$package_root" && python acceptance/sql_lab.py --server tcp:127.0.0.1,14333) 2>&1 | tee sql-evidence/install-upgrade-restore.log
-python acceptance/sql_financial_lab.py --server tcp:127.0.0.1,14333 --evidence sql-evidence/v191-mixed-restore.json 2>&1 | tee sql-evidence/financial.log
-
-python acceptance/sql_archive_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/archive.log
-# Two independent, fresh databases; no reuse of financial state between cycles.
+# All functional SQL acceptance runs from the verified extracted package.
+# Evidence paths stay outside the package, so tests don't alter source.
+evidence_root="$PWD/sql-evidence"
+cd "$package_root"
+python acceptance/sql_archive_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee "$evidence_root/archive-preflight.log"
+python acceptance/sql_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee "$evidence_root/install-upgrade-restore.log"
+python acceptance/sql_financial_lab.py --server tcp:127.0.0.1,14333 --evidence "$evidence_root/v191-mixed-restore.json" 2>&1 | tee "$evidence_root/financial.log"
+python acceptance/sql_archive_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee "$evidence_root/archive.log"
 for cycle in 1 2; do
-  python acceptance/sql_business_lab.py --server tcp:127.0.0.1,14333 --evidence "sql-evidence/business-cycle-${cycle}.json" 2>&1 | tee "sql-evidence/business-cycle-${cycle}.log"
+  python acceptance/sql_business_lab.py --server tcp:127.0.0.1,14333 --evidence "$evidence_root/business-cycle-${cycle}.json" 2>&1 | tee "$evidence_root/business-cycle-${cycle}.log"
 done
-
-python acceptance/sql_vat_report_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/vat-report.log
-
-python acceptance/sql_browser_operations.py --server tcp:127.0.0.1,14333 --output sql-evidence/browser-operations.json 2>&1 | tee sql-evidence/browser-operations.log
+python acceptance/sql_vat_report_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee "$evidence_root/vat-report.log"
+python acceptance/sql_browser_operations.py --server tcp:127.0.0.1,14333 --output "$evidence_root/browser-operations.json" 2>&1 | tee "$evidence_root/browser-operations.log"

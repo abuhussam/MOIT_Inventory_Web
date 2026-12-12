@@ -28,7 +28,7 @@ def main():
         if files!=tracked or z.testzip() is not None:
             raise RuntimeError("Archive and tracked source differ")
         for name in files:
-            if Path(name).suffix.lower() in {".bak",".key",".pem",".pfx",".sqlite3"} or name in {"config.local.json","runtime_security_state.json",".env"}:
+            if Path(name).suffix.lower() in {".bak",".key",".pem",".pfx",".sqlite3"} or name in {"config.local.json","runtime_security_state.json","backup-policy.local.json",".env"}:
                 raise RuntimeError("Sensitive runtime file in archive")
         required={"app/main.py","requirements.txt","setup_database.bat","upgrade_database.bat",
                   "acceptance/sql_lab.py","acceptance/run_sqlserver2014_lab.ps1","sql/029_PurchaseReturnExactCost.sql"}

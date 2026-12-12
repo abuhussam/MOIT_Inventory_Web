@@ -1,0 +1,10 @@
+{
+  "source_sha": "8319e0fcabe24ecfe76ecf2cdad8263fc21cbc1f",
+  "status": "BLOCKED",
+  "required_engine_major": 12,
+  "required_edition": "Express",
+  "required_compatibility": 120,
+  "reason": "No authorized Windows SQL2014 instance or actual printers/scanner in current environment",
+  "runner": "acceptance/run_sqlserver2014_lab.ps1",
+  "results": null
+}

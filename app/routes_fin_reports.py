@@ -90,6 +90,7 @@ def build_fin_reports_router(
     ):
         rt = report_type.strip().lower()
         screen = "AgingReports" if rt == "aging" else "FinancialStatements"
+        enforce_permission(session.permissions, screen, "view")
         enforce_permission(session.permissions, screen, "print")
         try:
             if rt == "trial_balance":

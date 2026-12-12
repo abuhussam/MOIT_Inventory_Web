@@ -15,7 +15,9 @@ Enforces strict accounting & inventory invariants in both SQL Server & Demo Mode
     restores ItemCosts.TotalQtyOnHand, and marks invoice CANCELLED.
 """
 from __future__ import annotations
+from .record_scope import invoice_allowed, invoice_predicate
 from .posting_transaction import financial_operation
+from . import pos_mixed_store
 from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value, invoice_unit_price, add_amount, legacy_exact_number, nonnegative_amount, positive_amount, legacy_input_number
 
 import datetime as dt
@@ -31,7 +33,7 @@ from .treasury_store import TreasuryService
 from .validators import validate_finite_number, validate_iso_date
 from .vat_engine import compute_invoice_vat, compute_lines_vat
 
-SALE_PAY_AR = {"CASH": "نقدي (صندوق)", "BANK": "تحويل بنكي", "CREDIT": "آجل (ذمم عملاء)"}
+SALE_PAY_AR = {"CASH": "نقدي (صندوق)", "BANK": "تحويل بنكي", "CREDIT": "آجل (ذمم عملاء)", "MIXED": "دفع مختلط"}
 SI_STATUS_AR = {"POSTED": "مرحّلة", "CANCELLED": "ملغاة بقيد عكسي"}
 
 
@@ -107,7 +109,8 @@ class SalesService:
 
     # ---------------- CUSTOMERS ----------------
     def list_customers(
-        self, search: str = "", include_inactive: bool = False, group_id: Optional[int] = None
+        self, search: str = "", include_inactive: bool = False, group_id: Optional[int] = None,
+        *, _exact_financial: bool = False
     ) -> List[Dict[str, Any]]:
         q = (search or "").strip().lower()
         accts = {a["account_id"]: a for a in self.acct.list_accounts(include_inactive=True)}
@@ -119,15 +122,15 @@ class SalesService:
                 rows = [r for r in rows if r.get("customer_group_id") == int(group_id)]
             if q:
                 rows = [r for r in rows if q in r["customer_code"].lower() or q in r["customer_name"].lower() or q in r["phone"].lower()]
-            bal_map: Dict[int, float] = {}
+            bal_map = {}
             for inv in self.store.sales_invoices:  # type: ignore
-                if inv["status"] == "POSTED" and inv["payment_type"] == "CREDIT":
+                if inv["status"] == "POSTED" and inv["payment_type"] in ("CREDIT","MIXED"):
                     cid = int(inv["customer_id"])
-                    bal_map[cid] = round(bal_map.get(cid, 0.0) + float(inv["net_total_base"]) - float(inv["paid_amount_base"]), 4)
+                    bal_map[cid] = bal_map.get(cid, 0) + decimal_value(inv["net_total_base"]) - decimal_value(inv["paid_amount_base"])
             for sr in getattr(self.store, "sales_returns", []):
                 if sr.get("status") == "POSTED" and sr.get("refund_type") == "CREDIT_NOTE":
                     cid = int(sr["customer_id"])
-                    bal_map[cid] = round(bal_map.get(cid, 0.0) - float(sr.get("net_total_base") or 0.0), 4)
+                    bal_map[cid] = bal_map.get(cid, 0) - decimal_value(sr["net_total_base"])
         else:
             sql_store: SqlServerDataStore = self.store  # type: ignore
             bal_map = {}
@@ -151,7 +154,7 @@ class SalesService:
                         {
                             "customer_id": int(r[0]), "customer_code": str(r[1]), "customer_name": str(r[2]),
                             "phone": str(r[3] or ""), "email": str(r[4] or ""), "address": str(r[5] or ""),
-                            "tax_no": str(r[6] or ""), "credit_limit_base": float(r[7]), "account_id": int(r[8]),
+                            "tax_no": str(r[6] or ""), "credit_limit_base": decimal_value(r[7]), "account_id": int(r[8]),
                             "is_active": bool(r[9]),
                             "customer_group_id": int(r[10]) if r[10] is not None else None,
                         }
@@ -172,27 +175,38 @@ class SalesService:
                         {
                             "customer_id": int(r[0]), "customer_code": str(r[1]), "customer_name": str(r[2]),
                             "phone": str(r[3] or ""), "email": str(r[4] or ""), "address": str(r[5] or ""),
-                            "tax_no": str(r[6] or ""), "credit_limit_base": float(r[7]), "account_id": int(r[8]),
+                            "tax_no": str(r[6] or ""), "credit_limit_base": decimal_value(r[7]), "account_id": int(r[8]),
                             "is_active": bool(r[9]), "customer_group_id": None,
                         }
                         for r in cur.fetchall()
                     ]
                 cur.execute(
                     """
-                    SELECT CustomerId, ISNULL(SUM(NetTotalBase - PaidAmountBase), 0)
-                    FROM dbo.SalesInvoices
-                    WHERE Status = N'POSTED' AND PaymentType = N'CREDIT'
+                    SELECT CustomerId, SUM(AmountBase)
+                    FROM (
+                        SELECT CustomerId, NetTotalBase - PaidAmountBase AS AmountBase
+                        FROM dbo.SalesInvoices
+                        WHERE Status = N'POSTED' AND PaymentType IN (N'CREDIT',N'MIXED')
+                        UNION ALL
+                        SELECT CustomerId, -NetTotalBase
+                        FROM dbo.SalesReturns
+                        WHERE Status = N'POSTED' AND RefundType = N'CREDIT_NOTE'
+                    ) Movements
                     GROUP BY CustomerId;
                     """
                 )
                 for br in cur.fetchall():
-                    bal_map[int(br[0])] = round(float(br[1]), 4)
+                    bal_map[int(br[0])] = decimal_value(br[1])
 
         for r in rows:
             acc = accts.get(r["account_id"], {})
             r["account_code"] = acc.get("account_code", "")
             r["account_name"] = acc.get("account_name", "")
-            r["receivable_balance_base"] = bal_map.get(r["customer_id"], 0.0)
+            r["receivable_balance_base"] = bal_map.get(r["customer_id"], decimal_value(0))
+            r["credit_limit_base"] = decimal_value(r["credit_limit_base"])
+            if not _exact_financial:
+                r["receivable_balance_base"] = legacy_input_number(r["receivable_balance_base"])
+                r["credit_limit_base"] = legacy_exact_number(r["credit_limit_base"])
             gid = r.get("customer_group_id")
             grp = cg_map.get(int(gid)) if gid else None
             r["customer_group_id"] = int(gid) if gid else None
@@ -211,7 +225,10 @@ class SalesService:
         email = str(data.get("email") or "").strip()[:120]
         address = str(data.get("address") or "").strip()[:250]
         tax_no = str(data.get("tax_no") or "").strip()[:80]
-        climit = float(validate_finite_number(data.get("credit_limit_base", 0) or 0, "حد الائتمان", min_val=0) or 0.0)
+        climit = quant(decimal_value(data.get("credit_limit_base", 0)))
+        if decimal_value(data.get("credit_limit_base", 0)) < 0:
+            raise ValueError("حد الائتمان لا يمكن أن يكون سالباً.")
+        legacy_exact_number(climit)
         settings = self.gl.get_settings()
         cg_id = int(data["customer_group_id"]) if data.get("customer_group_id") else None
         cg_map = self._get_customer_groups_map()
@@ -221,8 +238,9 @@ class SalesService:
                 raise ValueError("مجموعة العملاء المحددة غير موجودة.")
             grp = cg_map[cg_id]
             grp_acc_id = grp.get("parent_receivable_account_id")
-            if climit == 0.0 and float(grp.get("default_credit_limit") or 0.0) > 0:
-                climit = float(grp["default_credit_limit"])
+            if climit == 0 and decimal_value(grp.get("default_credit_limit") or 0) > 0:
+                climit = quant(grp["default_credit_limit"])
+        legacy_exact_number(climit)
         # 3-Tier Auto-Inheritance: Explicit Account -> Customer Group Receivable Account -> System Control (1104)
         acc_id = int(data.get("account_id") or grp_acc_id or settings.get("CUSTOMERS_CONTROL") or 0)
         if not acc_id:
@@ -238,7 +256,7 @@ class SalesService:
             s.customers.append({  # type: ignore
                 "customer_id": new_id, "customer_code": code, "customer_name": name,
                 "phone": phone, "email": email, "address": address, "tax_no": tax_no,
-                "credit_limit_base": round(climit, 4), "account_id": acc_id,
+                "credit_limit_base": legacy_exact_number(climit), "account_id": acc_id,
                 "customer_group_id": cg_id, "is_active": True,
                 "created_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             })
@@ -290,8 +308,13 @@ class SalesService:
         if "customer_name" in changes and not changes["customer_name"]:
             raise ValueError("اسم العميل إلزامي.")
         if "credit_limit_base" in data:
-            changes["credit_limit_base"] = round(float(validate_finite_number(
-                data["credit_limit_base"], "حد الائتمان", min_val=0) or 0.0), 4)
+            limit = decimal_value(data["credit_limit_base"])
+            if limit < 0:
+                raise ValueError("حد الائتمان لا يمكن أن يكون سالباً.")
+            changes["credit_limit_base"] = quant(limit)
+            legacy_exact_number(changes["credit_limit_base"])
+            if self.is_demo:
+                changes["credit_limit_base"] = legacy_exact_number(changes["credit_limit_base"])
         if "is_active" in data:
             changes["is_active"] = bool(data["is_active"])
         cg_provided = "customer_group_id" in data
@@ -529,10 +552,12 @@ class SalesService:
     # ---------------- SALES INVOICES & POS ----------------
     @financial_operation
     def create_sales_invoice(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
+        from .pos_drafts import guard_invoice_request
+        guard_invoice_request(self.store,data.get("request_id"),actor_id)
         inv_date = validate_iso_date(data.get("invoice_date"), "تاريخ الفاتورة")
         due_date = validate_iso_date(data.get("due_date"), "تاريخ الاستحقاق") if data.get("due_date") else inv_date
         cus_id = int(data.get("customer_id") or 0)
-        cuss = {c["customer_id"]: c for c in self.list_customers(include_inactive=False)}
+        cuss = {c["customer_id"]: c for c in self.list_customers(include_inactive=False, _exact_financial=True)}
         cus = cuss.get(cus_id)
         if not cus:
             raise ValueError("يجب اختيار عميل نشط.")
@@ -542,8 +567,10 @@ class SalesService:
             raise ValueError("يجب تحديد المخزن الصارف للبضاعة.")
 
         pay_type = str(data.get("payment_type") or "CASH").strip().upper()
-        if pay_type not in ("CASH", "BANK", "CREDIT"):
-            raise ValueError("طريقة التحصيل يجب أن تكون CASH أو BANK أو CREDIT.")
+        if pay_type not in ("CASH", "BANK", "CREDIT","MIXED"):
+            raise ValueError("طريقة التحصيل غير صالحة.")
+        if pay_type!="MIXED" and (data.get("payments") or data.get("cash_received") is not None):
+            raise ValueError("تخصيصات الدفع تتطلب نوع الدفع المختلط.")
 
         branches = self.acct.list_branches()
         br_id = int(data.get("branch_id") or next((b["branch_id"] for b in branches if b.get("is_main")), branches[0]["branch_id"]))
@@ -575,7 +602,9 @@ class SalesService:
         # Debit Account for Revenue Side
         cash_box_id: Optional[int] = None
         bank_acc_id: Optional[int] = None
-        if pay_type == "CREDIT":
+        if pay_type == "MIXED":
+            main_debit_acc = None
+        elif pay_type == "CREDIT":
             main_debit_acc = int(cus["account_id"])
         elif pay_type == "CASH":
             boxes = {b["cash_box_id"]: b for b in self.treasury.list_cash_boxes(include_inactive=False)}
@@ -715,10 +744,12 @@ class SalesService:
         if net_f <= 0:
             raise ValueError("صافي فاتورة المبيعات يجب أن يكون أكبر من صفر.")
 
-        # Credit Limit Guard
-        if pay_type == "CREDIT" and float(cus["credit_limit_base"]) > 0:
-            projected = round(float(cus["receivable_balance_base"]) + net_b, 4)
-            if projected > float(cus["credit_limit_base"]):
+        mixed = pos_mixed_store.prepare(self,data,cus,br_id,store_id,cur_id,rate,net_f) if pay_type=="MIXED" else None
+        credit_amount = mixed["credit_due"] if mixed else decimal_value(net_b) if pay_type=="CREDIT" else decimal_value(0)
+        # Credit Limit Guard applies only to the unpaid leg.
+        if credit_amount>0 and decimal_value(cus["credit_limit_base"]) > 0:
+            projected = decimal_value(cus["receivable_balance_base"]) + credit_amount
+            if projected > decimal_value(cus["credit_limit_base"]):
                 raise ValueError(
                     f"تجاوز حد الائتمان للعميل ({cus['customer_name']}): الرصيد المتوقع ({projected:,.2f}) يتجاوز الحد المسموح ({cus['credit_limit_base']:,.2f})."
                 )
@@ -743,6 +774,9 @@ class SalesService:
                 "trans_date": inv_date,
                 "from_store_id": store_id,
                 "_skip_gl_autopost": True,
+                "_lot_sale": True,
+                "_lot_pos_confirmation_required": bool(data.get("is_pos")),
+                "_lot_confirmation": data.get("lot_confirmation"),
                 "notes": f"صرف آلي لفاتورة مبيعات ({cus['customer_name']}) {notes}".strip(),
                 "lines": [
                     {"item_id": pl["item_id"], "unit_id": pl["unit_id"], "quantity": pl["quantity"]}
@@ -766,12 +800,15 @@ class SalesService:
         if vat_b > 0 and not vat_out_acc:
             raise ValueError("حساب ضريبة المخرجات (210401) غير مهيأ في إعدادات الحسابات.")
         rev_credit_b = taxable_b if vat_b > 0 else net_b
-        gl_lines = [
-            {
+        gl_lines = ([{
+                "account_id": r["account_id"], "currency_id": cur_id, "exchange_rate": rate,
+                "debit_foreign": legacy_exact_number(r["amount_foreign"]), "credit_foreign": 0.0,
+                "line_notes": "تخصيص دفع مختلط — "+r["method"],
+            } for r in mixed["allocations"]] if mixed else [{
                 "account_id": main_debit_acc, "currency_id": cur_id, "exchange_rate": rate,
                 "debit_foreign": net_f, "credit_foreign": 0.0,
                 "line_notes": f"تحصيل/ذمة مبيعات ({SALE_PAY_AR[pay_type]}) — {cus['customer_name']}",
-            },
+            }]) + [
             {
                 "account_id": rev_acc, "cost_center_id": cc_id, "currency_id": base_cur_id, "exchange_rate": 1.0,
                 "debit_foreign": 0.0, "credit_foreign": rev_credit_b,
@@ -814,7 +851,7 @@ class SalesService:
             if cur_c["total_qty_on_hand"] or pl["line_cogs_base"]:
                 self.purchasing._update_item_wac(pl["item_id"], -pl["base_quantity"], -pl["line_cogs_base"], cur_c["last_purchase_cost_base"])
 
-        paid_b = net_b if pay_type in ("CASH", "BANK") else 0.0
+        paid_b = legacy_exact_number(mixed["paid_foreign"]) if mixed else net_b if pay_type in ("CASH", "BANK") else 0.0
         gross_profit_b = round((taxable_b if vat_b > 0 else net_b) - total_cogs_b, 4)
         now_iso = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -831,6 +868,7 @@ class SalesService:
                 "vat_mode": vat_mode, "vat_treatment": vat_treatment, "vat_rate": vat_rate,
                 "taxable_base": taxable_b, "vat_amount_base": vat_b,
                 "net_total_foreign": net_f, "net_total_base": net_b, "paid_amount_base": paid_b,
+                "initial_paid_base": paid_b if mixed else None,
                 "total_cogs_base": total_cogs_b, "gross_profit_base": gross_profit_b,
                 "status": "POSTED", "stock_trans_id": stock_trans_id, "journal_id": jv_id,
                 "reversal_journal_id": None, "notes": notes, "created_by": actor_id, "created_at": now_iso,
@@ -838,6 +876,7 @@ class SalesService:
             next_lid = max((int(x["line_id"]) for x in s.sales_invoice_lines), default=0) + 1  # type: ignore
             for i, pl in enumerate(prepared_lines):
                 s.sales_invoice_lines.append({"line_id": next_lid + i, "invoice_id": new_id, **pl})  # type: ignore
+            pos_mixed_store.persist(self.store,new_id,mixed)
             self.store.write_audit_log("SalesInvoices", new_id, "ADD", f"{inv_no} بمبلغ {net_b:,.2f} (ربح {gross_profit_b:,.2f})", actor_id)
             return self.get_sales_invoice(new_id)
 
@@ -853,16 +892,16 @@ class SalesService:
                     (InvoiceNo, InvoiceDate, DueDate, CustomerId, BranchId, StoreId, CostCenterId,
                      CurrencyId, ExchangeRate, PaymentType, CashBoxId, BankAccountId,
                      SubtotalForeign, DiscountForeign, TaxForeign, VatMode, VatTreatment, VatRate, TaxableBase, VatAmountBase,
-                     NetTotalForeign, NetTotalBase, PaidAmountBase,
+                     NetTotalForeign, NetTotalBase, PaidAmountBase, InitialPaidBase,
                      TotalCogsBase, GrossProfitBase, Status, StockTransId, JournalId, Notes, CreatedBy)
                 OUTPUT INSERTED.InvoiceId
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, N'POSTED', ?, ?, ?, ?);
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, N'POSTED', ?, ?, ?, ?);
                 """,
                 (
                     inv_no, inv_date, due_date, cus_id, br_id, store_id, cc_id,
                     cur_id, round(rate, 6), pay_type, cash_box_id, bank_acc_id,
                     subtotal_f, disc_f, tax_f, vat_mode, vat_treatment, vat_rate, taxable_b, vat_b,
-                    net_f, net_b, paid_b,
+                    net_f, net_b, paid_b, paid_b if mixed else None,
                     total_cogs_b, gross_profit_b, stock_trans_id or None, jv_id, notes, actor_id,
                 ),
             )
@@ -885,6 +924,7 @@ class SalesService:
                     ),
                 )
             conn.commit()
+        pos_mixed_store.persist(self.store,new_id,mixed)
         self.store.write_audit_log("SalesInvoices", new_id, "ADD", f"{inv_no} بمبلغ {net_b:,.2f}", actor_id)
         return self.get_sales_invoice(new_id)
 
@@ -903,7 +943,8 @@ class SalesService:
         }
 
     def list_sales_invoices(
-        self, customer_id: Optional[int] = None, status_filter: str = "", search: str = "", page: int = 1, page_size: int = 25
+        self, customer_id: Optional[int] = None, status_filter: str = "", search: str = "", page: int = 1, page_size: int = 25,
+        allowed_branches=None, allowed_stores=None
     ) -> Dict[str, Any]:
         cuss = {c["customer_id"]: c for c in self.list_customers(include_inactive=True)}
         stores = {s["store_id"]: s for s in self.master.list_stores()}
@@ -912,7 +953,7 @@ class SalesService:
         q = search.strip().lower()
 
         if self.is_demo:
-            rows = list(self.store.sales_invoices)  # type: ignore
+            rows = [r for r in self.store.sales_invoices if invoice_allowed(allowed_branches,allowed_stores,r["branch_id"],r["store_id"])]  # type: ignore
             if customer_id:
                 rows = [r for r in rows if int(r["customer_id"]) == int(customer_id)]
             if st_f:
@@ -933,7 +974,9 @@ class SalesService:
                   AND (? = N'' OR Status = ?)
                   AND (? = N'' OR LOWER(InvoiceNo) LIKE N'%' + ? + N'%')
             """
-            params = (customer_id, customer_id, st_f, st_f, q, q)
+            predicate,scope_args=invoice_predicate(allowed_branches,allowed_stores)
+            where+=predicate
+            params = (customer_id, customer_id, st_f, st_f, q, q)+scope_args
             cur.execute(f"SELECT COUNT(*) FROM dbo.SalesInvoices {where};", params)
             total = int(cur.fetchone()[0])
             offset = (page - 1) * page_size
@@ -969,7 +1012,7 @@ class SalesService:
                 items.append(self._enrich_invoice(raw, cuss, stores, curs))
         return {"items": items, "total_count": total, "page": page, "page_size": page_size, "total_pages": max(1, (total + page_size - 1) // page_size)}
 
-    def get_sales_invoice(self, invoice_id: int) -> Dict[str, Any]:
+    def get_sales_invoice(self, invoice_id: int, allowed_branches=None, allowed_stores=None) -> Dict[str, Any]:
         cuss = {c["customer_id"]: c for c in self.list_customers(include_inactive=True)}
         stores = {s["store_id"]: s for s in self.master.list_stores()}
         curs = {c["currency_id"]: c for c in self.acct.list_currencies()}
@@ -978,7 +1021,7 @@ class SalesService:
 
         if self.is_demo:
             inv = next((x for x in self.store.sales_invoices if int(x["invoice_id"]) == int(invoice_id)), None)  # type: ignore
-            if not inv:
+            if not inv or not invoice_allowed(allowed_branches,allowed_stores,inv["branch_id"],inv["store_id"]):
                 raise KeyError("فاتورة المبيعات غير موجودة.")
             lines = [
                 {
@@ -991,21 +1034,27 @@ class SalesService:
             ]
             out = self._enrich_invoice(dict(inv), cuss, stores, curs)
             out["lines"] = lines
+            if out["payment_type"]=="MIXED":
+                out["payments"]=pos_mixed_store.evidence(self.store,int(invoice_id))
+            receipt=pos_mixed_store.receipt_evidence(self.store,int(invoice_id))
+            if receipt is not None: out["pos_receipt"]=receipt
             return out
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
             cur = conn.cursor()
+            predicate,scope_args=invoice_predicate(allowed_branches,allowed_stores)
+            hint=" WITH (HOLDLOCK)" if allowed_branches is not None or allowed_stores is not None else ""
             cur.execute(
-                """
+                f"""
                 SELECT InvoiceId, InvoiceNo, CONVERT(NVARCHAR(10), InvoiceDate, 23), CONVERT(NVARCHAR(10), DueDate, 23),
                        CustomerId, BranchId, StoreId, CostCenterId, CurrencyId, ExchangeRate, PaymentType,
                        CashBoxId, BankAccountId, SubtotalForeign, DiscountForeign, TaxForeign,
                        NetTotalForeign, NetTotalBase, PaidAmountBase, TotalCogsBase, GrossProfitBase,
-                       Status, StockTransId, JournalId, ReversalJournalId, Notes, VatMode, VatTreatment, VatRate, TaxableBase, VatAmountBase
-                FROM dbo.SalesInvoices WHERE InvoiceId = ?;
+                       Status, StockTransId, JournalId, ReversalJournalId, Notes, VatMode, VatTreatment, VatRate, TaxableBase, VatAmountBase, InitialPaidBase
+                FROM dbo.SalesInvoices{hint} WHERE InvoiceId = ?{predicate};
                 """,
-                (int(invoice_id),),
+                (int(invoice_id),*scope_args),
             )
             r = cur.fetchone()
             if not r:
@@ -1025,6 +1074,7 @@ class SalesService:
                 "notes": str(r[25] or ""),
                 "vat_mode": str(r[26]), "vat_treatment": str(r[27]), "vat_rate": float(r[28]),
                 "taxable_base": float(r[29]), "vat_amount_base": float(r[30]),
+                "initial_paid_base": legacy_exact_number(r[31]) if r[31] is not None else None,
             }
             cur.execute(
                 """
@@ -1050,6 +1100,10 @@ class SalesService:
             ]
             out = self._enrich_invoice(raw, cuss, stores, curs)
             out["lines"] = lines
+            if out["payment_type"]=="MIXED":
+                out["payments"]=pos_mixed_store.evidence(self.store,int(invoice_id))
+            receipt=pos_mixed_store.receipt_evidence(self.store,int(invoice_id))
+            if receipt is not None: out["pos_receipt"]=receipt
             return out
 
     @financial_operation
@@ -1060,6 +1114,8 @@ class SalesService:
         cdate = validate_iso_date(cancel_date, "تاريخ الإلغاء")
         if cdate < inv["invoice_date"]:
             raise ValueError("تاريخ الإلغاء يسبق تاريخ الفاتورة.")
+        if inv["payment_type"]=="MIXED":
+            pos_mixed_store.assert_can_cancel(self.store,inv)
         if inv["payment_type"] == "CREDIT" and inv["paid_amount_base"] > 0:
             raise ValueError("يجب عكس تسويات الفاتورة قبل إلغائها.")
         clean_reason = str(reason or "").strip()
@@ -1068,7 +1124,7 @@ class SalesService:
 
         # 1. Cancel linked Stock OUT transaction (restores stock balance!)
         if inv.get("stock_trans_id"):
-            self.ops.cancel_transaction(int(inv["stock_trans_id"]), f"إلغاء فاتورة مبيعات {inv['invoice_no']}: {clean_reason}", actor_id)
+            self.ops.cancel_transaction(int(inv["stock_trans_id"]), f"إلغاء فاتورة مبيعات {inv['invoice_no']}: {clean_reason}", actor_id, _lot_document_cancel=True)
 
         # 2. Reverse GL Journal (reverses both Revenue & COGS!)
         rev = self.gl.reverse_journal(int(inv["journal_id"]), cdate, f"إلغاء فاتورة مبيعات {inv['invoice_no']}: {clean_reason}", actor_id)

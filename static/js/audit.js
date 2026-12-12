@@ -84,6 +84,10 @@
         <div class="panel kpi-card" style="--kpi-accent:var(--amber);"><div class="kpi-label">الدخول والأمان</div><div id="akAuth" class="kpi-value">—</div></div>
       </div>
 
+      <div class="panel section-card" style="margin-bottom:16px;">
+        <div class="section-head"><div><h3>مركز السلامة المالية</h3><p>نتائج تدقيق نسخة معزولة للقراءة فقط — ليست نتيجة لحظية لقاعدة الإنتاج.</p></div><button type="button" id="integrityLoad" class="btn">عرض آخر نتائج التدقيق</button>${item&&item.can_print!==false?'<button type="button" id="integrityExport" class="btn">تصدير أدلة JSON</button>':''}</div>
+        <div id="integrityResults" role="status">لم يتم تحميل الأدلة.</div>
+      </div>
       <div class="panel section-card">
         <div class="section-head" style="flex-wrap:wrap;gap:12px;">
           <div>
@@ -141,6 +145,36 @@
     const screenRoot = container.querySelector('#auditKpiGrid');
     const alive = () => screenRoot.isConnected && container.contains(screenRoot) && container.style.display !== 'none';
     let loadVersion = 0;
+    const integrityBtn=container.querySelector('#integrityLoad');
+    const integrityExport=container.querySelector('#integrityExport');
+    if(integrityExport)integrityExport.onclick=async()=>{
+      integrityExport.disabled=true;
+      try{
+        const r=await apiFetch('/api/audit/financial-integrity/export');
+        if(r.format!=='MOIT_FINANCIAL_INTEGRITY_V1'||r.report?.status!=='AVAILABLE')throw Error('لا تتوفر أدلة قابلة للتصدير.');
+        const url=URL.createObjectURL(new Blob([JSON.stringify(r,null,2)],{type:'application/json;charset=utf-8'}));
+        const link=document.createElement('a');link.href=url;link.download='MOIT_Financial_Integrity.json';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      }catch(err){window.showToast?.(err.message||'تعذر تصدير نتائج التدقيق.','error');}
+      finally{integrityExport.disabled=false;}
+    };
+    integrityBtn.onclick=async()=>{
+      integrityBtn.disabled=true;
+      const target=container.querySelector('#integrityResults');
+      target.textContent='جاري قراءة سجل التدقيق المحفوظ...';
+      try{
+        const r=await apiFetch('/api/audit/financial-integrity');
+        if(!alive()||!target.isConnected)return;
+        if(r.status!=='AVAILABLE'){target.textContent=r.status==='NOT_CONFIGURED'?'لم يحدد المسؤول سجل نسخة التدقيق المعزولة.':'أدلة التدقيق غير متوفرة أو غير صالحة.';return;}
+        const labels={DONE:'مكتملة',FAILED:'فشلت',QUEUED:'في الانتظار',RUNNING:'قيد التنفيذ',CHECKS_PASSED:'اجتازت الفحوص المسجلة',DIFFERENCES:'فروق تحتاج تدقيقاً',REVIEW_REQUIRED:'تحتاج مراجعة',EVIDENCE_UNAVAILABLE:'الأدلة غير متوفرة',PASS:'ناجح',DIFFERENCE:'فرق'};
+        target.innerHTML=`<p>النسخة: ${escapeHtml(r.target)} | المحرك: ${escapeHtml(r.engine)} | ليس اعتمادًا لقاعدة الإنتاج.</p>`+
+          (r.jobs||[]).map((j,i)=>`<details ${i===0?'open':''}><summary>${escapeHtml(labels[j.state]||'غير معروف')} — ${escapeHtml(labels[j.outcome]||'لا توجد نتيجة')} — ${escapeHtml(new Date(j.created*1000).toLocaleString('ar'))}</summary>
+            <p>تغطية الفحوص الحالية: ${j.coverage==='ALL_CURRENT_CHECK_NAMES_PRESENT'?'جميع الأسماء موجودة؛ إصدار الاستعلامات غير متحقق':j.coverage==='MISSING_CURRENT_CHECK_NAMES'?'فحوص غير موجودة في الدليل: '+j.missing_current_checks.length:'غير متحققة'}.</p>
+            <p>المحاولات: ${escapeHtml(String(j.attempts))} | الفروق: ${j.checks.filter(x=>x.status==='DIFFERENCE').length} | المراجعة: ${j.checks.filter(x=>x.status==='REVIEW_REQUIRED').length}</p>
+            <div class="table-wrap"><table><thead><tr><th>الفحص</th><th>الحالة</th><th>عدد السجلات</th></tr></thead><tbody>${j.checks.map(x=>`<tr><td>${escapeHtml(x.name)}</td><td>${escapeHtml(labels[x.status]||'غير معروف')}</td><td>${escapeHtml(String(x.count))}</td></tr>`).join('')}</tbody></table></div></details>`).join('')+
+          (!(r.jobs||[]).length?'<p>لا توجد مهام تدقيق محفوظة.</p>':'');
+      }catch(_){if(alive()&&target.isConnected)target.textContent='تعذر قراءة نتائج التدقيق؛ لا توجد نتيجة معتمدة.';}
+      finally{integrityBtn.disabled=false;}
+    };
 
     function buildQueryParams() {
       const p = new URLSearchParams();

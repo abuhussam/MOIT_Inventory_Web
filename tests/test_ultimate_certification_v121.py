@@ -61,7 +61,7 @@ class TestUltimateCertificationV121(unittest.TestCase):
         for sf in sorted(glob.glob("sql/*.sql")):
             st = pathlib.Path(sf).read_text(encoding="utf-8", errors="ignore")
             for m in re.finditer(
-                r"CREATE\s+(?:OR\s+ALTER\s+)?(?:TABLE|PROCEDURE|PROC|VIEW|TYPE)\s+(?:\[?dbo\]?\.)?\[?(\w+)\]?",
+                r"CREATE\s+(?:OR\s+ALTER\s+)?(?:TABLE|PROCEDURE|PROC|VIEW|TYPE|TRIGGER)\s+(?:\[?dbo\]?\.)?\[?(\w+)\]?",
                 st,
                 re.I,
             ):

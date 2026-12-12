@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Callable, List, Optional
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
@@ -60,6 +61,12 @@ class LandedCostPayload(BaseModel):
     notes: str = ""
 
 
+class LotReceiptPayload(BaseModel):
+    item_id: int = Field(gt=0)
+    batch_code: str = Field(min_length=1,max_length=100)
+    expiry_date: date
+    quantity: str = Field(max_length=20)
+
 class PurchaseInvoicePayload(BaseModel):
     @field_validator("exchange_rate", "discount_foreign", "tax_foreign", "vat_rate", mode="before")
     @classmethod
@@ -86,6 +93,7 @@ class PurchaseInvoicePayload(BaseModel):
     notes: str = ""
     lines: List[PurchaseLinePayload]
     landed_costs: List[LandedCostPayload] = []
+    lot_receipts: Optional[List[LotReceiptPayload]] = Field(default=None,max_length=200)
 
 
 class PurchaseCancelPayload(BaseModel):
@@ -153,13 +161,14 @@ def build_purchasing_router(
         session=Depends(get_current_session),
     ):
         enforce_permission(session.permissions, "PurchaseInvoices", "view")
-        return purchasing_svc.list_purchase_invoices(supplier_id, status_filter, search, page, page_size)
+        return purchasing_svc.list_purchase_invoices(supplier_id, status_filter, search, page, page_size,
+            allowed_branches=getattr(session,"scoped_branch_ids",None),allowed_stores=getattr(session,"scoped_store_ids",None))
 
     @router.get("/invoices/{invoice_id}")
     def api_get_invoice(invoice_id: int, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "PurchaseInvoices", "view")
         try:
-            return purchasing_svc.get_purchase_invoice(invoice_id)
+            return purchasing_svc.get_purchase_invoice(invoice_id,allowed_branches=getattr(session,"scoped_branch_ids",None),allowed_stores=getattr(session,"scoped_store_ids",None))
         except Exception as exc:
             raise _map_err(exc)
 
@@ -169,7 +178,8 @@ def build_purchasing_router(
         if not purchasing_svc.is_demo and not body.request_id:
             raise HTTPException(status_code=400, detail="معرف طلب الترحيل مطلوب. حدّث التطبيق.")
         try:
-            return {"ok": True, "invoice": purchasing_svc.create_purchase_invoice(body.dict(), session.user_id)}
+            data=body.model_dump(exclude={"lot_receipts"} if body.lot_receipts is None else set())
+            return {"ok": True, "invoice": purchasing_svc.create_purchase_invoice(data, session.user_id)}
         except Exception as exc:
             raise _map_err(exc)
 

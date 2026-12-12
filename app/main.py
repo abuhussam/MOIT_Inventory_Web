@@ -93,11 +93,15 @@ class SessionContext(BaseModel):
     full_name: str
     token_version: int
     permissions: Dict[str, Dict[str, Any]]
+    scoped_store_ids: Optional[tuple[int,...]] = None
+    scoped_branch_ids: Optional[tuple[int,...]] = None
 
 
 
 from .login_guard import LoginGuard
 from .body_limit import AttachmentBodyLimit
+from .security import request_origin_allowed
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 def _is_https_request(request: Request, cfg_secure: bool) -> bool:
     if cfg_secure:
@@ -111,6 +115,8 @@ def create_app(
     security_state: Optional[SecurityStateStore] = None,
 ) -> FastAPI:
     cfg = settings or load_settings()
+    from .record_scope import compile_grants, enforce_record_scope
+    record_grants = compile_grants(cfg.record_scope_pilot)
     schema_ready = True
     if cfg.mode == "sqlserver":
         try:
@@ -135,6 +141,8 @@ def create_app(
     app.state.security_state = state
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(AttachmentBodyLimit)
+    if cfg.allowed_hosts:
+        app.add_middleware(TrustedHostMiddleware,allowed_hosts=list(cfg.allowed_hosts),www_redirect=False)
 
     static_dir = BASE_DIR / "static"
     # A content fingerprint changes even when a candidate version is rebuilt.
@@ -209,16 +217,14 @@ def create_app(
             origin = (request.headers.get("origin") or "").strip()
             referer = (request.headers.get("referer") or "").strip()
             req_host = (request.headers.get("host") or "").strip().lower()
-            src_hdr = origin or referer
-            if src_hdr:
-                from urllib.parse import urlparse as _urlparse
-                parsed_src = _urlparse(src_hdr)
-                src_host = (parsed_src.netloc or "").strip().lower()
-                if parsed_src.scheme not in ("http", "https") or not src_host or src_host != req_host:
-                    return JSONResponse(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        content={"detail": "تم رفض الطلب لأسباب أمنية (تحقق CSRF لمصدر الطلب)."},
-                    )
+            if not request_origin_allowed(origin,referer,req_host,
+                                          "https" if cfg.cookie_secure else request.url.scheme,
+                                          request.headers.get("sec-fetch-site","")):
+                return JSONResponse(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    content={"detail":"تم رفض الطلب لأسباب أمنية (تحقق CSRF لمصدر الطلب)."},
+                    headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Frame-Options":"SAMEORIGIN","Referrer-Policy":"same-origin"},
+                )
         response = await call_next(request)
         path_l = request.url.path.lower()
         if path_l.endswith(".js"):
@@ -260,6 +266,7 @@ def create_app(
         if not user:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="الحساب غير نشط أو غير موجود.")
 
+        enforce_record_scope(record_grants, user, request)
         perms = data_store.get_user_permissions(user_id)
         return SessionContext(
             user_id=user["user_id"],
@@ -267,6 +274,8 @@ def create_app(
             full_name=user["full_name"],
             token_version=expected_ver,
             permissions=perms,
+            scoped_store_ids=tuple(sorted(record_grants[user_id].store_ids)) if user_id in record_grants else None,
+            scoped_branch_ids=tuple(sorted(record_grants[user_id].branch_ids)) if user_id in record_grants else None,
         )
 
     @app.get("/api/health")

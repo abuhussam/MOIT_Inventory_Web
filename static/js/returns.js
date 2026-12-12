@@ -21,7 +21,7 @@
       const raw = sessionStorage.getItem(pendingKey);
       if (!raw) return null;
       const v = JSON.parse(raw);
-      if (!v || !['sales','purchases'].includes(v.kind) || !Number.isInteger(v.invoice_id) || v.invoice_id <= 0 ||
+      if (!v || !['sales','purchases','distributed-sales'].includes(v.kind) || !Number.isInteger(v.invoice_id) || v.invoice_id <= 0 ||
           !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v.request_id)) throw Error('تعذر التحقق من معرف المرتجع السابق.');
       return v;
     }
@@ -35,7 +35,7 @@
       if (readPending()?.request_id === v.request_id) sessionStorage.removeItem(pendingKey);
     }
     function confirmed(v) {
-      return v && Number(v.return_id) > 0 && v.status === 'POSTED';
+      return v && v.status === 'POSTED' && (Number(v.return_id)>0 || (typeof v.batch_id==='string' && Array.isArray(v.documents) && v.documents.length>=2 && v.documents.every(d=>Number(d.return_id)>0&&d.status==='POSTED')));
     }
     async function recoverPending() {
       if (busy) return;
@@ -153,32 +153,51 @@
           try {
             const elig = await apiFetch(`/api/returns/${isSales ? 'sales' : 'purchases'}/eligible/${invId}`);
             if (sequence !== viewSequence || !box.isConnected || Number(container.querySelector('#retOrigInvSelect')?.value) !== invId) return;
+            const tenders=isSales&&elig.payment_type==='MIXED'?(elig.payments||[]):[];
+            const isMixed=isSales&&elig.payment_type==='MIXED';
+            const methodLabel=m=>({CASH:'نقدي',BANK:'بنكي',CREDIT:'إشعار دائن'})[m]||m;
+            if(isMixed&&!tenders.length)throw Error('لا توجد أدلة تخصيص أصلية؛ يلزم التدقيق.');
             const rows = (elig.lines || []).map((ln) => `
               <tr>
                 <td>${escapeHtml(ln.item_name)}</td>
                 <td class="mono">${fmtNum(ln.original_quantity)}</td>
                 <td class="mono">${fmtNum(ln.already_returned_quantity)}</td>
                 <td class="mono" style="font-weight:700;">${fmtNum(ln.remaining_quantity)}</td>
-                <td>
-                  <input type="number" step="0.001" min="0" max="${ln.remaining_quantity}" value="0"
-                    class="input ret-qty-input" data-orig-line="${ln.original_line_id}" style="width:110px;">
-                </td>
+                ${isMixed?tenders.map((p,i)=>`<td><input type="number" step="0.001" min="0" max="${ln.remaining_quantity}" value="0" class="input ret-qty-input" data-tender="${i}" data-orig-line="${ln.original_line_id}" aria-label="كمية ${escapeHtml(methodLabel(p.method))}" style="width:100px;"></td>`).join(''):`<td><input type="number" step="0.001" min="0" max="${ln.remaining_quantity}" value="0" class="input ret-qty-input" data-orig-line="${ln.original_line_id}" style="width:110px;"></td>`}
               </tr>
             `).join('');
 
             box.innerHTML = `
+              ${isMixed?'<p>حدد كمية كل وسيلة من وسائل الدفع الأصلية. المبلغ الظاهر هو التخصيص الأصلي وليس المتاح للرد؛ الخادم يتحقق من السقف والكمية والتسويات. التوزيع يسجل مستندات مترابطة ذريًا دون تأكيد مصرفي.</p>':''}
               <div style="overflow-x:auto;margin-bottom:10px;">
                 <table class="table" style="width:100%;">
-                  <thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>مرتجع سابقًا</th><th>المتبقي للإرجاع</th><th>كمية المرتجع الآن</th></tr></thead>
+                  <thead><tr><th>الصنف</th><th>الكمية الأصلية</th><th>مرتجع سابقًا</th><th>المتبقي للإرجاع</th>${isMixed?tenders.map(p=>`<th>${escapeHtml(methodLabel(p.method))}<div>جهة #${escapeHtml(String(p.target_id))} — أصلي ${escapeHtml(String(p.amount_base))}</div></th>`).join(''):'<th>كمية المرتجع الآن</th>'}</tr></thead>
                   <tbody>${rows}</tbody>
                 </table>
               </div>
+              <details style="margin-bottom:10px;"><summary>التشغيلات المرتجعة فعلياً (للأصناف المفعلة)</summary>
+                <p>حدد التشغيل الأصلي والكمية الأساسية؛ في الدفع المختلط حدد جهة التسوية لكل تشغيل. لا يُفترض رمز التشغيل تلقائياً.</p>
+                <div class="table-wrap"><table><thead><tr><th>الصنف</th><th>التشغيل (فارغ للمجهول)</th><th>الكمية الأساسية</th><th>التخصيص</th><th></th></tr></thead><tbody id="retLotRows"></tbody></table></div>
+                <button id="retLotAdd" type="button" class="btn btn-sm">إضافة تشغيل مرتجع</button>
+              </details>
               <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
                 <input id="retReasonInput" class="input" type="text" placeholder="سبب المرتجع (اختياري)" style="flex:1;min-width:200px;">
                 <button id="retSubmitBtn" class="btn btn-primary" type="button">ترحيل المرتجع وعكس القيد</button>
               </div>
             `;
 
+            box.querySelector('#retLotAdd').onclick=()=>{
+              const tbody=box.querySelector('#retLotRows');
+              if(tbody.children.length>=200)return;
+              const row=document.createElement('tr');
+              row.innerHTML='<td><select class="input" aria-label="الصنف"></select></td><td><input class="input" maxlength="100" aria-label="التشغيل"></td><td><input class="input mono" inputmode="decimal" maxlength="20" aria-label="الكمية الأساسية"></td><td><select class="input" aria-label="التخصيص"></select></td><td><button class="btn btn-sm" type="button">حذف</button></td>';
+              const [item,method]=row.querySelectorAll('select');
+              const unique=new Map((elig.lines||[]).map(l=>[l.item_id,l.item_name]));
+              for(const [id,name] of unique)item.add(new Option(name,id));
+              if(isMixed)tenders.forEach((p,i)=>method.add(new Option(methodLabel(p.method),i)));
+              else{method.add(new Option('تسوية المرتجع','0'));method.disabled=true;}
+              row.querySelector('button').onclick=()=>row.remove();tbody.appendChild(row);
+            };
             document.getElementById('retSubmitBtn').addEventListener('click', async () => {
               if (busy || sequence !== viewSequence || !box.isConnected ||
                   Number(container.querySelector('#retOrigInvSelect')?.value) !== invId) return;
@@ -191,32 +210,44 @@
               const lines = inputs.filter(inp => Number(inp.value) > 0)
                 .map(inp => ({ original_line_id: Number(inp.dataset.origLine), quantity: inp.value }));
               if (!lines.length) { toast('أدخل كمية مرتجعة أكبر من صفر.', 'warning'); return; }
-              const kind = isSales ? 'sales' : 'purchases';
+              const lotRows=Array.from(box.querySelectorAll('#retLotRows tr')).map(tr=>{
+                const [item,code,qty,method]=tr.querySelectorAll('select,input');
+                return {item_id:Number(item.value),batch_code:code.value.trim()||null,quantity:qty.value.trim(),tender:Number(method.value)};
+              });
+              if(lotRows.some(r=>!r.item_id||!/^\d{1,14}(\.\d{1,3})?$/.test(r.quantity)||!/[1-9]/.test(r.quantity))){
+                toast('صحح كميات التشغيلات الأساسية أولاً.','warning');return;
+              }
+              const parts=isMixed?tenders.map((p,i)=>({refund_type:p.method==='CREDIT'?'CREDIT_NOTE':p.method,cash_box_id:p.method==='CASH'?p.target_id:null,bank_account_id:p.method==='BANK'?p.target_id:null,lines:inputs.filter(inp=>Number(inp.value)>0&&Number(inp.dataset.tender)===i).map(inp=>({original_line_id:Number(inp.dataset.origLine),quantity:inp.value}))})).filter(p=>p.lines.length):[];
+              if(isMixed){
+                for(const r of lotRows){
+                  const p=tenders[r.tender],method=p?.method==='CREDIT'?'CREDIT_NOTE':p?.method;
+                  const part=parts.find(x=>x.refund_type===method&&(method!=='CASH'||x.cash_box_id===p.target_id)&&(method!=='BANK'||x.bank_account_id===p.target_id));
+                  if(!part){toast('التشغيل المرتجع يتطلب كمية في جهة التسوية المحددة.','warning');return;}
+                  (part.lot_returns ||= []).push({item_id:r.item_id,batch_code:r.batch_code,quantity:r.quantity});
+                }
+              }
+              if(isMixed && parts.length>1 && !elig.distributed_enabled){toast('المرتجع الموزع غير مفعّل.','warning');return;}
+              const kind = isMixed&&parts.length>1?'distributed-sales':isSales?'sales':'purchases';
               busy = true;
               button.disabled = true;
               let pending;
               try {
                 pending = readPending();
                 if (pending && (pending.kind !== kind || pending.invoice_id !== invId)) throw Error('تحقق من المرتجع السابق أولاً.');
-                if (!window.GlassModalPro?.askConfirm) throw Error('تعذر فتح تأكيد الترحيل.');
-                const body = {
-                  original_invoice_id: invId,
-                  refund_type: container.querySelector('#retRefundType').value,
-                  reason: (box.querySelector('#retReasonInput').value || '').trim(),
-                  lines,
-                };
-                const ok = await window.GlassModalPro.askConfirm({
-                  title: 'تأكيد ترحيل المرتجع',
-                  message: pending ? 'أعد إرسال نفس بيانات المرتجع السابق بالمعرف نفسه فقط. إذا كان مرحلاً ستستعاد نتيجته دون تكرار.' : 'سيتم عكس الكمية والقيد والضريبة. هل تريد المتابعة؟',
-                  confirmText: 'تأكيد الترحيل',
-                  cancelText: 'إلغاء',
-                });
-                if (!ok || sequence !== viewSequence || !box.isConnected) return;
+                if (typeof window.openGlassConfirmModal!=='function') throw Error('تعذر فتح تأكيد الترحيل.');
+                const reason=(box.querySelector('#retReasonInput').value||'').trim();
+                if(kind==='distributed-sales'&&!reason)throw Error('سبب المرتجع الموزع مطلوب.');
+                const body=kind==='distributed-sales'?{original_invoice_id:invId,return_date:elig.return_date,reason,parts}:
+                  {original_invoice_id:invId,reason,...(isMixed?parts[0]:{refund_type:container.querySelector('#retRefundType').value,lines,...(lotRows.length?{lot_returns:lotRows.map(({item_id,batch_code,quantity})=>({item_id,batch_code,quantity}))}:{})})};
+                const ok = await window.openGlassConfirmModal(
+                  pending ? 'أعد إرسال نفس بيانات المرتجع السابق بالمعرف نفسه فقط. إذا كان مرحلاً ستستعاد نتيجته دون تكرار.' : 'سيتم عكس الكمية والقيد والضريبة. هل تريد المتابعة؟',
+                  'تأكيد الترحيل');
+                if (ok!==true || sequence !== viewSequence || !box.isConnected) return;
                 const identity = pending || {kind, invoice_id: invId, request_id: window.newPostingId()};
                 rememberPending(identity);
                 let result;
                 try {
-                  result = await apiFetch(retEndpoint, {method: 'POST', body: JSON.stringify({...body, request_id: identity.request_id})});
+                  result = await apiFetch(kind==='distributed-sales'?'/api/returns/distributed-sales':retEndpoint, {method: 'POST', body: JSON.stringify({...body, request_id: identity.request_id})});
                 } catch (err) {
                   // Only a known first-request rejection may discard the identifier.
                   // An earlier unknown outcome or a conflict must retain it.

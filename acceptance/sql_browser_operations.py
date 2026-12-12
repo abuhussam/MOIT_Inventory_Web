@@ -632,6 +632,97 @@ def run(server, output):
                             expect(page.locator("#kpiScope")).to_contain_text("الفرع المحدد")
                             record("ExecutiveKPIs","scope clearly distinguishes current and selected period","admin",True,True)
                             record("ExecutiveKPIs","page errors","admin",[],errors)
+                            # G3 real SQL UI, one dedicated item per browser.
+                            from unittest.mock import patch
+                            import os
+                            g3id=master.create_item("G3 browser "+engine,cat,unit,1)["item_id"]
+                            g3code=query("SELECT ItemCode FROM dbo.Items WHERE ItemId=?",g3id)[0][0]
+                            def g3post(path,payload):
+                                r=page.request.post(base+path,data=payload)
+                                assert r.status==200,(path,r.status,r.text()[:800])
+                                return r.json()
+                            g3post("/api/purchasing/invoices",dict(request_id=str(uuid4()),supplier_id=supplier,
+                                store_id=sid,invoice_date=today,payment_type="CREDIT",
+                                lines=[dict(item_id=g3id,unit_id=unit,quantity=5,unit_price_foreign=10)]))
+                            soon=(date.today()+timedelta(days=5)).isoformat()
+                            later=(date.today()+timedelta(days=60)).isoformat()
+                            lotpath="/api/kpi/inventory-insight/lots"
+                            count=g3post(lotpath+"/count",dict(request_id=str(uuid4()),item_code=g3code,store_id=sid,
+                                evidence_ref="G3 isolated browser physical count",lines=[
+                                dict(batch_code="EARLY",expiry_date=soon,quantity="2"),
+                                dict(batch_code="LATER",expiry_date=later,quantity="3")]))
+                            with patch.dict(os.environ,{"MOIT_LIVE_LOT_PILOT":"1"}):
+                                g3post(lotpath+"/activate",dict(item_code=g3code,store_id=sid,count_id=count["count_id"]))
+                            g3post("/api/sales/prices",dict(item_id=g3id,unit_id=unit,sale_price_base=15))
+                            page.locator("#kpiInsightOpen").click()
+                            form=page.locator("#kpiInsightForm")
+                            form.locator('[name="item_code"]').fill(g3code)
+                            form.locator('[name="store_id"]').select_option(str(sid))
+                            form.locator('[name="date_from"]').fill(today)
+                            form.locator('[name="date_to"]').fill(today)
+                            click_request(page,form.locator('button[type="submit"]'),"GET","/api/kpi/inventory-insight")
+                            expect(page.locator("#kpiInsightResult")).to_contain_text("G3 browser "+engine)
+                            click_request(page,page.locator("#kpiLiveLots"),"GET",lotpath+"/live")
+                            expect(page.locator("#kpiLotsResult")).to_contain_text("EARLY")
+                            expect(page.locator("#kpiLotsResult")).to_contain_text("LATER")
+                            click_request(page,page.locator("#kpiExpiryAlerts"),"GET",lotpath+"/expiry-alerts")
+                            expect(page.locator("#kpiReorderResult")).to_contain_text("G3 browser "+engine)
+                            expect(page.locator("#kpiReorderResult")).to_contain_text("قرب الانتهاء")
+                            page.locator("#kpiReorderResult").scroll_into_view_if_needed()
+                            page.screenshot(path=str(Path(output).parent/("g3-"+engine+"-expiry.png")),full_page=False)
+                            page.locator("#kpiPortfolioMode").select_option("idle")
+                            click_request(page,page.locator("#kpiPortfolio"),"GET","/api/kpi/inventory-insight/portfolio")
+                            expect(page.locator("#kpiReorderResult")).to_contain_text("G3 browser "+engine)
+                            click_request(page,page.locator("#kpiLedgerTurnover"),"GET","/api/kpi/inventory-insight/ledger-turnover")
+                            expect(page.locator("#kpiReorderResult")).to_contain_text("دوران المخزون المالي")
+                            page.locator("#kpiReorderResult").scroll_into_view_if_needed()
+                            page.screenshot(path=str(Path(output).parent/("g3-"+engine+"-turnover.png")),full_page=False)
+                            record("ExecutiveKPIs","G3 live lots expiry portfolio turnover UI","admin",True,True)
+                            # Real purchase UI writes physical lots, then validate independent SQL.
+                            nav(page,"PurchaseInvoices")
+                            page.locator("#addPiBtn").click()
+                            form=page.locator("#newPiForm")
+                            form.locator('[name="supplier_id"]').select_option(str(supplier))
+                            form.locator('[name="store_id"]').select_option(str(sid))
+                            form.locator(".pi-it").select_option(str(g3id))
+                            form.locator(".pi-un").select_option(str(unit))
+                            form.locator(".pi-qty").fill("1")
+                            form.locator(".pi-pr").fill("10")
+                            form.locator("details").filter(has_text="تشغيلات التوريد").locator("summary").click()
+                            form.locator("#piLotAdd").click()
+                            row=form.locator("#piLotRows tr")
+                            row.locator("select").select_option(str(g3id))
+                            row.locator('input[aria-label="رمز التشغيل"]').fill("NEW")
+                            row.locator('input[aria-label="الصلاحية"]').fill(later)
+                            row.locator('input[aria-label="الكمية الأساسية"]').fill("1")
+                            row.scroll_into_view_if_needed()
+                            box=form.locator("xpath=ancestor::div[contains(concat(' ',normalize-space(@class),' '),' erp-glass-modal ')][1]")
+                            assert box.bounding_box()["width"]>=900,("purchase dialog constrained by legacy CSS",box.bounding_box())
+                            page.screenshot(path=str(Path(output).parent/("g3-"+engine+"-purchase.png")),full_page=False)
+                            click_request(page,form.locator('button[type="submit"]'),"POST","/api/purchasing/invoices")
+                            record("PurchaseInvoices","G3 actual physical lot receipt","admin",[(Decimal("1"),)],
+                                query("""SELECT B.Quantity FROM dbo.InventoryLotBalances B
+                                JOIN dbo.InventoryLiveLots L ON L.LotId=B.LotId
+                                WHERE B.StoreId=? AND B.ItemId=? AND L.BatchCode=N'NEW'""",sid,g3id))
+                            # Annual template is read-only and actual quantities stay blank.
+                            # Only the first browser creates a session because year/store is unique.
+                            if engine=="chromium":
+                                annual=g3post("/api/ops/annual-inventory",dict(inventory_year=int(today[:4]),
+                                    store_id=sid,inventory_date=today))["item"]
+                                nav(page,"AnnualInventory")
+                                page.locator('.open-inv[data-id="'+str(annual["inventory_id"])+'"]').click()
+                                panel=page.locator("#invLotPanel")
+                                expect(panel).to_be_visible()
+                                expect(panel.locator("#invLotRows")).to_be_visible(timeout=15000)
+                                expect(panel.locator("#invLotRows tr")).to_have_count(3)
+                                actuals=panel.locator('input[aria-label="الكمية الفعلية"]')
+                                record("AnnualInventory","G3 actual quantity not prefilled","admin",["","",""],
+                                    [actuals.nth(i).input_value() for i in range(3)])
+                                panel.scroll_into_view_if_needed()
+                                page.screenshot(path=str(Path(output).parent/"g3-chromium-annual.png"),full_page=False)
+                                page.locator("#opsModalClose").click()
+                            record("G3","new UI page errors","admin",[],errors)
+
                             # V191-05: 100 actual rows through the invoice composer.
                             # No posting here; the test exercises intentional discard,
                             # cancellation and exact draft retention.

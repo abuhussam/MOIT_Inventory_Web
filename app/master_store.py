@@ -1008,7 +1008,11 @@ class MasterDataService:
                     cur.execute("UPDATE dbo.Users SET Username=?, FullName=?, IsActive=?, PasswordHash=?, PasswordSalt=? WHERE UserId=?;", (uname, fname, 1 if is_active else 0, p_hash, p_salt, user_id))
                 else:
                     cur.execute("UPDATE dbo.Users SET Username=?, FullName=?, IsActive=? WHERE UserId=?;", (uname, fname, 1 if is_active else 0, user_id))
-                self.store.write_audit_log("Users", user_id, "EDIT", f"تعديل بيانات المستخدم: {uname}", actor_id, conn=conn)
+                if cur.rowcount!=1:
+                    finish_sql_cursor(cur)
+                    raise KeyError("المستخدم غير موجود.")
+                finish_sql_cursor(cur)
+                self.store.write_audit_log("Users", user_id, "EDIT", f"تعديل بيانات المستخدم: {uname}; password_changed={bool(p_hash)}", actor_id, conn=conn)
                 conn.commit()
                 return {"user_id": user_id, "username": uname, "full_name": fname, "is_active": bool(is_active)}
             cur.execute(
@@ -1056,9 +1060,20 @@ class MasterDataService:
                 "can_print": bool(r.get("can_print", False)),
             }
 
+        old={name.casefold():p for name,p in self.store.get_user_permissions(user_id).items()}
+        actions=("view","add","edit","delete","print")
+        changes=[]
+        for s in SCREEN_CATALOG:
+            before=old.get(s.screen_name.casefold(),{})
+            after=cleaned.get(s.screen_name,{})
+            delta=[f"{a}:{int(bool(before.get('can_'+a)))}->{int(bool(after.get('can_'+a)))}"
+                   for a in actions if bool(before.get("can_"+a))!=bool(after.get("can_"+a))]
+            if delta:changes.append(f"{s.screen_name}; "+", ".join(delta))
         if self.is_demo:
             self.store.permissions[user_id] = cleaned  # type: ignore
             self.store.write_audit_log("UserPermissions", user_id, "EDIT", f"تحديث مصفوفة الصلاحيات للمستخدم رقم {user_id}", actor_id)
+            for change in changes:
+                self.store.write_audit_log("UserPermissions",user_id,"EDIT",change,actor_id)
             return
 
         sql_store: SqlServerDataStore = self.store  # type: ignore
@@ -1071,5 +1086,8 @@ class MasterDataService:
                         "INSERT INTO dbo.UserPermissions (UserId, ScreenName, CanView, CanAdd, CanEdit, CanDelete, CanPrint) VALUES (?, ?, ?, ?, ?, ?, ?);",
                         (user_id, sname, int(p["can_view"]), int(p["can_add"]), int(p["can_edit"]), int(p["can_delete"]), int(p["can_print"])),
                     )
+            finish_sql_cursor(cur)
             self.store.write_audit_log("UserPermissions", user_id, "EDIT", f"تحديث مصفوفة الصلاحيات للمستخدم رقم {user_id}", actor_id, conn=conn)
+            for change in changes:
+                self.store.write_audit_log("UserPermissions",user_id,"EDIT",change,actor_id,conn=conn)
             conn.commit()

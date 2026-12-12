@@ -14,6 +14,21 @@
       const list = info.backups || [];
       const preview = info.mode === 'demo';
       const createLabel = preview ? 'إنشاء ملخص معاينة' : 'إنشاء نسخة احتياطية فورية';
+      const policy = info.policy || {};
+      const warningText = {BACKUP_OVERDUE:'تجاوز موعد النسخ أو لا يوجد دليل تحقق',LOW_DISK_SPACE:'المساحة الحرة أقل من الحد المطلوب',EXTERNAL_COPY_NOT_CONFIRMED:'النسخة الخارجية غير مؤكدة',POLICY_UNAVAILABLE:'تعذر قراءة السياسة',SCHEDULE_INCOMPLETE_OR_FAILED:'آخر محاولة مجدولة غير مكتملة أو فاشلة',SCHEDULE_STATE_UNAVAILABLE:'تعذر قراءة سجل الجدولة'};
+      const freqText = {daily:'يومية',weekly:'أسبوعية',monthly:'كل 30 يومًا'};
+      const recovery = preview ? '' : `
+        <div class="panel section-card" style="margin-bottom:16px;">
+          <h3>حالة التعافي والنسخ المجدول</h3>
+          <p>السياسة: ${policy.enabled ? 'مفعّلة محليًا — تحقق من مهمة Windows' : 'غير مفعّلة'} | التكرار: ${escapeHtml(freqText[policy.frequency] || 'غير محدد')}</p>
+          <p>آخر تحقق مسجل: ${escapeHtml(policy.last_recorded_verification || 'غير متوفر')} — ليس فحصًا جديدًا أو إثبات استعادة.</p>
+          <p>المساحة الحرة: ${Number.isFinite(policy.free_bytes) ? (policy.free_bytes / 1073741824).toFixed(2) + ' GB' : 'غير متوفرة'}</p>
+          <p>الاحتفاظ: ${policy.retention ? escapeHtml(String(policy.retention.daily)+' يومية / '+String(policy.retention.weekly)+' أسبوعية / '+String(policy.retention.monthly)+' شهرية') : 'غير محدد'}؛ لا حذف تلقائي. مرشحات المراجعة: ${policy.retention?.review_candidates?.length ?? '—'}</p>
+          <p>النسخة الخارجية: ${policy.external === 'RECORDED_MEDIA_PRESENT_UNVERIFIED' ? 'ملف موجود — لم تتحقق بصمته أو استقلال وسيطه' : 'غير مؤكدة'}</p>
+          <p>آخر محاولة مجدولة: ${escapeHtml(policy.last_scheduled_attempt?.time || 'غير متوفرة')} ${escapeHtml(policy.last_scheduled_attempt?.status || '')}</p>
+          ${(policy.warnings || []).map(w => `<p role="status" style="color:var(--amber);">${escapeHtml(warningText[w] || 'تنبيه يحتاج مراجعة')}</p>`).join('')}
+        </div>`;
+
 
       container.innerHTML = `
         <div class="kpi-grid" style="margin-bottom:20px;">
@@ -23,6 +38,7 @@
           <div class="panel kpi-card" style="--kpi-accent:var(--violet);"><div class="kpi-label">النسخ المتاحة</div><div class="kpi-value">${list.length}</div></div>
         </div>
 
+        ${recovery}
         <div class="dash-grid">
           <div class="panel section-card">
             <div class="toolbar">

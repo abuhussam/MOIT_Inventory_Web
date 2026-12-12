@@ -65,6 +65,17 @@ MIGRATIONS = (
     "027_VatSnapshotRecorded.sql",
     "028_MigrationLedgerChecksum.sql",
     "029_PurchaseReturnExactCost.sql",
+    "030_PosUnitBarcodes.sql",
+    "031_PosDrafts.sql",
+    "032_PosShifts.sql",
+    "033_PosDraftDiscard.sql",
+    "034_PosMixedPayments.sql",
+    "035_PosSearch.sql",
+    "036_InventoryReorderRules.sql",
+    "037_InventoryLotCounts.sql",
+    "038_InventoryLiveLots.sql",
+    "039_InventoryLotReclassification.sql",
+    "040_InventoryValuationEvidence.sql",
 )
 
 
@@ -156,7 +167,27 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
             _execute_file(cur, folder / "018_PostingSchemaCheck.sql", database, source_bytes=sources["018_PostingSchemaCheck.sql"])
             cur.execute("""-- Read-only v19.3 exact return cost schema check
                 IF COL_LENGTH(N'dbo.PurchaseReturnLines', N'LineInventoryCostBase') IS NULL
-                    THROW 51029, N'مخطط تكلفة المرتجعات غير مكتمل.', 1;""")
+                    THROW 51029, N'مخطط تكلفة المرتجعات غير مكتمل.', 1;
+                IF OBJECT_ID(N'dbo.PosUnitBarcodes',N'U') IS NULL OR COL_LENGTH(N'dbo.PosUnitBarcodes',N'ItemUnitId') IS NULL
+                    THROW 51030, N'مخطط باركود الوحدات غير مكتمل.', 1;
+                IF OBJECT_ID(N'dbo.PosDrafts',N'U') IS NULL OR COL_LENGTH(N'dbo.PosDrafts',N'ClaimId') IS NULL
+                    THROW 51031, N'مخطط مسودات الكاشير غير مكتمل.', 1;
+                IF OBJECT_ID(N'dbo.PosShifts',N'U') IS NULL OR COL_LENGTH(N'dbo.PosDrafts',N'ShiftId') IS NULL
+                    THROW 51032, N'مخطط ورديات الكاشير غير مكتمل.', 1;
+                IF OBJECT_ID(N'dbo.PosInvoicePayments',N'U') IS NULL OR OBJECT_ID(N'dbo.PosShiftInvoices',N'U') IS NULL OR COL_LENGTH(N'dbo.SalesInvoices',N'InitialPaidBase') IS NULL
+                    THROW 51034, N'مخطط الدفع المختلط غير مكتمل.', 1;
+                IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.Items') AND name=N'IX_Items_PosActiveName')
+                    THROW 51035, N'فهرس بحث الكاشير غير مكتمل.', 1;
+                IF COL_LENGTH(N'dbo.InventoryReorderRules',N'Revision') IS NULL
+                    THROW 51036, N'مخطط حدود إعادة الطلب غير مكتمل.',1;
+                IF COL_LENGTH(N'dbo.InventoryLotCounts',N'MovementHash') IS NULL OR OBJECT_ID(N'dbo.InventoryLotCountLines',N'U') IS NULL
+                    THROW 51037,N'مخطط أدلة جرد التشغيلات غير مكتمل.',1;
+                IF OBJECT_ID(N'dbo.InventoryLotMovements',N'U') IS NULL OR NOT EXISTS(SELECT 1 FROM sys.triggers WHERE object_id=OBJECT_ID(N'dbo.TR_StockBalances_LotGuard') AND is_disabled=0)
+                    THROW 51038,N'مخطط ترحيل التشغيلات أو الحماية غير مكتمل.',1;
+                IF OBJECT_ID(N'dbo.InventoryLotReclassifications',N'U') IS NULL
+                    THROW 51039,N'مخطط إعادة تصنيف التشغيلات غير مكتمل.',1;
+                IF OBJECT_ID(N'dbo.InventoryValuationSnapshots',N'U') IS NULL OR OBJECT_ID(N'dbo.InventoryValuationItems',N'U') IS NULL OR OBJECT_ID(N'dbo.InventoryValuationStores',N'U') IS NULL
+                    THROW 51040,N'مخطط أدلة تقييم المخزون غير مكتمل.',1;""")
             return {"status": "already_initialized", "database": database,
                     "verified_migrations": sorted(verified), "legacy_unverified": sorted(already - verified)}
         conn.autocommit = False
@@ -181,7 +212,27 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
                 _execute_file(cur, folder / "018_PostingSchemaCheck.sql", database, source_bytes=sources["018_PostingSchemaCheck.sql"])
             cur.execute("""-- Read-only v19.3 exact return cost schema check
                 IF COL_LENGTH(N'dbo.PurchaseReturnLines', N'LineInventoryCostBase') IS NULL
-                    THROW 51029, N'مخطط تكلفة المرتجعات غير مكتمل.', 1;""")
+                    THROW 51029, N'مخطط تكلفة المرتجعات غير مكتمل.', 1;
+                IF OBJECT_ID(N'dbo.PosUnitBarcodes',N'U') IS NULL OR COL_LENGTH(N'dbo.PosUnitBarcodes',N'ItemUnitId') IS NULL
+                    THROW 51030, N'مخطط باركود الوحدات غير مكتمل.', 1;
+                IF OBJECT_ID(N'dbo.PosDrafts',N'U') IS NULL OR COL_LENGTH(N'dbo.PosDrafts',N'ClaimId') IS NULL
+                    THROW 51031, N'مخطط مسودات الكاشير غير مكتمل.', 1;
+                IF OBJECT_ID(N'dbo.PosShifts',N'U') IS NULL OR COL_LENGTH(N'dbo.PosDrafts',N'ShiftId') IS NULL
+                    THROW 51032, N'مخطط ورديات الكاشير غير مكتمل.', 1;
+                IF OBJECT_ID(N'dbo.PosInvoicePayments',N'U') IS NULL OR OBJECT_ID(N'dbo.PosShiftInvoices',N'U') IS NULL OR COL_LENGTH(N'dbo.SalesInvoices',N'InitialPaidBase') IS NULL
+                    THROW 51034, N'مخطط الدفع المختلط غير مكتمل.', 1;
+                IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.Items') AND name=N'IX_Items_PosActiveName')
+                    THROW 51035, N'فهرس بحث الكاشير غير مكتمل.', 1;
+                IF COL_LENGTH(N'dbo.InventoryReorderRules',N'Revision') IS NULL
+                    THROW 51036, N'مخطط حدود إعادة الطلب غير مكتمل.',1;
+                IF COL_LENGTH(N'dbo.InventoryLotCounts',N'MovementHash') IS NULL OR OBJECT_ID(N'dbo.InventoryLotCountLines',N'U') IS NULL
+                    THROW 51037,N'مخطط أدلة جرد التشغيلات غير مكتمل.',1;
+                IF OBJECT_ID(N'dbo.InventoryLotMovements',N'U') IS NULL OR NOT EXISTS(SELECT 1 FROM sys.triggers WHERE object_id=OBJECT_ID(N'dbo.TR_StockBalances_LotGuard') AND is_disabled=0)
+                    THROW 51038,N'مخطط ترحيل التشغيلات أو الحماية غير مكتمل.',1;
+                IF OBJECT_ID(N'dbo.InventoryLotReclassifications',N'U') IS NULL
+                    THROW 51039,N'مخطط إعادة تصنيف التشغيلات غير مكتمل.',1;
+                IF OBJECT_ID(N'dbo.InventoryValuationSnapshots',N'U') IS NULL OR OBJECT_ID(N'dbo.InventoryValuationItems',N'U') IS NULL OR OBJECT_ID(N'dbo.InventoryValuationStores',N'U') IS NULL
+                    THROW 51040,N'مخطط أدلة تقييم المخزون غير مكتمل.',1;""")
             conn.commit()
         except Exception:
             conn.rollback()

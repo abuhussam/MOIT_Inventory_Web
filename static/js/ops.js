@@ -21,11 +21,12 @@
     backdrop.classList.add('open');
     const modalBody = backdrop.firstElementChild;
     let decidingClose = false;
+    let lifecycle;
     const close = () => {
       if (decidingClose || backdrop.firstElementChild !== modalBody) return;
       const decision = canClose();
       const apply = (allowed) => {
-        if (allowed && backdrop.firstElementChild === modalBody) backdrop.classList.remove('open');
+        if (allowed && backdrop.firstElementChild === modalBody) {backdrop.classList.remove('open');lifecycle?.cleanup();}
       };
       if (decision && typeof decision.then === 'function') {
         decidingClose = true;
@@ -34,8 +35,11 @@
         }).finally(() => { decidingClose = false; });
       } else apply(decision);
     };
-    document.getElementById('opsModalClose').addEventListener('click', close);
-    backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+    const closeBtn=document.getElementById('opsModalClose');
+    lifecycle=window.GlassModalPro?.attachLegacy?.(backdrop,{close,closeButton:closeBtn});
+    const requestClose=lifecycle?.requestClose||close;
+    closeBtn.addEventListener('click', requestClose);
+    backdrop.onclick = (e) => { if (e.target === backdrop) requestClose(); };
     return { close, backdrop };
   }
 
@@ -246,21 +250,6 @@
         page = 1;
         load();
       });
-      const _qNewBtn = document.getElementById('newTxBtn');
-      if (_qNewBtn && window.__moitQuickNewTxType) {
-        const qType = window.__moitQuickNewTxType;
-        window.__moitQuickNewTxType = null;
-        setTimeout(() => {
-          _qNewBtn.click();
-          if (['IN', 'OUT', 'TRANSFER'].includes(qType)) {
-            setTimeout(() => {
-              const sel = document.getElementById('tType');
-              if (sel) { sel.value = qType; sel.dispatchEvent(new Event('change')); }
-            }, 60);
-          }
-        }, 40);
-      }
-
       const recoveryBtn = container.querySelector('#txRecoverBtn');
       if (recoveryBtn) recoveryBtn.addEventListener('click', async () => {
         if (recoveryBtn.disabled) return;
@@ -268,7 +257,13 @@
         try { await recoverPending(); } finally { recoveryBtn.disabled = false; }
       });
       const addBtn = document.getElementById('newTxBtn');
-      if (addBtn) addBtn.addEventListener('click', () => openComposer(null));
+      if(addBtn){
+        addBtn.addEventListener('click',()=>openComposer(null));
+        addBtn.addEventListener('moit:new-transaction',e=>{
+          const type=e.detail?.type;
+          if(item.can_add===true&&container.isConnected&&['ANY','IN','OUT','TRANSFER'].includes(type))openComposer(null,null,type);
+        });
+      }
 
       container.querySelectorAll('.view-tx').forEach((b) => b.addEventListener('click', () => openDetail(Number(b.dataset.id))));
       container.querySelectorAll('.edit-tx').forEach((b) => b.addEventListener('click', async () => {
@@ -354,7 +349,7 @@
       document.getElementById('ilQuery').addEventListener('input', (e) => debouncedIl(e.target.value));
     }
 
-    function openComposer(existing = null, recovery = null) {
+    function openComposer(existing = null, recovery = null, initialType = 'ANY') {
       const isEdit = Boolean(existing && existing.trans_id);
       const operation = isEdit ? 'update' : 'create';
       try {
@@ -376,7 +371,7 @@
       const vehOpts = ['<option value="">— بدون مركبة —</option>']
         .concat((lookups.vehicles || []).map((v) => `<option value="${v.vehicle_id}" ${existing && existing.vehicle_id === v.vehicle_id ? 'selected' : ''}>${escapeHtml(v.unique_no)}${v.plate_no ? " — " + escapeHtml(v.plate_no) : ""} (${escapeHtml(v.vehicle_type)})</option>`)).join('');
       const today = (existing && existing.trans_date) || new Date().toISOString().slice(0, 10);
-      const curType = (existing && existing.trans_type) || 'IN';
+      const curType = (existing && existing.trans_type) || (['IN','OUT','TRANSFER'].includes(initialType)?initialType:'IN');
       const pendingAttachments = [];
       const requestId = recovery ? recovery.request_id : window.newPostingId();
       let submittedBody = null;
@@ -1049,6 +1044,8 @@
     await load();
     if (ctx.record?.type === 'transaction' && container.isConnected) {
       await openDetail(ctx.record.id);
+    }else if(item.can_add===true&&container.isConnected&&container.querySelector('#newTxBtn:not(:disabled)')&&['ANY','IN','OUT','TRANSFER'].includes(ctx.record?.quickNewTxType)){
+      openComposer(null,null,ctx.record.quickNewTxType);
     }
   }
 
@@ -1124,9 +1121,10 @@
     }
 
     async function openSession(invId) {
+      const __fSnap = window.captureInputFocus ? window.captureInputFocus() : null;
       const res = await apiFetch(`/api/ops/annual-inventory/${invId}`);
       const ses = res.item;
-      const editable = ses.status === 'IN_PROGRESS' || ses.status === 'DRAFT' || ses.status === 'IN_REVIEW';
+      const editable = ['IN_PROGRESS','DRAFT','IN_REVIEW','REVIEW'].includes(ses.status);
 
       openOpsModal(`جلسة الجرد ${escapeHtml(ses.inventory_no)} — ${escapeHtml(ses.store_path)}`, `
         <div class="toolbar">
@@ -1137,7 +1135,7 @@
             <span class="pill pill-out">عجز: ${ses.summary.shortage}</span>
           </div>
           <div class="toolbar-group">
-            ${(editable && ses.status !== 'IN_REVIEW' && item.can_edit) ? '<button id="invReviewBtn" class="btn btn-sm">إرسال للمراجعة</button>' : ''}
+            ${(editable && !['IN_REVIEW','REVIEW'].includes(ses.status) && item.can_edit) ? '<button id="invReviewBtn" class="btn btn-sm">إرسال للمراجعة</button>' : ''}
             ${(editable && item.can_edit) ? '<button id="invApproveBtn" class="btn btn-sm btn-primary">اعتماد وإغلاق (تسوية آلية)</button>' : ''}
             ${(editable && item.can_delete) ? '<button id="invCancelBtn" class="btn btn-sm btn-danger">إلغاء الجلسة</button>' : ''}
           </div>
@@ -1156,7 +1154,8 @@
           <span id="invProgressPill" class="pill pill-phase">تم جرد ${(ses.lines || []).filter((l) => l.counted_quantity !== null && l.counted_quantity !== undefined).length} من ${(ses.lines || []).length}</span>
         </div>
         <div class="table-wrap" id="invLinesWrap"></div>
-        <div id="invLinesPager"></div>`);
+        <div id="invLinesPager"></div>
+        ${editable&&item.can_edit?'<div id="invLotPanel" role="status">جاري فحص التشغيلات المفعلة...</div>':''}`);
 
       let invPage = 1;
       let invSize = window.PagerPro ? window.PagerPro.getSavedSize('moit_ps_inv', 30) : 30;
@@ -1360,13 +1359,66 @@
       if (invFiltEl) invFiltEl.addEventListener('change', (e) => { invFilter = e.target.value; invPage = 1; renderInvLines(); });
       renderInvLines();
 
+      const lotPanel=document.getElementById('invLotPanel');
+      let lotTemplate=null,lotReady=!lotPanel;
+      if(lotPanel){
+        const approve=document.getElementById('invApproveBtn');
+        if(approve)approve.disabled=true;
+        try{
+          lotTemplate=await apiFetch(`/api/ops/annual-inventory/${invId}/lot-template`);
+          if(!lotPanel.isConnected)return;
+          if(!lotTemplate.items.length){lotPanel.textContent='';}
+          else{
+            lotPanel.innerHTML='<h4>الجرد الفعلي للتشغيلات</h4><p>أدخل الكميات الفعلية، ولا تُنسخ الأرصدة الدفترية تلقائياً. سجل صفراً صريحاً للتشغيل المفقود.</p><label>مرجع الجرد <input id="invLotEvidence" class="input" maxlength="200"></label><div class="table-wrap"><table><thead><tr><th>الصنف</th><th>التشغيل</th><th>الصلاحية</th><th>الدفتري</th><th>الفعلي (أساسي)</th><th></th></tr></thead><tbody id="invLotRows"></tbody></table></div><button type="button" id="invLotAdd" class="btn btn-sm">إضافة تشغيل فعلي جديد</button>';
+            const tbody=lotPanel.querySelector('#invLotRows');
+            function addRow(existing){
+              if(tbody.children.length>=1000)return;
+              const tr=document.createElement('tr');
+              tr.innerHTML='<td><select class="input" aria-label="الصنف"></select></td><td><input class="input" maxlength="100" aria-label="التشغيل"></td><td><input type="date" class="input" aria-label="الصلاحية"></td><td class="mono"></td><td><input class="input mono" maxlength="20" inputmode="decimal" aria-label="الكمية الفعلية"></td><td><button type="button" class="btn btn-sm">حذف</button></td>';
+              const [select,code,expiry,qty]=tr.querySelectorAll('select,input');
+              lotTemplate.items.forEach(i=>select.add(new Option(i.item_name+' — '+i.item_code,i.item_id)));
+              if(existing){
+                select.value=existing.item_id;code.value=existing.batch_code??'';expiry.value=existing.expiry_date??'';
+                select.disabled=code.disabled=expiry.disabled=true;
+                tr.children[3].textContent=existing.recorded_quantity;
+                tr.querySelector('button').disabled=true;
+              }else{
+                tr.children[3].textContent='—';tr.querySelector('button').onclick=()=>tr.remove();
+              }
+              qty.value='';tbody.appendChild(tr);
+            }
+            lotTemplate.rows.forEach(addRow);
+            lotPanel.querySelector('#invLotAdd').onclick=()=>addRow(null);
+          }
+          lotReady=true;if(approve)approve.disabled=false;
+        }catch(err){if(lotPanel.isConnected)lotPanel.textContent='تعذر التحقق من التشغيلات؛ لا يمكن الاعتماد. '+String(err.message||'');}
+      }
       const bindAction = (btnId, act, msg) => {
         const el = document.getElementById(btnId);
         if (el) el.addEventListener('click', async () => {
-          if (!(await window.openGlassConfirmModal(msg))) return;
-          await apiFetch(`/api/ops/annual-inventory/${invId}/${act}`, { method: 'POST', body: JSON.stringify({ notes: 'تنفيذ من واجهة الويب' }) });
-          openSession(invId);
-          load();
+          if(el.disabled)return;
+          const body={notes:'تنفيذ من واجهة الويب'};
+          if(act==='approve'){
+            if(!lotReady)return;
+            if(lotTemplate?.items.length){
+              body.lot_evidence=lotPanel.querySelector('#invLotEvidence').value.trim();
+              body.lot_counts=Array.from(lotPanel.querySelectorAll('#invLotRows tr')).map(tr=>{
+                const [item,code,expiry,qty]=tr.querySelectorAll('select,input');
+                return {item_id:Number(item.value),batch_code:code.value.trim()||null,expiry_date:expiry.value||null,quantity:qty.value.trim()};
+              });
+              if(!body.lot_evidence||body.lot_counts.some(r=>!/^\d{1,14}(\.\d{1,3})?$/.test(r.quantity)||(!r.batch_code&&r.expiry_date))){
+                window.showToast?.('أكمل مرجع الجرد والكميات الفعلية لكل تشغيل.');return;
+              }
+            }
+          }
+          if (!(await window.openGlassConfirmModal(msg))||!el.isConnected) return;
+          el.disabled=true;
+          try{
+            await apiFetch(`/api/ops/annual-inventory/${invId}/${act}`, { method: 'POST', body: JSON.stringify(body) });
+            openSession(invId);
+            load();
+          }catch(err){window.showToast?.(String(err.message||'تعذر تنفيذ الإجراء.'));}
+          finally{if(el.isConnected)el.disabled=false;}
         });
       };
       bindAction('invReviewBtn', 'review', 'إرسال جلسة الجرد للمراجعة؟');

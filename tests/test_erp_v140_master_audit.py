@@ -117,8 +117,13 @@ class TestERPMasterAuditV140(unittest.TestCase):
         self.assertEqual(r_xl.status_code, 200)
         wb = load_workbook(io.BytesIO(r_xl.content))
         try:
-            self.assertEqual(len(wb.sheetnames), 2)
-            self.assertTrue(wb.active.views.sheetView[0].rightToLeft)
+            self.assertEqual(wb.sheetnames, ["ملخص مجلس الإدارة","الأداء الشهري","مخاطر وسيولة","أعلى العملاء","أعلى الأصناف","ربحية جميع الفروع","تعريف النطاق"])
+            self.assertTrue(all(s.views.sheetView[0].rightToLeft for s in wb.worksheets))
+            self.assertEqual(wb.worksheets[0]["B4"].value, kpi["kpis"]["total_revenue"])
+            self.assertEqual(wb.worksheets[1]["B2"].value, kpi["monthly_trend"][0]["sales_base"])
+            self.assertEqual(wb.worksheets[3]["D2"].value, kpi["top_customers"][0]["sales_base"])
+            self.assertEqual(wb.worksheets[4]["D2"].value, kpi["top_products"][0]["sales_base"])
+            self.assertEqual(wb.worksheets[6]["B3"].value, kpi["scope"]["date_to"])
         finally:
             wb.close()
 

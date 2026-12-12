@@ -24,11 +24,16 @@ class CursorLifecycleTests(unittest.TestCase):
         service=OperationsService(store,None)
         service._validate_operational_store=Mock()
         service._validate_lines_referential_integrity=Mock()
-        conn=Mock(); cur=conn.cursor.return_value
+        conn=Mock(); cur=Mock(); scope_cur=Mock()
+        # Real new preflight uses its own cursor; both must close before audit.
+        conn.cursor.side_effect=[cur,scope_cur]
+        scope_cur.fetchall.return_value=[]
+        scope_cur.nextset.return_value=None
         cur.fetchone.return_value=(123,)
         cur.nextset.side_effect=RuntimeError('late driver error') if error else [True,None]
         def verify_closed(*args,**kwargs):
             cur.close.assert_called_once()
+            scope_cur.close.assert_called_once()
             self.assertIs(kwargs['conn'],conn)
         store.write_audit_log.side_effect=verify_closed
         payload={'trans_type':'IN','to_store_id':2,'trans_date':'2026-01-01',

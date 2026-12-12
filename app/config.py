@@ -90,6 +90,8 @@ class AppSettings:
     cookie_name: str = "moit_inv_session"
     cookie_secure: bool = False  # True behind HTTPS reverse proxy
     sql: SqlServerConfig = field(default_factory=SqlServerConfig)
+    allowed_hosts: tuple[str,...] = ()  # Explicit deployment allowlist; empty preserves existing LAN URLs.
+    record_scope_pilot: dict = field(default_factory=dict)  # API-only read pilot; disabled by default.
 
 
 class SecurityStateStore:
@@ -216,6 +218,9 @@ def load_settings(config_path: Path | None = None) -> AppSettings:
         return settings
 
     raw = json.loads(path.read_text(encoding="utf-8"))
+    hosts=raw.get("allowed_hosts",[])
+    if not isinstance(hosts,list) or any(not isinstance(h,str) or not h.strip() or h=="*" for h in hosts):
+        raise ValueError("allowed_hosts must contain explicit host names or IP addresses")
     sql_raw = raw.get("sql") or {}
     sql_cfg = SqlServerConfig(
         server=str(sql_raw.get("server", SqlServerConfig.server)),
@@ -238,4 +243,6 @@ def load_settings(config_path: Path | None = None) -> AppSettings:
         cookie_name=str(raw.get("cookie_name", "moit_inv_session")),
         cookie_secure=bool(raw.get("cookie_secure", False)),
         sql=sql_cfg,
+        allowed_hosts=tuple(h.strip() for h in hosts),
+        record_scope_pilot=raw.get("record_scope_pilot", {}),
     )
