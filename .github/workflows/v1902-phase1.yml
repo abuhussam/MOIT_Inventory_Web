@@ -61,10 +61,16 @@ jobs:
           python-version: '3.13'
       - name: Install Microsoft ODBC
         run: |
-          curl -fsSLo /tmp/packages-microsoft-prod.deb https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb
-          sudo dpkg -i /tmp/packages-microsoft-prod.deb
-          sudo apt-get update -qq
-          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc-dev
+          # Reuse a verified official preinstalled driver when available. Otherwise
+          # retry the official repository download only; never skip SQL on failure.
+          if ! odbcinst -q -d 2>/dev/null | grep -Fxq '[ODBC Driver 18 for SQL Server]'; then
+            curl --fail --silent --show-error --location --retry 4 --retry-all-errors --retry-max-time 90 --connect-timeout 15 --max-time 30 -o /tmp/packages-microsoft-prod.deb https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb
+            sudo dpkg -i /tmp/packages-microsoft-prod.deb
+            sudo apt-get -o Acquire::Retries=3 update -qq
+            sudo ACCEPT_EULA=Y apt-get -o Acquire::Retries=3 install -y msodbcsql18 unixodbc-dev
+          fi
+          odbcinst -q -d -n 'ODBC Driver 18 for SQL Server'
+          dpkg-query -W msodbcsql18
           python -m pip install -r requirements.txt httpx playwright==1.51.0
           python -m playwright install --with-deps chromium firefox
       - name: SQL Server 2022 compatibility 120 (actual Docker engine)

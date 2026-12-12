@@ -208,6 +208,60 @@ class BusinessCycle:
         self.ev.equal(name+' BS flag',bs['is_balanced'],True)
         return pnl
 
+    def verify_executive_core(self, customer, item):
+        """Independent golden values from the core synthetic business steps.
+        Actual HTTP + workbook, not a second call to the same KPI service.
+        Current position remains ALL even when activity is branch-filtered.
+        """
+        import io
+        from openpyxl import load_workbook
+        for scope in (None, self.branch):
+            params={"year":self.year}
+            if scope is not None: params["branch_id"]=scope
+            dash=self.get("/api/kpi/executive",**params)
+            tag=f"executive core branch {scope}"
+            self.ev.equal(tag+" scope",dash["scope"]["branch_id"],scope)
+            self.ev.equal(tag+" position scope",dash["scope"]["position_branch_scope"],"ALL")
+            self.ev.equal(tag+" period", (dash["scope"]["date_from"],dash["scope"]["date_to"]), (self.start,self.end))
+            self.ev.equal(tag+" as-of",dash["scope"]["position_as_of"],self.today)
+            k=dash["kpis"]
+            expected={"total_revenue":4500,"total_cogs":3300,"gross_profit":1200,
+                      "net_income":1200,"total_cash_base":18000,"total_bank_base":5000,
+                      "total_liquidity_base":23000,"inventory_valuation_base":18700,
+                      "total_ar_base":2500,"total_ap_base":8000,"sales_invoices_count":1,
+                      "gross_margin_pct":D("26.67"),"net_margin_pct":D("26.67")}
+            for key,value in expected.items():self.ev.amount(tag+" "+key,k[key],value)
+            self.ev.equal(tag+" trial balance",dash["risk_radar"]["trial_balance_balanced"],True)
+            self.ev.equal(tag+" margin defined",k["margin_defined"],True)
+            for key in ("due_soon_cheques","pending_incoming_cheques","pending_outgoing_cheques"):
+                self.ev.amount(tag+" "+key,dash["risk_radar"][key],0)
+            month=int(self.today[5:7])-1
+            for i,row in enumerate(dash["monthly_trend"]):
+                for key,value in (("sales_base",6000),("cogs_base",4400),("gross_profit_base",1600),("purchases_base",22000)):
+                    self.ev.amount(tag+f" month {i+1} {key}",row[key],value if i==month else 0)
+            self.ev.equal(tag+" top customer",dash["top_customers"][0]["customer_id"],customer)
+            self.ev.amount(tag+" customer sales",dash["top_customers"][0]["sales_base"],6000)
+            self.ev.equal(tag+" top item",dash["top_products"][0]["item_id"],item)
+            self.ev.amount(tag+" product qty",dash["top_products"][0]["qty_sold"],40)
+            self.ev.amount(tag+" product cost",dash["top_products"][0]["cogs_base"],4400)
+            self.ev.amount(tag+" product profit",dash["top_products"][0]["gross_profit_base"],1600)
+            branch=next(r for r in dash["branch_profitability"] if r["branch_id"]==self.branch)
+            self.ev.amount(tag+" branch net",branch["net_income_base"],1200)
+            # Workbook values must match the already independently checked API.
+            res=self.client.get("/api/kpi/export-excel",params=params)
+            self.ev.equal(tag+" workbook HTTP",res.status_code,200)
+            wb=load_workbook(io.BytesIO(res.content),read_only=True,data_only=True)
+            try:
+                self.ev.equal(tag+" workbook sheets",len(wb.sheetnames),7)
+                for idx,key in enumerate(("total_revenue","total_cogs","gross_profit","gross_margin_pct","net_income","net_margin_pct","total_liquidity_base","inventory_valuation_base","total_ar_base","total_ap_base"),4):
+                    self.ev.amount(tag+" workbook "+key,wb.worksheets[0].cell(idx,2).value,k[key])
+                for col,key in enumerate(("sales_base","cogs_base","gross_profit_base","purchases_base"),2):
+                    self.ev.amount(tag+" workbook activity "+key,wb.worksheets[1].cell(month+2,col).value,dash["monthly_trend"][month][key])
+                self.ev.amount(tag+" workbook customer sales",wb.worksheets[3]["D2"].value,6000)
+                self.ev.amount(tag+" workbook product quantity",wb.worksheets[4]["C2"].value,40)
+            finally:wb.close()
+        print("PASS executive independent core KPI and workbook parity",flush=True)
+
     def verify_populated_valuation_restore(self,password,body,invoice,vbody,latest,inv):
         """Restore populated SQL040 evidence after a real financial mutation.
         The database is the generated, explicitly isolated laboratory only.
@@ -593,6 +647,8 @@ class BusinessCycle:
             record=next(r for r in self.get(endpoint)['items'] if r[party+'_id']==party_id)
             self.ev.amount(party+' list net balance agrees with aging',record[balance],expected)
         self.reports('core')
+        if self.sql:
+            self.verify_executive_core(self.cus['customer_id'],self.i1)
         if self.sql:
             code=self.query("SELECT ItemCode FROM dbo.Items WHERE ItemId=?",self.i1)[0][0]
             args=dict(item_code=code,store_id=self.s1,date_from=self.today,date_to=self.today)

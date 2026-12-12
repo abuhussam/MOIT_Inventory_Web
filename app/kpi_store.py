@@ -180,8 +180,8 @@ class ExecutiveKPIService:
             m_idx = max(0, min(11, int(str(pinv["invoice_date"])[5:7]) - 1))
             months[m_idx]["purchases_base"] = _report_round(months[m_idx]["purchases_base"] + decimal_value(pinv["total_capitalized_base"]))
 
-        top_customers = sorted(cus_totals.values(), key=lambda x: x["sales_base"], reverse=True)[:5]
-        top_products = sorted(item_totals.values(), key=lambda x: x["sales_base"], reverse=True)[:5]
+        top_customers = sorted(cus_totals.values(), key=lambda x: (-x["sales_base"], x["customer_id"]))[:5]
+        top_products = sorted(item_totals.values(), key=lambda x: (-x["sales_base"], x["item_id"]))[:5]
 
         # 3. Branch Profitability
         branches = self.acct.list_branches()
@@ -314,6 +314,51 @@ class ExecutiveKPIService:
                     cell.border = border
                     cell.alignment = Alignment(horizontal="center")
 
+            # Preserve the legacy summary and monthly sheet positions. Append
+            # missing sections with explicit scope, so Excel is not a different KPI.
+            def detail_sheet(title, headers, rows):
+                sheet = wb.create_sheet(title)
+                sheet.views.sheetView[0].rightToLeft = True
+                for col, label in enumerate(headers, 1):
+                    cell = sheet.cell(1, col, label)
+                    cell.fill, cell.font, cell.border = hdr_fill, hdr_font, border
+                    sheet.column_dimensions[get_column_letter(col)].width = 24
+                sheet.freeze_panes = "A2"
+                for ridx, row in enumerate(rows, 2):
+                    for col, value in enumerate(row, 1):
+                        cell = sheet.cell(ridx, col, _safe_excel_val(value))
+                        cell.border = border
+                return sheet
+
+            detail_sheet("مخاطر وسيولة", ["المؤشر", "القيمة", "النطاق"], [
+                ("النقد", k["total_cash_base"], "حالي - كل الفروع"),
+                ("البنوك", k["total_bank_base"], "حالي - كل الفروع"),
+                ("عدد فواتير البيع المرحلة", k["sales_invoices_count"], "الفترة والفرع المختار"),
+                ("ذمم عملاء متأخرة أكثر من 30 يوماً", dash["risk_radar"]["overdue_ar_over_30d"], "حالي - كل الفروع"),
+                ("ذمم موردين متأخرة أكثر من 30 يوماً", dash["risk_radar"]["overdue_ap_over_30d"], "حالي - كل الفروع"),
+                ("شيكات واردة معلقة", dash["risk_radar"]["pending_incoming_cheques"], "حالي - كل الفروع"),
+                ("شيكات صادرة معلقة", dash["risk_radar"]["pending_outgoing_cheques"], "حالي - كل الفروع"),
+                ("شيكات مستحقة قريباً", dash["risk_radar"]["due_soon_cheques"], "حالي - كل الفروع"),
+                ("ميزان المراجعة", "متوازن" if dash["risk_radar"]["trial_balance_balanced"] is True else "غير متوازن", "الفترة والفرع المختار"),
+            ])
+            detail_sheet("أعلى العملاء", ["الكود","العميل","عدد الفواتير","المبيعات","مجمل الربح"], [
+                (r["customer_code"],r["customer_name"],r["invoices_count"],r["sales_base"],r["gross_profit_base"]) for r in dash["top_customers"]
+            ])
+            detail_sheet("أعلى الأصناف", ["الكود","الصنف","الكمية الأساسية","المبيعات","التكلفة","مجمل الربح"], [
+                (r["item_code"],r["item_name"],r["qty_sold"],r["sales_base"],r["cogs_base"],r["gross_profit_base"]) for r in dash["top_products"]
+            ])
+            detail_sheet("ربحية جميع الفروع", ["كود الفرع","الفرع","الإيرادات","التكلفة والمصروفات","صافي الربح"], [
+                (r["branch_code"],r["branch_name"],r["revenue_base"],r["expense_base"],r["net_income_base"]) for r in dash["branch_profitability"]
+            ])
+            if scope:
+                detail_sheet("تعريف النطاق", ["البند","القيمة"], [
+                    ("بداية الفترة",scope["date_from"]),("نهاية الفترة",scope["date_to"]),
+                    ("فرع النشاط",scope["branch_id"] if scope["branch_id"] is not None else "كل الفروع"),
+                    ("تاريخ الوضع الحالي",scope["position_as_of"]),("نطاق الوضع الحالي","كل الفروع"),
+                    ("أساس نشاط الفواتير","الفواتير المرحلة - لا يمثل الإيراد بعد جميع المرتجعات"),
+                    ("أساس الدخل","القيود المرحلة والعكسية"),
+                    ("مقارنة الفروع","جميع الفروع"),
+                ])
             buf = io.BytesIO()
             wb.save(buf)
             return buf.getvalue()
