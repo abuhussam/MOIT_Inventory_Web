@@ -87,7 +87,16 @@ with (OUT/'server.log').open('w', encoding='utf-8') as log:
                                     expect(button).to_have_class(re.compile(r'\bactive\b'))
                                     expect(page.locator('#viewTitle')).to_have_text(expected_title)
                                     page.wait_for_load_state('networkidle', timeout=10000)
-                                    row.update(page.evaluate("""()=>({title:document.querySelector('#viewTitle').innerText,overflow:Math.max(0,document.documentElement.scrollWidth-innerWidth),themeActual:document.documentElement.dataset.theme,placeholder:!!document.querySelector('#moduleStageView').getClientRects().length,controls:[...document.querySelectorAll('main button,main input,main select,main textarea,main a[href],main [role=button],main [role=tab]')].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility==='visible'&&!e.closest('[inert],[aria-hidden=true]')).map(e=>({id:e.id,name:e.getAttribute('name')||'',tag:e.tagName,role:e.getAttribute('role')||'',text:(e.getAttribute('aria-label')||e.innerText||e.getAttribute('title')||'').trim().slice(0,180),disabled:!!e.disabled||e.getAttribute('aria-disabled')==='true',tabIndex:e.tabIndex}))})"""))
+                                    # Network idle alone did not prove the renderer had finished:
+                                    # prior evidence had 12/20 ExecutiveKPIs cases with no controls.
+                                    if screen!='Dashboard':
+                                        expect(page.locator('#masterView')).to_be_visible()
+                                        expect(page.locator('#masterView')).not_to_have_attribute('aria-busy','true',timeout=15000)
+                                        expect(page.locator('#masterView')).not_to_be_empty(timeout=15000)
+                                    if screen=='ExecutiveKPIs':
+                                        expect(page.locator('#kpiRunBtn')).to_be_visible(timeout=15000)
+                                        expect(page.locator('#kpiRefreshStatus')).to_contain_text('آخر جلب ناجح',timeout=15000)
+                                    row.update(page.evaluate("""()=>({title:document.querySelector('#viewTitle').innerText,overflow:Math.max(0,document.documentElement.scrollWidth-innerWidth),themeActual:document.documentElement.dataset.theme,placeholder:!!document.querySelector('#moduleStageView').getClientRects().length,controls:[...document.querySelectorAll('main button,main input,main select,main textarea,main a[href],main [role=button],main [role=tab]')].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility==='visible'&&!e.closest('[inert],[aria-hidden=true]')).map(e=>({id:e.id,name:e.getAttribute('name')||'',tag:e.tagName,role:e.getAttribute('role')||'',text:(e.getAttribute('aria-label')||Array.from(e.labels||[]).map(l=>l.innerText).join(' ')||e.innerText||e.getAttribute('title')||e.getAttribute('placeholder')||'').trim().slice(0,180),disabled:!!e.disabled||e.getAttribute('aria-disabled')==='true',tabIndex:e.tabIndex}))})"""))
                                     row.update(errors=errors[e:],api_errors=api_errors[a:])
                                     row['status'] = 'FAIL' if row['overflow'] or row['placeholder'] or row['errors'] or row['api_errors'] or row['themeActual'] != theme else 'PASS'
                                     if row['status']=='PASS' and theme in ('light',next(t for t in themes if t!='light')):
