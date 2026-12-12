@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import time
 import unicodedata
+import weakref
 from contextlib import contextmanager
 from uuid import uuid4
 
@@ -14,6 +15,11 @@ class LoginGuard:
         self.window, self.account_limit, self.ip_limit, self.capacity = window, account_limit, ip_limit, capacity
         self.lock = threading.RLock()
         self.memory = sqlite3.connect(':memory:', check_same_thread=False) if path is None else None
+        # A demo guard lives as long as its application. Release the persistent
+        # in-memory handle when the owning guard is collected, including test apps
+        # that never enter the ASGI lifespan. Do not capture self in the callback.
+        if self.memory is not None:
+            weakref.finalize(self, self.memory.close)
         with self._connection() as db:
             db.execute('CREATE TABLE IF NOT EXISTS attempts (id TEXT PRIMARY KEY, account TEXT NOT NULL, ip TEXT NOT NULL, created REAL NOT NULL)')
             db.execute('CREATE INDEX IF NOT EXISTS attempts_account ON attempts(account)')

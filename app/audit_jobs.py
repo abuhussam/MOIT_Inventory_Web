@@ -12,6 +12,11 @@ from uuid import uuid4
 from contextlib import closing
 
 MAX_ATTEMPTS = 3
+RETRY_BASE_SECONDS = 30
+
+
+class PermanentAuditError(RuntimeError):
+    """An invalid audit target or identity cannot be repaired by retrying."""
 CLONE_NAME = re.compile(r"ERP_AUDIT_[A-Za-z0-9_]{1,64}\Z")
 
 
@@ -42,9 +47,13 @@ class AuditJobs:
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=10)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA synchronous=FULL")
-        return db
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA synchronous=FULL")
+            return db
+        except BaseException:
+            db.close()
+            raise
 
     def enqueue(self, target):
         if not CLONE_NAME.fullmatch(target):
@@ -71,6 +80,8 @@ class AuditJobs:
         return [self.get(i) for i in ids]
 
     def claim(self, target, lease_seconds=900):
+        # QUEUED lease_until is the persisted not-before time for retries;
+        # RUNNING lease_until remains the existing fencing deadline.
         if not CLONE_NAME.fullmatch(target) or not 1 <= lease_seconds <= 86400:
             raise ValueError("Invalid job target or lease.")
         with closing(self.connect()) as db, db:
@@ -81,8 +92,9 @@ class AuditJobs:
                           WHERE target=? AND state='RUNNING' AND lease_until<=? AND attempts>=?""",
                        (json.dumps({"status":"FAILED","reason":"lease expired; attempts exhausted"}),target,now,MAX_ATTEMPTS))
             row = db.execute("""SELECT id FROM jobs WHERE target=? AND attempts<? AND
-                (state='QUEUED' OR (state='RUNNING' AND lease_until<=?)) ORDER BY created,id LIMIT 1""",
-                (target,MAX_ATTEMPTS,now)).fetchone()
+                ((state='QUEUED' AND (lease_until IS NULL OR lease_until<=?))
+                 OR (state='RUNNING' AND lease_until<=?)) ORDER BY created,id LIMIT 1""",
+                (target,MAX_ATTEMPTS,now,now)).fetchone()
             if row is None:
                 return None
             token = str(uuid4())
@@ -90,17 +102,22 @@ class AuditJobs:
                        (token,now+lease_seconds,row["id"]))
             return row["id"],token
 
-    def finish(self, job_id, token, result, *, failed=False):
+    def finish(self, job_id, token, result, *, failed=False, permanent=False):
         # Fencing prevents expired or superseded workers from publishing results.
+        if permanent and not failed:
+            raise ValueError("Permanent failure requires failed=True.")
         encoded = json.dumps(result,ensure_ascii=False,allow_nan=False)
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             now = self.clock()
             cur = db.execute("""UPDATE jobs SET
-                state=CASE WHEN ?=0 THEN 'DONE' WHEN attempts>=? THEN 'FAILED' ELSE 'QUEUED' END,
-                result=?,token=NULL,lease_until=NULL
+                state=CASE WHEN ?=0 THEN 'DONE' WHEN ?=1 OR attempts>=? THEN 'FAILED' ELSE 'QUEUED' END,
+                result=?,token=NULL,
+                lease_until=CASE WHEN ?=1 AND ?=0 AND attempts<?
+                    THEN ? + ? * (CASE WHEN attempts=1 THEN 1 ELSE 2 END) ELSE NULL END
                 WHERE id=? AND token=? AND state='RUNNING' AND lease_until>?""",
-                (int(failed),MAX_ATTEMPTS,encoded,job_id,token,now))
+                (int(failed),int(permanent),MAX_ATTEMPTS,encoded,int(failed),int(permanent),
+                 MAX_ATTEMPTS,now,RETRY_BASE_SECONDS,job_id,token,now))
             return cur.rowcount == 1
 
     def run_one(self, target, audit, lease_seconds=900):
@@ -112,7 +129,8 @@ class AuditJobs:
             result = audit(target)
         except Exception as exc:
             # Do not persist credentials, SQL errors, or personal records.
-            published = self.finish(job_id,token,{"status":"FAILED","error_type":type(exc).__name__},failed=True)
+            published = self.finish(job_id,token,{"status":"FAILED","error_type":type(exc).__name__},
+                                    failed=True,permanent=isinstance(exc,PermanentAuditError))
         else:
             published = self.finish(job_id,token,result)
         if not published:

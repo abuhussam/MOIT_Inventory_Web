@@ -203,6 +203,9 @@ class PartialReturnsService:
             "invoice_no": inv["invoice_no"],
             "status": inv["status"],
             "eligible": inv["status"] == "POSTED" and any(x["remaining_quantity"] > 0 for x in lines_out),
+            "payment_type":inv["payment_type"],
+            "payments": [{"method":p["method"],"target_id":p["target_id"],"amount_base":p["amount_base"]} for p in inv.get("payments",[])],
+            "return_date":dt.date.today().isoformat(),
             "lines": lines_out,
         }
 
@@ -262,6 +265,51 @@ class PartialReturnsService:
     # ------------------------------------------------------------------
     # Create Partial / Full Sales Return (Credit Note)
     # ------------------------------------------------------------------
+    @financial_operation
+    def create_distributed_sales_return(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
+        """Explicit quantity split into normal return documents, one atomic batch.
+        Every child uses the existing original quantity, VAT, WAC and tender cap
+        validation. No invented allocation or direct ledger writes.
+        """
+        from uuid import UUID, uuid5
+        from .posting_transaction import committed_request, PostingConflict
+        key=UUID(str(data.get("request_id")))
+        inv=self.sales.get_sales_invoice(int(data["original_invoice_id"]))
+        if inv["payment_type"]!="MIXED" or inv["status"]!="POSTED":
+            raise ValueError("التوزيع متاح فقط لمرتجع فاتورة مختلطة مرحلة.")
+        reason=str(data.get("reason") or "").strip()
+        if not reason or len(reason)>250:
+            raise ValueError("سبب المرتجع مطلوب ولا يتجاوز 250 حرفاً.")
+        parts=data.get("parts") or []
+        if not 2<=len(parts)<=10 or sum(len(x.get("lines") or []) for x in parts)>100:
+            raise ValueError("حدد من 2 إلى 10 تخصيصات وبحد أقصى 100 سطر.")
+        methods={p.get("refund_type") for p in parts}
+        if len(methods)<2 or not methods.issubset(SALES_REFUND_TYPES):
+            raise ValueError("يلزم تحديد طريقتين مختلفتين للتسوية على الأقل.")
+        prepared=[]
+        targets=set()
+        for index,p in enumerate(parts):
+            method=p["refund_type"]
+            target=p.get("cash_box_id") if method=="CASH" else p.get("bank_account_id") if method=="BANK" else inv["customer_id"]
+            if not target or (method,target) in targets:
+                raise ValueError("جهة التسوية مفقودة أو مكررة.")
+            targets.add((method,target))
+            child_id=str(uuid5(key,"pos-return-part:"+str(index)))
+            if committed_request(self.store,"create_sales_return",actor_id,child_id) is not None:
+                raise PostingConflict("معرف جزء المرتجع مستخدم؛ يلزم المراجعة.")
+            prepared.append({"request_id":child_id,"original_invoice_id":inv["invoice_id"],
+                "return_date":data.get("return_date"),"refund_type":method,
+                "cash_box_id":target if method=="CASH" else None,
+                "bank_account_id":target if method=="BANK" else None,
+                "reason":reason+" | مجموعة "+str(key)+" / "+str(index+1),
+                "lines":p["lines"], **({"lot_returns":p["lot_returns"]} if p.get("lot_returns") is not None else {})})
+        documents=[]
+        for p in prepared:
+            documents.append(self.create_sales_return(p,actor_id))
+        total=sum((decimal_value(r["net_total_base"]) for r in documents),Decimal(0))
+        return {"batch_id":str(key),"documents":documents,"net_total_base":str(quant(total)),
+                "status":"POSTED","refund_execution":"ACCOUNTING_ONLY"}
+
     @financial_operation
     def create_sales_return(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
         if self.policies is not None:
@@ -397,6 +445,12 @@ class PartialReturnsService:
         cash_box_id = int(data["cash_box_id"]) if data.get("cash_box_id") else None
         bank_acc_id = int(data["bank_account_id"]) if data.get("bank_account_id") else None
         credit_refund_acc = self._resolve_refund_account(refund_type, int(cus["account_id"]), cash_box_id, bank_acc_id)
+        if inv["payment_type"]=="MIXED":
+            from .pos_mixed_store import validate_refund
+            target = cus_id if refund_type=="CREDIT_NOTE" else cash_box_id if refund_type=="CASH" else bank_acc_id
+            if not target:
+                raise ValueError("حدد جهة رد المبلغ الأصلية صراحةً.")
+            validate_refund(self.store,inv,refund_type,target,credit_refund_acc,tot_net_b)
 
         reason = str(data.get("reason") or "").strip()[:400]
         br_id = int(inv["branch_id"])
@@ -456,6 +510,8 @@ class PartialReturnsService:
             "trans_date": ret_date,
             "to_store_id": store_id,
             "_skip_gl_autopost": True,
+            "_lot_origin": {"kind":"Sales","invoice_id":orig_inv_id},
+            "_lot_return_rows": data.get("lot_returns"),
             "notes": f"مرتجع مبيعات آلي للفاتورة ({inv['invoice_no']}) {reason}".strip(),
             "lines": [
                 {"item_id": pl["item_id"], "unit_id": pl["unit_id"], "quantity": pl["quantity"]}
@@ -797,6 +853,8 @@ class PartialReturnsService:
             "trans_date": ret_date,
             "from_store_id": store_id,
             "_skip_gl_autopost": True,
+            "_lot_origin": {"kind":"Purchase","invoice_id":orig_inv_id},
+            "_lot_return_rows": data.get("lot_returns"),
             "notes": f"مرتجع مشتريات آلي للفاتورة ({inv['invoice_no']}) {reason}".strip(),
             "lines": [
                 {"item_id": pl["item_id"], "unit_id": pl["unit_id"], "quantity": pl["quantity"]}
@@ -1045,7 +1103,7 @@ class PartialReturnsService:
             st_res = self.ops.save_transaction(
                 {
                     "trans_type": "OUT", "trans_date": rdate, "from_store_id": int(ret["store_id"]),
-                    "_skip_gl_autopost": True,
+                    "_skip_gl_autopost": True, "_lot_unsupported": True,
                     "notes": f"عكس مرتجع مبيعات {ret['return_no']}: {clean_reason}",
                     "lines": [{"item_id": int(l["item_id"]), "unit_id": int(l["unit_id"]), "quantity": float(l["quantity"])} for l in rlines],
                 },
@@ -1073,7 +1131,7 @@ class PartialReturnsService:
         try:
             cur = conn.cursor()
             cur.execute(
-                "SELECT ReturnNo, CONVERT(NVARCHAR(10), ReturnDate, 23), StoreId, JournalId, Status FROM dbo.SalesReturns WITH (UPDLOCK, HOLDLOCK) WHERE ReturnId=?;",
+                "SELECT ReturnNo, CONVERT(NVARCHAR(10), ReturnDate, 23), StoreId, JournalId, Status, StockTransId FROM dbo.SalesReturns WITH (UPDLOCK, HOLDLOCK) WHERE ReturnId=?;",
                 (int(return_id),),
             )
             r = cur.fetchone()
@@ -1091,7 +1149,7 @@ class PartialReturnsService:
             st_res = self.ops.save_transaction(
                 {
                     "trans_type": "OUT", "trans_date": rdate, "from_store_id": int(r[2]),
-                    "_skip_gl_autopost": True, "notes": f"عكس مرتجع مبيعات {r[0]}: {clean_reason}",
+                    "_skip_gl_autopost": True, "_lot_reverse_trans": r[5], "_lot_unsupported": not r[5], "notes": f"عكس مرتجع مبيعات {r[0]}: {clean_reason}",
                     "lines": [{"item_id": int(l[0]), "unit_id": int(l[1]), "quantity": float(l[2])} for l in rlines],
                 },
                 actor_id=actor_id,
@@ -1161,7 +1219,7 @@ class PartialReturnsService:
             st_res = self.ops.save_transaction(
                 {
                     "trans_type": "IN", "trans_date": rdate, "to_store_id": int(ret["store_id"]),
-                    "_skip_gl_autopost": True,
+                    "_skip_gl_autopost": True, "_lot_unsupported": True,
                     "notes": f"عكس مرتجع مشتريات {ret['return_no']}: {clean_reason}",
                     "lines": [{"item_id": int(l["item_id"]), "unit_id": int(l["unit_id"]), "quantity": float(l["quantity"])} for l in rlines],
                 },
@@ -1195,7 +1253,7 @@ class PartialReturnsService:
         try:
             cur = conn.cursor()
             cur.execute(
-                "SELECT ReturnNo, CONVERT(NVARCHAR(10), ReturnDate, 23), StoreId, JournalId, Status FROM dbo.PurchaseReturns WITH (UPDLOCK, HOLDLOCK) WHERE ReturnId=?;",
+                "SELECT ReturnNo, CONVERT(NVARCHAR(10), ReturnDate, 23), StoreId, JournalId, Status, StockTransId FROM dbo.PurchaseReturns WITH (UPDLOCK, HOLDLOCK) WHERE ReturnId=?;",
                 (int(return_id),),
             )
             r = cur.fetchone()
@@ -1219,7 +1277,7 @@ class PartialReturnsService:
             st_res = self.ops.save_transaction(
                 {
                     "trans_type": "IN", "trans_date": rdate, "to_store_id": int(r[2]),
-                    "_skip_gl_autopost": True, "notes": f"عكس مرتجع مشتريات {r[0]}: {clean_reason}",
+                    "_skip_gl_autopost": True, "_lot_reverse_trans": r[5], "_lot_unsupported": not r[5], "notes": f"عكس مرتجع مشتريات {r[0]}: {clean_reason}",
                     "lines": [{"item_id": int(l[0]), "unit_id": int(l[1]), "quantity": float(l[2])} for l in rlines],
                 },
                 actor_id=actor_id,

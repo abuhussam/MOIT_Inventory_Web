@@ -1,0 +1,11 @@
+screen,action,route,server_permission,scope,effect,status,evidence
+ExecutiveKPIs,refresh,GET /api/kpi/executive,ExecutiveKPIs.view,period branch plus current all branches,read only,NOT_RUN,static/js/executive-kpi.js; app/routes_kpi.py
+ExecutiveKPIs,export,GET /api/kpi/export-excel,ExecutiveKPIs.view+print,confirmed displayed filter,read only,NOT_RUN,acceptance/v192_browser_contract.py
+ExecutiveKPIs,capture,POST /api/kpi/inventory-insight/valuation/capture,ExecutiveKPIs.view+edit; Reports.view; OrganizationSettings.edit,company WAC pilot,prospective evidence no GL,NOT_RUN,app/routes_kpi.py; app/inventory_valuation.py
+ExecutiveKPIs,history,GET /api/kpi/inventory-insight/valuation/history,ExecutiveKPIs.view; Reports.view,store/date,read only,NOT_RUN,app/routes_kpi.py
+Archive,list,GET /api/archive/documents,Archive.view; ArchiveSecret.view when applicable; record ACL,authorized folder and document,read only,NOT_RUN,app/archive_store.py; acceptance/sql_archive_lab.py
+FinancialStatements,income-statement,GET /api/fin-reports/income-statement,FinancialStatements.view,requested period and branch filter not actor grant,read only,PARTIAL,48893780025; synthetic report context
+FinancialStatements,balance-sheet,GET /api/fin-reports/balance-sheet,FinancialStatements.view,requested date and branch filter not actor grant,read only,PARTIAL,48893780025; superseded response and complete print model
+FinancialStatements,export,GET /api/fin-reports/export-excel,FinancialStatements.view+print,requested filter not actor grant,read only,PASS_SCOPED_PRIOR_SHA,48893780025; HTTP permission matrix
+AgingReports,export,GET /api/fin-reports/export-excel,AgingReports.view+print,requested party and date,read only,PASS_SCOPED_PRIOR_SHA,48893780025; cross-screen denial
+Transactions,quick new movement,existing create route,Transactions.can_add UI and existing server action,typed navigation intent not record authorization,create draft only,NOT_RUN,d11f73a; runtime contract pending

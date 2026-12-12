@@ -13,6 +13,7 @@ Enforces strict accounting & inventory invariants in both SQL Server & Demo Mode
     then posts Reversal Journal via GeneralLedgerService, then marks invoice CANCELLED.
 """
 from __future__ import annotations
+from .record_scope import invoice_allowed, invoice_predicate
 from .posting_transaction import financial_operation, finish_sql_cursor
 from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value, invoice_unit_price, add_amount, legacy_exact_number, nonnegative_amount, positive_amount, legacy_input_number
 
@@ -114,15 +115,15 @@ class PurchasingService:
             if q:
                 rows = [r for r in rows if q in r["supplier_code"].lower() or q in r["supplier_name"].lower() or q in r["phone"].lower()]
             # Compute live unpaid credit balance from posted purchase invoices
-            bal_map: Dict[int, float] = {}
+            bal_map = {}
             for inv in self.store.purchase_invoices:  # type: ignore
                 if inv["status"] == "POSTED" and inv["payment_type"] == "CREDIT":
                     sid = int(inv["supplier_id"])
-                    bal_map[sid] = round(bal_map.get(sid, 0.0) + float(inv["net_total_base"]) - float(inv["paid_amount_base"]), 4)
+                    bal_map[sid] = bal_map.get(sid, 0) + decimal_value(inv["net_total_base"]) - decimal_value(inv["paid_amount_base"])
             for pr in getattr(self.store, "purchase_returns", []):
                 if pr.get("status") == "POSTED" and pr.get("refund_type") == "DEBIT_NOTE":
                     sid = int(pr["supplier_id"])
-                    bal_map[sid] = round(bal_map.get(sid, 0.0) - float(pr.get("net_total_base") or 0.0), 4)
+                    bal_map[sid] = bal_map.get(sid, 0) - decimal_value(pr["net_total_base"])
         else:
             sql_store: SqlServerDataStore = self.store  # type: ignore
             bal_map = {}
@@ -173,20 +174,27 @@ class PurchasingService:
                     ]
                 cur.execute(
                     """
-                    SELECT SupplierId, ISNULL(SUM(NetTotalBase - PaidAmountBase), 0)
-                    FROM dbo.PurchaseInvoices
-                    WHERE Status = N'POSTED' AND PaymentType = N'CREDIT'
+                    SELECT SupplierId, SUM(AmountBase)
+                    FROM (
+                        SELECT SupplierId, NetTotalBase - PaidAmountBase AS AmountBase
+                        FROM dbo.PurchaseInvoices
+                        WHERE Status = N'POSTED' AND PaymentType = N'CREDIT'
+                        UNION ALL
+                        SELECT SupplierId, -NetTotalBase
+                        FROM dbo.PurchaseReturns
+                        WHERE Status = N'POSTED' AND RefundType = N'DEBIT_NOTE'
+                    ) Movements
                     GROUP BY SupplierId;
                     """
                 )
                 for br in cur.fetchall():
-                    bal_map[int(br[0])] = round(float(br[1]), 4)
+                    bal_map[int(br[0])] = decimal_value(br[1])
 
         for r in rows:
             acc = accts.get(r["account_id"], {})
             r["account_code"] = acc.get("account_code", "")
             r["account_name"] = acc.get("account_name", "")
-            r["payable_balance_base"] = bal_map.get(r["supplier_id"], 0.0)
+            r["payable_balance_base"] = legacy_input_number(bal_map.get(r["supplier_id"], 0))
             gid = r.get("supplier_group_id")
             grp = sg_map.get(int(gid)) if gid else None
             r["supplier_group_id"] = int(gid) if gid else None
@@ -414,9 +422,26 @@ class PurchasingService:
         items_res = self.master.list_items(search=search)
         items = items_res.get("items", []) if isinstance(items_res, dict) else items_res
         out = []
+        # Same catalogue/filter and legacy conversion as get_item_cost.
+        # Bound batches avoid SQL Server's 2100-parameter limit and N+1 calls.
+        cost_map={}
+        if not self.is_demo and items:
+            ids=list(dict.fromkeys(int(it["item_id"]) for it in items))
+            with self.store._connect() as conn:
+                cur=conn.cursor()
+                try:
+                    for offset in range(0,len(ids),1000):
+                        batch=ids[offset:offset+1000]
+                        marks=",".join("?" for _ in batch)
+                        cur.execute("SELECT ItemId,AvgCostBase,LastPurchaseCostBase,TotalQtyOnHand,CarryingValueBase FROM dbo.ItemCosts WHERE ItemId IN ("+marks+");",tuple(batch))
+                        for r in cur.fetchall():
+                            cost_map[int(r[0])]={"carrying_value_base":legacy_exact_number(r[4]) if r[4] is not None else product(r[1],r[3]),"avg_cost_base":legacy_exact_number(r[1],6),"last_purchase_cost_base":legacy_exact_number(r[2],6),"total_qty_on_hand":legacy_exact_number(r[3])}
+                finally:
+                    finish_sql_cursor(cur)
+        zero={"carrying_value_base":0.0,"avg_cost_base":0.0,"last_purchase_cost_base":0.0,"total_qty_on_hand":0.0}
         for it in items:
             iid = int(it["item_id"])
-            c = self.get_item_cost(iid)
+            c = self.get_item_cost(iid) if self.is_demo else cost_map.get(iid,zero)
             out.append({
                 "item_id": iid,
                 "item_code": it.get("item_code", ""),
@@ -648,6 +673,7 @@ class PurchasingService:
         stock_res = self.ops.save_transaction(
             {
                 "trans_type": "IN",
+                "_lot_receipts": data.get("lot_receipts"),
                 "trans_date": inv_date,
                 "to_store_id": store_id,
                 "notes": f"توريد آلي من فاتورة مشتريات ({sup['supplier_name']}) {sup_inv_no}".strip(),
@@ -771,7 +797,8 @@ class PurchasingService:
         }
 
     def list_purchase_invoices(
-        self, supplier_id: Optional[int] = None, status_filter: str = "", search: str = "", page: int = 1, page_size: int = 25
+        self, supplier_id: Optional[int] = None, status_filter: str = "", search: str = "", page: int = 1, page_size: int = 25,
+        allowed_branches=None, allowed_stores=None
     ) -> Dict[str, Any]:
         sups = {s["supplier_id"]: s for s in self.list_suppliers(include_inactive=True)}
         stores = {s["store_id"]: s for s in self.master.list_stores()}
@@ -780,7 +807,7 @@ class PurchasingService:
         q = search.strip().lower()
 
         if self.is_demo:
-            rows = list(self.store.purchase_invoices)  # type: ignore
+            rows = [r for r in self.store.purchase_invoices if invoice_allowed(allowed_branches,allowed_stores,r["branch_id"],r["store_id"])]  # type: ignore
             if supplier_id:
                 rows = [r for r in rows if int(r["supplier_id"]) == int(supplier_id)]
             if st_f:
@@ -801,7 +828,9 @@ class PurchasingService:
                   AND (? = N'' OR Status = ?)
                   AND (? = N'' OR LOWER(InvoiceNo) LIKE N'%' + ? + N'%' OR LOWER(SupplierInvoiceNo) LIKE N'%' + ? + N'%')
             """
-            params = (supplier_id, supplier_id, st_f, st_f, q, q, q)
+            predicate,scope_args=invoice_predicate(allowed_branches,allowed_stores)
+            where+=predicate
+            params = (supplier_id, supplier_id, st_f, st_f, q, q, q)+scope_args
             cur.execute(f"SELECT COUNT(*) FROM dbo.PurchaseInvoices {where};", params)
             total = int(cur.fetchone()[0])
             offset = (page - 1) * page_size
@@ -836,7 +865,7 @@ class PurchasingService:
                 items.append(self._enrich_invoice(raw, sups, stores, curs))
         return {"items": items, "total_count": total, "page": page, "page_size": page_size, "total_pages": max(1, (total + page_size - 1) // page_size)}
 
-    def get_purchase_invoice(self, invoice_id: int) -> Dict[str, Any]:
+    def get_purchase_invoice(self, invoice_id: int, allowed_branches=None, allowed_stores=None) -> Dict[str, Any]:
         sups = {s["supplier_id"]: s for s in self.list_suppliers(include_inactive=True)}
         stores = {s["store_id"]: s for s in self.master.list_stores()}
         curs = {c["currency_id"]: c for c in self.acct.list_currencies()}
@@ -847,7 +876,7 @@ class PurchasingService:
 
         if self.is_demo:
             inv = next((x for x in self.store.purchase_invoices if int(x["invoice_id"]) == int(invoice_id)), None)  # type: ignore
-            if not inv:
+            if not inv or not invoice_allowed(allowed_branches,allowed_stores,inv["branch_id"],inv["store_id"]):
                 raise KeyError("فاتورة المشتريات غير موجودة.")
             lines = [
                 {
@@ -874,15 +903,17 @@ class PurchasingService:
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
             cur = conn.cursor()
+            predicate,scope_args=invoice_predicate(allowed_branches,allowed_stores)
+            hint=" WITH (HOLDLOCK)" if allowed_branches is not None or allowed_stores is not None else ""
             cur.execute(
-                """
+                f"""
                 SELECT InvoiceId, InvoiceNo, SupplierInvoiceNo, CONVERT(NVARCHAR(10), InvoiceDate, 23),
                        CONVERT(NVARCHAR(10), DueDate, 23), SupplierId, BranchId, StoreId, CurrencyId, ExchangeRate,
                        PaymentType, CashBoxId, BankAccountId, SubtotalForeign, DiscountForeign, TaxForeign,
                        LandedCostBase, NetTotalForeign, NetTotalBase, PaidAmountBase, Status, StockTransId, JournalId, ReversalJournalId, Notes, VatMode, VatTreatment, VatRate, TaxableBase, VatAmountBase
-                FROM dbo.PurchaseInvoices WHERE InvoiceId = ?;
+                FROM dbo.PurchaseInvoices{hint} WHERE InvoiceId = ?{predicate};
                 """,
-                (int(invoice_id),),
+                (int(invoice_id),*scope_args),
             )
             r = cur.fetchone()
             if not r:
@@ -994,7 +1025,7 @@ class PurchasingService:
 
         # 1. Cancel linked Stock IN transaction FIRST (enforces strict anti-negative-stock guard!)
         if inv.get("stock_trans_id"):
-            self.ops.cancel_transaction(int(inv["stock_trans_id"]), f"إلغاء فاتورة مشتريات {inv['invoice_no']}: {clean_reason}", actor_id)
+            self.ops.cancel_transaction(int(inv["stock_trans_id"]), f"إلغاء فاتورة مشتريات {inv['invoice_no']}: {clean_reason}", actor_id, _lot_document_cancel=True)
 
         # 2. Reverse GL Journal
         rev = self.gl.reverse_journal(int(inv["journal_id"]), cdate, f"إلغاء فاتورة مشتريات {inv['invoice_no']}: {clean_reason}", actor_id)

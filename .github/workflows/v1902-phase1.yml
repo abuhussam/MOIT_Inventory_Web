@@ -1,8 +1,8 @@
 name: v19.0.2 verification (candidate)
 on:
   push:
-    branches: [fix/v19.0.2-hardening, fix/v19.1-financial-integrity, feature/v19.2-enterprise-ux-turbocore, feature/v19.2-phase2-workspace-lab, feature/v19.2-phase3-financial-entry-lab, feature/v19.2-phase4-design-performance-lab, feature/v19.2-phase5-certification-lab, feature/v19.3-financial-turbocore]
-    paths: ['app/**', 'sql/**', 'static/**', 'tests/**', 'requirements.txt', 'acceptance/**.py', 'acceptance/**.sh', 'acceptance/**.cjs', '.github/workflows/v1902-phase1.yml']
+    branches: [fix/v19.0.2-hardening, fix/v19.1-financial-integrity, feature/v19.2-enterprise-ux-turbocore, feature/v19.2-phase2-workspace-lab, feature/v19.2-phase3-financial-entry-lab, feature/v19.2-phase4-design-performance-lab, feature/v19.2-phase5-certification-lab, feature/v19.3-financial-turbocore, feature/v20.0-commercial-reliability, feature/v20-sovereign-financial-experience-turbocore]
+    paths: ['app/**', 'sql/**', 'static/**', 'tests/**', 'requirements.txt', 'acceptance/**.py', 'acceptance/**.sh', 'acceptance/**.cjs', 'docs/acceptance/v20.0-commercial-reliability/**', 'docs/acceptance/sovereign-financial-experience/**', '.github/workflows/v1902-phase1.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +12,7 @@ concurrency:
 jobs:
   regression:
     # Explicit focused SQL iterations are not final certification.
-    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[sql-lab-only]') }}
+    if: ${{ (github.ref == 'refs/heads/feature/v20.0-commercial-reliability' || github.ref == 'refs/heads/feature/v20-sovereign-financial-experience-turbocore') || github.event_name != 'push' || !contains(github.event.head_commit.message, '[sql-lab-only]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -36,6 +36,9 @@ jobs:
           node acceptance/v192_phase3_contract.cjs
           node acceptance/v192_phase4_contract.cjs
           node acceptance/v1902/phase3_sw_contract.cjs
+      - name: G4 source action inventory (not certification)
+        if: ${{ (github.ref == 'refs/heads/feature/v20.0-commercial-reliability' || github.ref == 'refs/heads/feature/v20-sovereign-financial-experience-turbocore') }}
+        run: python acceptance/g4_control_inventory.py
       - name: Regression
         run: |
           set -o pipefail
@@ -44,7 +47,9 @@ jobs:
         if: always()
         with:
           name: regression-evidence
-          path: regression.log
+          path: |
+            regression.log
+            g4-inventory-evidence/
           retention-days: 7
   sql2022:
     runs-on: ubuntu-24.04
@@ -56,10 +61,16 @@ jobs:
           python-version: '3.13'
       - name: Install Microsoft ODBC
         run: |
-          curl -fsSLo /tmp/packages-microsoft-prod.deb https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb
-          sudo dpkg -i /tmp/packages-microsoft-prod.deb
-          sudo apt-get update -qq
-          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc-dev
+          # Reuse a verified official preinstalled driver when available. Otherwise
+          # retry the official repository download only; never skip SQL on failure.
+          if ! odbcinst -q -d 2>/dev/null | grep -Fxq '[ODBC Driver 18 for SQL Server]'; then
+            curl --fail --silent --show-error --location --retry 4 --retry-all-errors --retry-max-time 90 --connect-timeout 15 --max-time 30 -o /tmp/packages-microsoft-prod.deb https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb
+            sudo dpkg -i /tmp/packages-microsoft-prod.deb
+            sudo apt-get -o Acquire::Retries=3 update -qq
+            sudo ACCEPT_EULA=Y apt-get -o Acquire::Retries=3 install -y msodbcsql18 unixodbc-dev
+          fi
+          odbcinst -q -d -n 'ODBC Driver 18 for SQL Server'
+          dpkg-query -W msodbcsql18
           python -m pip install -r requirements.txt httpx playwright==1.51.0
           python -m playwright install --with-deps chromium firefox
       - name: SQL Server 2022 compatibility 120 (actual Docker engine)
@@ -73,7 +84,7 @@ jobs:
             release-package/
           retention-days: 7
   browser:
-    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[sql-lab-only]') }}
+    if: ${{ (github.ref == 'refs/heads/feature/v20.0-commercial-reliability' || github.ref == 'refs/heads/feature/v20-sovereign-financial-experience-turbocore') || github.event_name != 'push' || !contains(github.event.head_commit.message, '[sql-lab-only]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -88,6 +99,8 @@ jobs:
           python -m playwright install --with-deps chromium firefox
       - name: v19.2 actual browser financial UX contracts
         run: python acceptance/v192_browser_contract.py
+      - name: Actual create-dialog keyboard and no-write acceptance
+        run: python acceptance/v20_dialog_acceptance.py
       - name: Reference view layout and screenshot evidence
         run: python acceptance/v192_visual_gate.py
       - name: Navigation and layout only (not full UI certification)
@@ -100,7 +113,7 @@ jobs:
           retention-days: 7
   invoice-dom:
     # Dedicated diagnostic: very large UI fixture; no SQL writes or production data.
-    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore') }}
+    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore' || (github.ref == 'refs/heads/feature/v20.0-commercial-reliability' || github.ref == 'refs/heads/feature/v20-sovereign-financial-experience-turbocore')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -122,7 +135,7 @@ jobs:
           path: invoice-catalog-evidence/
           retention-days: 7
   supply-chain:
-    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore') }}
+    if: ${{ github.ref == 'refs/heads/fix/v19.1-financial-integrity' || github.ref == 'refs/heads/feature/v19.2-enterprise-ux-turbocore' || github.ref == 'refs/heads/feature/v19.2-phase2-workspace-lab' || github.ref == 'refs/heads/feature/v19.2-phase3-financial-entry-lab' || github.ref == 'refs/heads/feature/v19.2-phase4-design-performance-lab' || (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore' || (github.ref == 'refs/heads/feature/v20.0-commercial-reliability' || github.ref == 'refs/heads/feature/v20-sovereign-financial-experience-turbocore')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -152,7 +165,7 @@ jobs:
           retention-days: 14
 
   release-evidence:
-    if: ${{ always() && (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore') }}
+    if: ${{ always() && (github.ref == 'refs/heads/feature/v19.2-phase5-certification-lab' || github.ref == 'refs/heads/feature/v19.3-financial-turbocore' || (github.ref == 'refs/heads/feature/v20.0-commercial-reliability' || github.ref == 'refs/heads/feature/v20-sovereign-financial-experience-turbocore')) }}
     needs: [regression, sql2022, browser, invoice-dom, supply-chain]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -161,7 +174,14 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.13'
+      - name: Download exact SQL-tested source package evidence
+        if: ${{ needs.sql2022.result == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sql2022-evidence
+          path: sql-tested-package
       - name: Candidate evidence and strict CI gate
+        if: always()
         env:
           MOIT_CI_RESULTS: ${{ toJSON(needs) }}
         run: python acceptance/v192_release_gate.py

@@ -58,7 +58,8 @@ class FinancialReportsService:
         self.is_demo = isinstance(store, DemoDataStore)
 
     def _fetch_posted_lines(
-        self, branch_id: Optional[int] = None, cost_center_id: Optional[int] = None
+        self, branch_id: Optional[int] = None, cost_center_id: Optional[int] = None,
+        date_from: Optional[str] = None, date_to: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         if self.is_demo:
             hmap = {
@@ -70,6 +71,8 @@ class FinancialReportsService:
             for ln in self.store.journal_lines:  # type: ignore
                 h = hmap.get(int(ln["journal_id"]))
                 if not h:
+                    continue
+                if (date_from is not None and h['journal_date'] < date_from) or (date_to is not None and h['journal_date'] > date_to):
                     continue
                 if branch_id and int(h["branch_id"]) != int(branch_id):
                     continue
@@ -94,9 +97,11 @@ class FinancialReportsService:
                 WHERE H.Status IN (N'POSTED', N'REVERSED')
                   AND (? IS NULL OR H.BranchId = ?)
                   AND (? IS NULL OR L.CostCenterId = ?)
+                  AND (? IS NULL OR H.JournalDate >= ?)
+                  AND (? IS NULL OR H.JournalDate <= ?)
                 GROUP BY H.JournalDate,L.AccountId;
                 """,
-                (branch_id, branch_id, cost_center_id, cost_center_id),
+                (branch_id, branch_id, cost_center_id, cost_center_id,date_from,date_from,date_to,date_to),
             )
             return [
                 {"journal_date": str(r[0]), "account_id": int(r[1]), "debit_base": decimal_value(r[2]), "credit_base": decimal_value(r[3])}
@@ -117,7 +122,7 @@ class FinancialReportsService:
         validate_date_range(df, dt_to)
 
         accts = [a for a in self.acct.list_accounts(include_inactive=True) if a["is_posting"]]
-        lines = self._fetch_posted_lines(branch_id, cost_center_id)
+        lines = self._fetch_posted_lines(branch_id, cost_center_id,None,dt_to)
 
         agg: Dict[int, Dict[str, Decimal]] = {
             int(a["account_id"]): {"op_dr": Decimal(0), "op_cr": Decimal(0), "per_dr": Decimal(0), "per_cr": Decimal(0)}
@@ -201,7 +206,7 @@ class FinancialReportsService:
         validate_date_range(df, dt_to)
 
         accts = {int(a["account_id"]): a for a in self.acct.list_accounts(include_inactive=True) if a["is_posting"]}
-        lines = self._fetch_posted_lines(branch_id, cost_center_id)
+        lines = self._fetch_posted_lines(branch_id, cost_center_id,df,dt_to)
         settings = self.gl.get_settings()
         cogs_id = int(settings.get("COGS") or 0)
 
@@ -254,7 +259,7 @@ class FinancialReportsService:
     def get_balance_sheet(self, as_of_date: str, branch_id: Optional[int] = None) -> Dict[str, Any]:
         as_of = validate_iso_date(as_of_date, "حتى تاريخ")
         accts = {int(a["account_id"]): a for a in self.acct.list_accounts(include_inactive=True) if a["is_posting"]}
-        lines = self._fetch_posted_lines(branch_id, None)
+        lines = self._fetch_posted_lines(branch_id, None,None,as_of)
 
         bal: Dict[int, Decimal] = {}
         unclosed_net_income = Decimal(0)
@@ -350,23 +355,28 @@ class FinancialReportsService:
                     oiid = int(r["original_invoice_id"])
                     ret_at[oiid] = ret_at.get(oiid, 0) + decimal_value(r.get("net_total_base", 0))
             for inv in (store.sales_invoices if sales else store.purchase_invoices):
-                if inv["payment_type"] != "CREDIT" or inv["invoice_date"] > cutoff:
+                if inv["payment_type"] not in (("CREDIT","MIXED") if sales else ("CREDIT",)) or inv["invoice_date"] > cutoff:
                     continue
                 reverse = journals.get(inv.get("reversal_journal_id"))
                 if inv["status"] != "POSTED" and (not reverse or reverse <= cutoff):
                     continue
                 iid = inv["invoice_id"]
                 p = parties[inv[party+"_id"]]
-                yield {**inv, **{party+"_code": p[party+"_code"], party+"_name":p[party+"_name"]},
+                initial=decimal_value(inv.get("initial_paid_base") or 0) if sales else decimal_value(0)
+                yield {**inv, "net_total_base":decimal_value(inv["net_total_base"])-initial,
+                       "paid_amount_base":decimal_value(inv["paid_amount_base"])-initial,
+                       **{party+"_code": p[party+"_code"], party+"_name":p[party+"_name"]},
                        "known_paid": paid_at.get(iid, 0) + ret_at.get(iid, 0), "allocated_now": paid_now.get(iid, 0)}
             return
         table, parties, prefix = ("SalesInvoices","Customers","Customer") if sales else ("PurchaseInvoices","Suppliers","Supplier")
         ret_table, note_type = ("SalesReturns", "CREDIT_NOTE") if sales else ("PurchaseReturns", "DEBIT_NOTE")
+        initial = "COALESCE(I.InitialPaidBase,0)" if sales else "0"
+        types = "N'CREDIT',N'MIXED'" if sales else "N'CREDIT'"
         with self.store._connect() as conn:
             cur = conn.cursor()
             cur.execute(f"""
                 SELECT I.{prefix}Id,P.{prefix}Code,P.{prefix}Name,I.DueDate,I.InvoiceDate,
-                       I.NetTotalBase,I.PaidAmountBase,ISNULL(A.PaidAt,0)+ISNULL(RT.RetAt,0),ISNULL(A.PaidNow,0)
+                       I.NetTotalBase-{initial},I.PaidAmountBase-{initial},ISNULL(A.PaidAt,0),ISNULL(A.PaidNow,0),ISNULL(RT.RetAt,0)
                 FROM dbo.{table} I JOIN dbo.{parties} P ON P.{prefix}Id=I.{prefix}Id
                 LEFT JOIN dbo.JournalHeaders R ON R.JournalId=I.ReversalJournalId
                 LEFT JOIN (
@@ -385,11 +395,15 @@ class FinancialReportsService:
                     FROM dbo.{ret_table} RT0
                     WHERE RT0.RefundType=? GROUP BY RT0.OriginalInvoiceId
                 ) RT ON I.InvoiceId=RT.OriginalInvoiceId
-                WHERE I.InvoiceDate<=? AND I.PaymentType=N'CREDIT' AND (I.Status=N'POSTED' OR R.JournalDate>?)
+                WHERE I.InvoiceDate<=? AND I.PaymentType IN ({types}) AND (I.Status=N'POSTED' OR R.JournalDate>?)
             """, (cutoff,cutoff,kind,cutoff,cutoff,note_type,cutoff,cutoff))
             for row in cur:
-                yield dict(zip((party+"_id",party+"_code",party+"_name","due_date","invoice_date",
-                                "net_total_base","paid_amount_base","known_paid","allocated_now"),row))
+                # Adding two SQL SUM(DECIMAL(18,4)) results would reduce scale
+                # from 4 to 3. Keep both aggregates separate until exact Python addition.
+                data = dict(zip((party+"_id",party+"_code",party+"_name","due_date","invoice_date",
+                                 "net_total_base","paid_amount_base","known_paid","allocated_now","returns_at"),row))
+                data["known_paid"] = decimal_value(data["known_paid"]) + decimal_value(data.pop("returns_at"))
+                yield data
 
     def get_aging_report(self, party_type: str = "CUSTOMERS", as_of_date: str = "") -> Dict[str, Any]:
         pt = (party_type or "CUSTOMERS").strip().upper()

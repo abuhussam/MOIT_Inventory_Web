@@ -24,9 +24,14 @@
         <div id="arcModalBody">${bodyHtml}</div>
       </div>`;
     backdrop.classList.add('open');
-    const close = () => backdrop.classList.remove('open');
-    document.getElementById('arcModalClose').addEventListener('click', close);
-    backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+    const modalBody=backdrop.firstElementChild;
+    let lifecycle;
+    const close = () => {if(backdrop.firstElementChild!==modalBody)return;backdrop.classList.remove('open');lifecycle?.cleanup();};
+    const closeBtn=document.getElementById('arcModalClose');
+    lifecycle=window.GlassModalPro?.attachLegacy?.(backdrop,{close,protectDirty:true,closeButton:closeBtn});
+    const requestClose=lifecycle?.requestClose||close;
+    closeBtn.addEventListener('click', requestClose);
+    backdrop.onclick = (e) => { if (e.target === backdrop) requestClose(); };
     return { close };
   }
 

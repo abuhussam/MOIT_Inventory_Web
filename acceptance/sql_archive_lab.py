@@ -114,6 +114,25 @@ def exercise(app, password):
         call(reader,"GET","/api/audit/export/excel",403)
         call(admin,"DELETE",f"/api/archive/documents/{secret['document_id']}")
         require(visible(admin)["total_count"]==2,"authorized secret deletion")
+        # The observed regression was an intermittent 42S02/208 after deletion.
+        # Exercise actual paged and unpaged paths repeatedly across both actors.
+        expected_ids={first["document_id"],second["document_id"]}
+        for client in (admin,reader):
+            baseline=call(client,"GET","/api/archive/documents",params={"search":marker}).json()
+            require({r["document_id"] for r in baseline["items"]}==expected_ids,
+                    "unpaged exact identity parity after deletion")
+        for _ in range(12):
+            for client in (admin,reader):
+                a=visible(client)
+                b=call(client,"GET","/api/archive/documents",params=dict(search=marker,page=99,page_size=1)).json()
+                require(a["total_count"]==b["total_count"]==2 and b["page"]==2,
+                        "stable authorized page count and clamping")
+                require({a["items"][0]["document_id"],b["items"][0]["document_id"]}==expected_ids,
+                        "stable authorized page identities after deletion")
+        empty=call(reader,"GET","/api/archive/documents",params=dict(search=marker+"-missing",page=99,page_size=1)).json()
+        require(empty["total_count"]==0 and empty["page"]==1 and empty["items"]==[],
+                "authorized empty page is not an internal failure")
+        print("PASS repeated archive page/ACL parity after soft delete",flush=True)
         if app.state.settings.mode=="sqlserver":
             with app.state.store._connect() as db:
                 cur=db.cursor()
@@ -169,7 +188,32 @@ def run(server):
         require(app.state.schema_ready,"archive SQL schema")
         with app.state.store._connect() as conn:
             verify_engine(conn,database=True)
-        exercise(app,password)
+        # Capture the actual exception hidden by the safe public HTTP 500.
+        # Diagnostics are restricted to this synthetic lab; do not print SQL,
+        # connection strings, parameters, documents, credentials or tokens.
+        import re
+        import traceback
+        from unittest.mock import patch
+        from app import routes_archive
+        original_map = routes_archive._map_archive_err
+        def diagnostic(exc):
+            result = original_map(exc)
+            if result.status_code == 500:
+                frames = [(Path(x.filename).name, x.name, x.lineno)
+                          for x in traceback.extract_tb(exc.__traceback__)]
+                state = str(exc.args[0]) if isinstance(exc, pyodbc.Error) and exc.args else ""
+                state = state if re.fullmatch(r"[0-9A-Z]{5}", state) else None
+                codes = re.findall(r"\((-?\d{1,10})\)", str(exc)) if isinstance(exc, pyodbc.Error) else []
+                # Name only a known schema object if the driver identifies it;
+                # never print the raw driver message.
+                names=("#ArchivePageFolders","dbo.ArchiveDocuments","dbo.ArchiveDocumentPermissions",
+                       "dbo.ArchiveFolders","dbo.ArchiveDocumentFiles","AllowedFolders")
+                objects=[name for name in names if name.casefold() in str(exc).casefold()]
+                print("ARCHIVE_LAB_INTERNAL_ERROR", dict(error_type=type(exc).__name__,
+                      sqlstate=state, native_codes=codes, known_objects=objects, frames=frames), flush=True)
+            return result
+        with patch.object(routes_archive, "_map_archive_err", diagnostic):
+            exercise(app,password)
 
 
 if __name__=="__main__":

@@ -31,10 +31,10 @@ async function verify(read) {
   await test('UX-0013 no fetch replacement (source)',()=>eq(fx.includes('window.fetch ='),false));
   await test('UX-0025 exact counter text',()=>{const code=excerpt(fx,'  function animateKpiValue(el)','  function scanPhase2');const animate=new Function('prefersReduced','setTimeout',code+';return animateKpiValue;')(false,()=>{});const el={textContent:'100.1234',dataset:{},classList:{add(){},remove(){}}};animate(el);eq(el.textContent,'100.1234');el.textContent='0';animate(el);eq(el.textContent,'0');});
   const sales=await read('static/js/sales.js');
-  const pos=excerpt(sales,'    function applyConfirmedInvoice(inv)','    function renderPos()');
+  const pos=excerpt(sales,'    function applyConfirmedInvoice(inv)','    const scanQueue =');
   async function posState(response) {
     let reqs=[],renders=0;
-    const f=new Function('apiFetch','window','toast','container','renderPos','function clearPending(){};let requestId="old";let cart=[1];let paying=false;let outcomeUnknown=true;let confirmedPosInvoiceId=null;'+pos+';return {reconcilePos,applyConfirmedInvoice,state:()=>({requestId,cart,paying,outcomeUnknown,confirmedPosInvoiceId})};');
+    const f=new Function('apiFetch','window','toast','container','renderPos','function clearPending(){};let requestId="old";let cart=[1];let paying=false;let outcomeUnknown=true;let confirmedPosInvoiceId=null;let scanCompleted=0,scanFailed=0,lastFailedCode="";'+pos+';return {reconcilePos,applyConfirmedInvoice,state:()=>({requestId,cart,paying,outcomeUnknown,confirmedPosInvoiceId})};');
     const x=f(async url=>{reqs.push(url);if(response instanceof Error)throw response;return response;},{newPostingId:()=> 'new'},()=>{},{querySelector:()=>true},()=>{renders++;});
     await x.reconcilePos();return {...x.state(),reqs,renders};
   }

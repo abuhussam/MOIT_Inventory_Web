@@ -3588,6 +3588,7 @@ tbody tr:hover {
 
 .erp-glass-modal {
   width: min(var(--erp-modal-w, 680px), calc(100vw - 20px));
+  max-width: min(var(--erp-modal-w, 680px), calc(100vw - 20px));
   max-height: 92vh;
   overflow-y: auto;
   background: var(--bg-elev);
@@ -5264,4 +5265,99 @@ table tbody tr:hover {
 #dashboardView .legend-row { flex-wrap: wrap; gap: 4px 8px; overflow-wrap: anywhere; }
 @media (min-width: 861px) and (max-width: 1120px) {
   #dashboardView .dash-grid-2 { grid-template-columns: minmax(0, 1fr); }
+}
+
+
+/* Sovereign executive KPI — scoped to existing ExecutiveKPIs screen.
+   Reuse current theme tokens; no global theme, navigation or motion reset. */
+.sovereign-kpi {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  direction: rtl;
+  color: var(--text);
+}
+.sovereign-kpi .sovereign-kpi-hero {
+  background: var(--bg-solid);
+  border-block-start: 3px solid var(--primary);
+  padding: clamp(12px, 2vw, 24px);
+}
+.sovereign-kpi-heading { margin-block-end: 12px; }
+.sovereign-kpi-heading h3 { font-size: clamp(20px, 2.4vw, 28px); line-height: 1.4; }
+.sovereign-kpi-eyebrow { display: block; color: var(--text-2); font-size: 12px; font-weight: 700; margin-block-end: 4px; }
+.sovereign-kpi .sovereign-kpi-filter {
+  display: grid;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  min-inline-size: 0;
+}
+.sovereign-kpi .sovereign-kpi-filter .input { inline-size: 124px; max-inline-size: 100%; }
+.sovereign-kpi .sovereign-kpi-filter .select { inline-size: 200px; max-inline-size: 100%; }
+.sovereign-kpi .toolbar { align-items: end; flex-wrap: wrap; }
+.sovereign-kpi .toolbar-group { align-items: end; min-inline-size: 0; }
+.sovereign-kpi .toolbar .btn { white-space: normal; overflow-wrap: anywhere; }
+.sovereign-kpi #kpiRefreshStatus { margin-block: 8px; color: var(--text-2); }
+.sovereign-kpi #kpiScope { padding: 12px; background: var(--surface-2); border-inline-start: 3px solid var(--primary); border-radius: var(--radius-sm); color: var(--text); }
+.sovereign-kpi-group-title { margin-block: 8px 12px; font-size: 16px; color: var(--text); }
+.sovereign-kpi .sovereign-kpi-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; }
+.sovereign-kpi .kpi-card { min-inline-size: 0; background: var(--bg-solid); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.sovereign-kpi .kpi-card .kpi-value { font-variant-numeric: tabular-nums; font-size: clamp(19px, 2.2vw, 30px); overflow-wrap: anywhere; line-height: 1.35; }
+.sovereign-kpi .kpi-card .kpi-sub { color: var(--text-2); line-height: 1.65; }
+.sovereign-kpi-chart { min-inline-size: 0; }
+.sovereign-kpi-chart svg { display: block; inline-size: 100%; block-size: auto; max-block-size: 260px; direction: ltr; }
+.sovereign-chart-note { margin-block: 8px; color: var(--text-2); }
+.sovereign-kpi-data { margin-block-start: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; }
+.sovereign-kpi-data summary { cursor: pointer; color: var(--text); font-weight: 600; padding-block: 6px; }
+.sovereign-kpi-data caption { text-align: start; color: var(--text-2); padding-block: 8px; }
+.sovereign-kpi .table-wrap { max-inline-size: 100%; overflow-x: auto; }
+.sovereign-kpi :is(button,input,select,summary):focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.sovereign-kpi button:disabled { cursor: not-allowed; }
+@media (max-width: 640px) {
+  .sovereign-kpi .toolbar-group, .sovereign-kpi .sovereign-kpi-filter { inline-size: 100%; }
+  .sovereign-kpi .sovereign-kpi-filter .input, .sovereign-kpi .sovereign-kpi-filter .select { inline-size: 100%; }
+  .sovereign-kpi .toolbar .btn { flex: 1 1 100%; }
+  .sovereign-kpi .section-head { flex-wrap: wrap; }
+  .sovereign-kpi .form-grid-2 { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sovereign-kpi :is(.btn,.kpi-card) { transition: none !important; animation: none !important; transform: none !important; }
+}
+
+/* Shared workspace layer. Existing screen-specific layout and colors remain authoritative. */
+.enterprise-workspace { min-inline-size:0; max-inline-size:100%; }
+.enterprise-workspace .enterprise-load-status { color:var(--text-2); padding:12px; border-inline-start:3px solid var(--primary); background:var(--surface-2); border-radius:var(--radius-sm); }
+.enterprise-workspace .toolbar, .enterprise-workspace .toolbar-group { flex-wrap:wrap; min-inline-size:0; }
+.enterprise-workspace .erp-subtabs { max-inline-size:100%; flex-wrap:wrap; }
+.enterprise-workspace .table-wrap { max-inline-size:100%; overflow-x:auto; }
+.enterprise-workspace :is(button,input,select,textarea,a,summary):focus-visible,
+.modal-backdrop :is(button,input,select,textarea,a):focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+.enterprise-workspace .kpi-drill { align-self:flex-start; margin-block-start:8px; }
+.enterprise-workspace .financial-scope { color:var(--text-2); padding:10px; border-inline-start:3px solid var(--primary); background:var(--surface-2); margin-block-end:12px; }
+@media (max-width:600px) {
+  .enterprise-workspace .toolbar-group { max-inline-size:100%; }
+  .enterprise-workspace .toolbar-group :is(input,select,button) { max-inline-size:100%; }
+  .enterprise-workspace .erp-subtabs .erp-subtab { white-space:normal; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .enterprise-workspace :is(.btn,.kpi-card,.erp-subtab), .modal-backdrop .modal-box { transition:none!important; animation:none!important; }
+}
+
+/* G4/E1: native keyboard tab buttons, compact mobile strips and less compositing.
+   Preserve the five existing theme palettes; disable only costly blur/tilt on small screens. */
+.ws-tab-title { border:0;background:transparent;color:inherit;font:inherit;padding:2px;cursor:pointer; }
+.ws-tab-title:focus-visible,.ws-tab-pin:focus-visible,.ws-tab-close:focus-visible { outline:2px solid var(--primary);outline-offset:2px;border-radius:4px; }
+@media (max-width: 860px) {
+  :is(#masterView,#dashboardView,.sovereign-kpi) :is(.panel,.section-card,.kpi-card) {backdrop-filter:none!important;-webkit-backdrop-filter:none!important;will-change:auto!important;transform-style:flat!important;}
+  :is(#masterView,#dashboardView,.sovereign-kpi) .kpi-card { transform:none!important; }
+  .sov-top-banner .sov-top-row {gap:8px;min-width:0;}
+  .sov-top-banner .sov-brand-title {font-size:15px;}
+  .sov-top-banner .sov-brand-sub {font-size:11px;}
+  .sov-top-banner .sov-pills-row {display:flex;flex-wrap:nowrap;overflow-x:auto;width:100%;min-width:0;padding:2px 2px 6px;scrollbar-width:thin;}
+  .sov-top-banner .sov-pills-row > * {flex:0 0 auto;white-space:nowrap;}
+  #workspaceTabsBar {display:flex;flex-direction:column;align-items:stretch;gap:5px;overflow:visible!important;}
+  #workspaceTabsBar .ws-tabs-list {flex-wrap:nowrap;overflow-x:auto;min-width:0;max-width:100%;padding:3px 2px 5px;scrollbar-width:thin;}
+  #workspaceTabsBar .ws-tab {flex:0 0 auto;white-space:nowrap;}
+  #workspaceTabsBar .ws-tabs-right {justify-content:flex-end;flex-wrap:nowrap;min-width:0;}
+  #workspaceTabsBar .ws-util-btn {white-space:nowrap;min-block-size:34px;}
 }

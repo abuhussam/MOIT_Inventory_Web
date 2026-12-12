@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from datetime import date
 from typing import Any, Callable, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -11,10 +12,12 @@ from pydantic import BaseModel, Field, field_validator
 from .amounts import stock_quantity, exact_stock_input
 
 from .ops_store import OperationsService
+from .inventory_lot_live import annual_lot_template
 from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission, has_permission
 from .security import build_content_disposition
-from .posting_transaction import PostingConflict, committed_request
+from .posting_transaction import PostingConflict, committed_request, transaction
+from .record_scope import require_transfer_payload
 
 
 class TransactionLineIn(BaseModel):
@@ -88,11 +91,21 @@ class ScanIncrementPayload(BaseModel):
         return None if value is None else exact_stock_input(value)
 
 
+class AnnualLotCountRow(BaseModel):
+    item_id: int = Field(gt=0)
+    batch_code: Optional[str] = Field(default=None,max_length=100)
+    expiry_date: Optional[date] = None
+    quantity: str = Field(max_length=20)
+
 class TransitionSessionPayload(BaseModel):
     notes: str = ""
+    lot_counts: Optional[List[AnnualLotCountRow]] = Field(default=None,max_length=1000)
+    lot_evidence: Optional[str] = Field(default=None,max_length=200)
 
 
 def _map_err(exc: Exception) -> HTTPException:
+    if isinstance(exc, HTTPException):
+        return exc
     if isinstance(exc, PostingConflict):
         return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, KeyError):
@@ -128,10 +141,11 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
         session=Depends(get_current_session),
     ):
         enforce_permission(session.permissions, "Transactions", "view")
-        if page is not None:
+        scope=getattr(session,'scoped_store_ids',None)
+        if page is not None or scope is not None:
             return ops_svc.list_transactions_paged(
                 trans_type=trans_type, store_id=store_id, search=search,
-                include_cancelled=include_cancelled, oil_only=oil_only, cancelled_only=cancelled_only, page=page, page_size=page_size,
+                include_cancelled=include_cancelled, oil_only=oil_only, cancelled_only=cancelled_only, page=page or 1, page_size=page_size, allowed_stores=scope,
             )
         rows = ops_svc.list_transactions(trans_type=trans_type, store_id=store_id, search=search, include_cancelled=include_cancelled)
         return {"items": rows, "total_count": len(rows), "page": 1, "page_size": len(rows) or page_size, "total_pages": 1}
@@ -140,7 +154,7 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
     def api_get_transaction(trans_id: int, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "Transactions", "view")
         try:
-            return {"item": ops_svc.get_transaction_detail(trans_id)}
+            return {"item": ops_svc.get_transaction_detail(trans_id,allowed_stores=getattr(session,'scoped_store_ids',None))}
         except Exception as exc:
             raise _map_err(exc)
 
@@ -150,7 +164,20 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
         if not ops_svc.is_demo and not body.request_id:
             raise HTTPException(status_code=400, detail="معرف طلب الحركة مطلوب. حدّث التطبيق.")
         try:
-            item = ops_svc.save_transaction(body.dict(), session.user_id)
+            payload=body.dict()
+            scope=getattr(session,"scoped_store_ids",None)
+            if scope is None:
+                item=ops_svc.save_transaction(payload,session.user_id)
+            else:
+                require_transfer_payload(scope,payload)
+                if not body.request_id:
+                    raise HTTPException(status_code=400,detail="معرف طلب الحركة مطلوب.")
+                # Same serializable unit as posting and request replay. Recheck
+                # current record before returning any cached success.
+                with transaction(ops_svc.store):
+                    item=ops_svc.save_transaction(payload,session.user_id)
+                    current=ops_svc.get_transaction_detail(item["trans_id"],allowed_stores=scope)
+                    require_transfer_payload(scope,current)
             return {"ok": True, "item": item}
         except Exception as exc:
             raise _map_err(exc)
@@ -172,8 +199,18 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
             raise HTTPException(status_code=400, detail="نوع العملية غير صالح.")
         enforce_permission(session.permissions, "Transactions", "add" if operation == "create" else "edit")
         try:
-            result = committed_request(ops_svc.store, "save_transaction" if operation == "create" else "update_transaction",
-                                       session.user_id, request_id)
+            scope=getattr(session,"scoped_store_ids",None)
+            if scope is None:
+                result = committed_request(ops_svc.store, "save_transaction" if operation == "create" else "update_transaction",
+                                           session.user_id, request_id)
+            else:
+                # Re-authorize recovered results under the current grant in the
+                # same transaction; never expose a stale cached document ID.
+                with transaction(ops_svc.store):
+                    result=committed_request(ops_svc.store,"save_transaction",session.user_id,request_id)
+                    if result is not None:
+                        current=ops_svc.get_transaction_detail(result["trans_id"],allowed_stores=scope)
+                        require_transfer_payload(scope,current)
             return {"status": "COMMITTED", "trans_id": result["trans_id"]} if result is not None else {"status": "NOT_FOUND"}
         except Exception as exc:
             raise _map_err(exc)
@@ -216,7 +253,7 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
     def api_stream_attachment(attachment_id: int, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "Transactions", "view")
         try:
-            fname, mime, raw = ops_svc.get_attachment_content(attachment_id)
+            fname, mime, raw = ops_svc.get_attachment_content(attachment_id,allowed_stores=getattr(session,'scoped_store_ids',None))
             etag = hashlib.sha256(raw).hexdigest()[:16]
             return Response(
                 content=raw,
@@ -257,6 +294,14 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
         except Exception as exc:
             raise _map_err(exc)
 
+    @router.get("/annual-inventory/{inventory_id}/lot-template")
+    def api_annual_lot_template(inventory_id:int,session=Depends(get_current_session)):
+        enforce_permission(session.permissions,"AnnualInventory","view")
+        enforce_permission(session.permissions,"AnnualInventory","edit")
+        if ops_svc.is_demo:return {"items":[],"rows":[],"posting":False}
+        try:return annual_lot_template(ops_svc.store,inventory_id)
+        except Exception as exc:raise _map_err(exc)
+
     @router.put("/annual-inventory/lines/{line_id}")
     def api_save_annual_line(line_id: int, body: SaveAnnualLinePayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "AnnualInventory", "edit")
@@ -271,7 +316,10 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
         req_perm = "delete" if action == "cancel" else "edit"
         enforce_permission(session.permissions, "AnnualInventory", req_perm)
         try:
-            return {"ok": True, "item": ops_svc.transition_annual_session(inventory_id, action, body.notes, session.user_id)}
+            extra={}
+            if body.lot_counts is not None:
+                extra={"lot_counts":[r.model_dump() for r in body.lot_counts],"lot_evidence":body.lot_evidence}
+            return {"ok": True, "item": ops_svc.transition_annual_session(inventory_id, action, body.notes, session.user_id,**extra)}
         except Exception as exc:
             raise _map_err(exc)
 

@@ -195,6 +195,7 @@ class SqlServerDataStore(DataStore):
             cur = conn.cursor()
             cur.execute(sql, (int(user_id),))
             row = cur.fetchone()
+            finish_sql_cursor(cur)
             if not row:
                 return None
             _res = {
@@ -248,6 +249,7 @@ class SqlServerDataStore(DataStore):
                     "can_delete": bool(row[4]),
                     "can_print": bool(row[5]),
                 }
+            finish_sql_cursor(cur)
         return dict(perms)
 
     def write_audit_log(

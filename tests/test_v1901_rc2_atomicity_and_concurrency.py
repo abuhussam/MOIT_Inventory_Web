@@ -45,7 +45,7 @@ class _FakeSqlEngine:
             "SalesReturns": {
                 1: {
                     "ReturnId": 1, "ReturnNo": "SR-2026-000001", "ReturnDate": "2026-06-02",
-                    "StoreId": 1, "JournalId": 10, "Status": "POSTED",
+                    "StoreId": 1, "JournalId": 10, "Status": "POSTED", "StockTransId": 101,
                     "ReversalDate": None, "ReversalJournalId": None, "ReversalStockTransId": None,
                 }
             },
@@ -55,7 +55,7 @@ class _FakeSqlEngine:
             "PurchaseReturns": {
                 1: {
                     "ReturnId": 1, "ReturnNo": "PR-2026-000001", "ReturnDate": "2026-06-02",
-                    "StoreId": 1, "JournalId": 20, "Status": "POSTED",
+                    "StoreId": 1, "JournalId": 20, "Status": "POSTED", "StockTransId": 102,
                     "ReversalDate": None, "ReversalJournalId": None, "ReversalStockTransId": None,
                 }
             },
@@ -113,7 +113,7 @@ class _FakePyodbcCursor:
             return
         if "FROM dbo.SalesReturns" in s and "SELECT ReturnNo," in s:
             r = st["SalesReturns"].get(int(params[0]))
-            self._rows = [(r["ReturnNo"], r["ReturnDate"], r["StoreId"], r["JournalId"], r["Status"])] if r else []
+            self._rows = [(r["ReturnNo"], r["ReturnDate"], r["StoreId"], r["JournalId"], r["Status"], r["StockTransId"])] if r else []
             return
         if "FROM dbo.SalesReturns" in s and "SELECT ReturnId, ReturnNo, Status" in s:
             r = st["SalesReturns"].get(int(params[0]))
@@ -140,7 +140,7 @@ class _FakePyodbcCursor:
             return
         if "FROM dbo.PurchaseReturns" in s and "SELECT ReturnNo," in s:
             r = st["PurchaseReturns"].get(int(params[0]))
-            self._rows = [(r["ReturnNo"], r["ReturnDate"], r["StoreId"], r["JournalId"], r["Status"])] if r else []
+            self._rows = [(r["ReturnNo"], r["ReturnDate"], r["StoreId"], r["JournalId"], r["Status"], r["StockTransId"])] if r else []
             return
         if "FROM dbo.PurchaseReturns" in s and "SELECT ReturnId, ReturnNo, Status" in s:
             r = st["PurchaseReturns"].get(int(params[0]))

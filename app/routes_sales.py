@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Callable, List, Optional
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
@@ -10,6 +11,9 @@ from .amounts import legacy_input_number
 
 from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission
+from .pos_barcodes import lookup_unit_barcode
+from .inventory_lot_live import pos_plan
+from .pos_workspace import register_workspace, enabled as pos_workspace_enabled
 from .posting_transaction import PostingConflict, committed_request
 from .policies_store import PolicyDisabledError
 from .sales_store import SalesService
@@ -22,7 +26,7 @@ class CustomerPayload(BaseModel):
     email: str = ""
     address: str = ""
     tax_no: str = ""
-    credit_limit_base: float = 0.0
+    credit_limit_base: Decimal = Decimal("0")
     account_id: Optional[int] = None
     customer_group_id: Optional[int] = None
     is_active: bool = True
@@ -59,6 +63,12 @@ class SalesLinePayload(BaseModel):
     is_vat_recoverable: Optional[bool] = None
 
 
+class MixedTenderPayload(BaseModel):
+    method: str = Field(max_length=8)
+    target_id: int = Field(gt=0)
+    amount: str = Field(max_length=40)
+
+
 class SalesInvoicePayload(BaseModel):
     @field_validator("exchange_rate", "discount_foreign", "tax_foreign", "vat_rate", mode="before")
     @classmethod
@@ -84,8 +94,15 @@ class SalesInvoicePayload(BaseModel):
     vat_rate: Optional[float] = None
     notes: str = ""
     is_pos: bool = False
+    payments: Optional[List[MixedTenderPayload]] = Field(default=None,max_length=20)
+    cash_received: Optional[str] = Field(default=None,max_length=40)
+    lot_confirmation: Optional[str] = Field(default=None,pattern=r'^[0-9a-f]{64}$')
     lines: List[SalesLinePayload]
 
+
+class PosLotPlanBody(BaseModel):
+    store_id: int = Field(gt=0)
+    lines: List[SalesLinePayload] = Field(min_length=1,max_length=100)
 
 class SalesCancelPayload(BaseModel):
     cancel_date: str
@@ -151,11 +168,23 @@ def build_sales_router(
         except Exception as exc:
             raise _map_err(exc)
 
+    @router.get("/pos-search")
+    def search_pos_items(search: str = Query(default="",max_length=100), contains: bool = False,
+                         limit:int=Query(default=40,ge=1,le=40),session=Depends(get_current_session)):
+        enforce_permission(session.permissions,"QuickPOS","view")
+        enforce_permission(session.permissions,"Items","view")
+        from .pos_search import search as find
+        try:
+            return {"items":find(sales_svc.store,search,limit,contains=contains),"limit":limit,
+                    "mode":"CONTAINS" if contains else "PREFIX"}
+        except Exception as exc:
+            raise _map_err(exc)
+
     @router.get("/pos-item/{code}")
     def lookup_pos_item(code: str, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "SalesInvoices", "view")
         try:
-            return {"item": sales_svc.ops.get_item_by_code(code)}
+            return {"item": lookup_unit_barcode(sales_svc.store,code) or sales_svc.ops.get_item_by_code(code)}
         except Exception as exc:
             raise _map_err(exc)
 
@@ -193,7 +222,8 @@ def build_sales_router(
         session=Depends(get_current_session),
     ):
         enforce_permission(session.permissions, "SalesInvoices", "view")
-        return sales_svc.list_sales_invoices(customer_id, status_filter, search, page, page_size)
+        return sales_svc.list_sales_invoices(customer_id, status_filter, search, page, page_size,
+            allowed_branches=getattr(session,"scoped_branch_ids",None),allowed_stores=getattr(session,"scoped_store_ids",None))
 
     @router.get("/invoices/request-status/{request_id}")
     def api_sales_request_status(request_id: str, session=Depends(get_current_session)):
@@ -208,17 +238,26 @@ def build_sales_router(
     def api_get_sales_invoice(invoice_id: int, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "SalesInvoices", "view")
         try:
-            return sales_svc.get_sales_invoice(invoice_id)
+            return sales_svc.get_sales_invoice(invoice_id,allowed_branches=getattr(session,"scoped_branch_ids",None),allowed_stores=getattr(session,"scoped_store_ids",None))
         except Exception as exc:
             raise _map_err(exc)
+
+    @router.post("/pos/lot-plan")
+    def plan_pos_lots(body:PosLotPlanBody,session=Depends(get_current_session)):
+        enforce_permission(session.permissions,"QuickPOS","add")
+        enforce_permission(session.permissions,"SalesInvoices","add")
+        try:return pos_plan(sales_svc,body.store_id,[r.model_dump() for r in body.lines])
+        except Exception as exc:raise _map_err(exc)
 
     @router.post("/invoices")
     def api_create_sales_invoice(body: SalesInvoicePayload, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "SalesInvoices", "add")
+        if body.is_pos and pos_workspace_enabled():
+            raise HTTPException(status_code=409,detail="استخدم مسار البيع المرتبط بالوردية المفتوحة.")
         if not sales_svc.is_demo and not body.request_id:
             raise HTTPException(status_code=400, detail="معرف طلب الترحيل مطلوب. حدّث التطبيق.")
         try:
-            return {"ok": True, "invoice": sales_svc.create_sales_invoice(body.dict(), session.user_id)}
+            return {"ok": True, "invoice": sales_svc.create_sales_invoice(body.model_dump(exclude=({"payments","cash_received"} if body.payments is None and body.cash_received is None else set()) | ({"lot_confirmation"} if body.lot_confirmation is None else set())), session.user_id)}
         except Exception as exc:
             raise _map_err(exc)
 
@@ -230,4 +269,5 @@ def build_sales_router(
         except Exception as exc:
             raise _map_err(exc)
 
+    register_workspace(router,sales_svc,get_current_session,SalesInvoicePayload,_map_err)
     return router

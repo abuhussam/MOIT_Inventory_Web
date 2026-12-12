@@ -1,4 +1,6 @@
 """Navigation/layout gate for an isolated local Demo server, not a CRUD certification."""
+import csv
+import hashlib
 import json
 import os
 import re
@@ -14,6 +16,9 @@ BASE = 'http://127.0.0.1:8090'
 OUT = Path(os.environ.get('MOIT_BROWSER_EVIDENCE', 'browser-evidence'))
 OUT.mkdir(parents=True, exist_ok=True)
 rows = []
+source_sha = os.environ.get('GITHUB_SHA') or subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+shots = OUT/'all-screens'
+shots.mkdir(exist_ok=True)
 expected_cases = 0
 setup_checks = []
 failed_screenshots = 0
@@ -82,9 +87,23 @@ with (OUT/'server.log').open('w', encoding='utf-8') as log:
                                     expect(button).to_have_class(re.compile(r'\bactive\b'))
                                     expect(page.locator('#viewTitle')).to_have_text(expected_title)
                                     page.wait_for_load_state('networkidle', timeout=10000)
-                                    row.update(page.evaluate("""()=>({title:document.querySelector('#viewTitle').innerText,overflow:Math.max(0,document.documentElement.scrollWidth-innerWidth),themeActual:document.documentElement.dataset.theme,placeholder:!!document.querySelector('#moduleStageView').getClientRects().length,controls:[...document.querySelectorAll('main button,main input,main select')].filter(e=>e.getClientRects().length).map(e=>({id:e.id,text:e.innerText||e.getAttribute('aria-label')||'',disabled:e.disabled}))})"""))
+                                    # Network idle alone did not prove the renderer had finished:
+                                    # prior evidence had 12/20 ExecutiveKPIs cases with no controls.
+                                    if screen!='Dashboard':
+                                        expect(page.locator('#masterView')).to_be_visible()
+                                        expect(page.locator('#masterView')).not_to_have_attribute('aria-busy','true',timeout=15000)
+                                        expect(page.locator('#masterView')).not_to_be_empty(timeout=15000)
+                                    if screen=='ExecutiveKPIs':
+                                        expect(page.locator('#kpiRunBtn')).to_be_visible(timeout=15000)
+                                        expect(page.locator('#kpiRefreshStatus')).to_contain_text('آخر جلب ناجح',timeout=15000)
+                                    row.update(page.evaluate("""()=>({title:document.querySelector('#viewTitle').innerText,overflow:Math.max(0,document.documentElement.scrollWidth-innerWidth),themeActual:document.documentElement.dataset.theme,placeholder:!!document.querySelector('#moduleStageView').getClientRects().length,controls:[...document.querySelectorAll('main button,main input,main select,main textarea,main a[href],main [role=button],main [role=tab]')].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility==='visible'&&!e.closest('[inert],[aria-hidden=true]')).map(e=>({id:e.id,name:e.getAttribute('name')||'',tag:e.tagName,role:e.getAttribute('role')||'',text:(e.getAttribute('aria-label')||Array.from(e.labels||[]).map(l=>l.innerText).join(' ')||e.innerText||e.getAttribute('title')||e.getAttribute('placeholder')||'').trim().slice(0,180),disabled:!!e.disabled||e.getAttribute('aria-disabled')==='true',tabIndex:e.tabIndex}))})"""))
                                     row.update(errors=errors[e:],api_errors=api_errors[a:])
                                     row['status'] = 'FAIL' if row['overflow'] or row['placeholder'] or row['errors'] or row['api_errors'] or row['themeActual'] != theme else 'PASS'
+                                    if row['status']=='PASS' and theme in ('light',next(t for t in themes if t!='light')):
+                                        path = shots/f'{engine}-{width}-{theme}-{screen}.png'
+                                        page.screenshot(path=str(path),animations='disabled')
+                                        row['screenshot'] = str(path.relative_to(OUT))
+                                        row['screenshot_sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
                                 except Exception as exc:
                                     row.update(status='FAIL',error=str(exc))
                                 rows.append(row)
@@ -99,7 +118,14 @@ with (OUT/'server.log').open('w', encoding='utf-8') as log:
         try: server.wait(timeout=10)
         except subprocess.TimeoutExpired: server.kill()
         (OUT/'navigation.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2),encoding='utf-8')
-        (OUT/'summary.json').write_text(json.dumps({'setup_checks':setup_checks,'expected':expected_cases,'executed':len(rows),'pass':sum(r['status']=='PASS' for r in rows),'fail':sum(r['status']=='FAIL' for r in rows)},ensure_ascii=False,indent=2),encoding='utf-8')
+        with (OUT/'ALL_SCREENS_CONTROL_MATRIX.csv').open('w',encoding='utf-8-sig',newline='') as stream:
+            columns=['source_sha','engine','width','height','theme','screen','id','name','tag','role','text','disabled','tabIndex','verification']
+            writer=csv.DictWriter(stream,fieldnames=columns)
+            writer.writeheader()
+            for row in rows:
+                for control in row.get('controls',[]):
+                    writer.writerow({**{k:row[k] for k in ('engine','width','height','theme','screen')},**control,'source_sha':source_sha,'verification':'VISIBLE_UNEXERCISED'})
+        (OUT/'summary.json').write_text(json.dumps({'source_sha':source_sha,'successful_screenshots':sum(bool(r.get('screenshot')) for r in rows),'setup_checks':setup_checks,'expected':expected_cases,'executed':len(rows),'pass':sum(r['status']=='PASS' for r in rows),'fail':sum(r['status']=='FAIL' for r in rows)},ensure_ascii=False,indent=2),encoding='utf-8')
 if len(setup_checks)!=4 or not rows or len(rows)!=expected_cases or any(r['status']!='PASS' for r in rows):
     raise SystemExit(1)
 print('Navigation/layout checks:',len(rows),'PASS; CRUD and internal controls require separate scenarios.')

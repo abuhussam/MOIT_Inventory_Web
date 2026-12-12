@@ -46,7 +46,16 @@ class WorkspaceProPhase1Tests(unittest.TestCase):
 
         ops_js = (base / "static/js/ops.js").read_text(encoding="utf-8")
         self.assertIn("tx-quick-tabs", ops_js)
-        self.assertIn("__moitQuickNewTxType", ops_js)
+        # Replace the retired mutable global with the scoped navigation/event contract.
+        workspace_js = (base / "static/js/workspace-pro.js").read_text(encoding="utf-8")
+        for source in (ops_js, app_js, workspace_js):
+            self.assertNotIn("__moitQuickNewTxType", source)
+        self.assertIn("quickNewTxType", app_js)
+        self.assertIn("ctx.record?.quickNewTxType", ops_js)
+        self.assertIn("moit:new-transaction", ops_js)
+        self.assertIn("moit:new-transaction", workspace_js)
+        self.assertIn("canCreateMovement", workspace_js)
+        self.assertIn("item.can_add===true", ops_js)
 
 
 if __name__ == "__main__":

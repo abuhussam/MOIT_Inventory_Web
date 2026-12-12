@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "branch": "feature/v20.0-commercial-reliability",
+  "pr": 4,
+  "main_reference": "6a4a1b3189987664c64091972b532a63bf708958",
+  "checkpoint_code_sha": "286b9921eacb0499b1a31fd00d4deb79a2e0a48d",
+  "head_resolution": "This file is a documentation-only checkpoint; resolve current HEAD and exact-SHA CI at resumption. Do not treat checkpoint_code_sha as the SHA of the commit containing this file.",
+  "last_observed_regression": {
+    "source_sha": "3fec737d1dd03cb8fdad9380e717e14bfef08ad4",
+    "run_id": 48887691457,
+    "job_id": 150345743019,
+    "executed": 448,
+    "passed": 447,
+    "errors": 0,
+    "failures": 0,
+    "skipped": 1,
+    "scope": "previous SHA; full CI failed archive 500"
+  },
+  "changes": [
+    {
+      "sha": "f19a2e9ab8b8d3bbf29c20dd7abb64c2dfcac7a9",
+      "scope": "G4",
+      "status": "TESTED_PRIOR_SHA",
+      "description": "ODBC cursor fixture drain/close and borrowed transaction; both tests passed on this SHA"
+    },
+    {
+      "sha": "77b8f9147bd17df8dac22ddeed4377f7f6823731",
+      "scope": "G3",
+      "status": "CI_PENDING",
+      "description": "SQL040 populated backup/restore, ledger mutation, table digests, CHECKDB, history and replay"
+    },
+    {
+      "sha": "aea55c40330ffc42ff654c2cc8d79139d142e4c0",
+      "scope": "G5",
+      "status": "NOT_RUN_WINDOWS",
+      "description": "All functional SQL labs run from verified extracted ZIP; exact file set verified before execution"
+    },
+    {
+      "sha": "588c5032dd2e6eec951322257ea2ac3fd97e321d",
+      "scope": "G6",
+      "status": "CI_PENDING",
+      "description": "Fail-closed CI dependency evidence, exact SHA, all G0-G6 blockers explicit; no auto approval"
+    },
+    {
+      "sha": "826987f1f736a0127f9d5e0d9196dbb5b8aa77c1",
+      "scope": "G4/E7",
+      "status": "REPRODUCED",
+      "description": "Sanitized lab exception diagnostics"
+    },
+    {
+      "sha": "a2ca468f4177615dd30fc43ab91f295ef76ae856",
+      "scope": "G4/E7",
+      "status": "REPRODUCED",
+      "description": "Early independent archive run; 42S02/208 at archive_store.py count query in run 48889801126 job 150353058976"
+    },
+    {
+      "sha": "4836c0581ebbb4659eb00909d3ac35f15db224ac",
+      "scope": "G4/E7",
+      "status": "CI_PENDING",
+      "description": "Eliminate session temporary table dependency; SQL2014-compatible XML bound parameter and CTE retain ACL and server-side paging"
+    },
+    {
+      "sha": "286b9921eacb0499b1a31fd00d4deb79a2e0a48d",
+      "scope": "G4/E7",
+      "status": "CI_PENDING",
+      "description": "Repeated authorized page identity and count parity, clamped/empty results after soft delete, safe diagnostics"
+    }
+  ],
+  "gates": [
+    {
+      "id": "G0",
+      "status": "BLOCKED",
+      "remaining": "Current candidate evidence and source/installation scope"
+    },
+    {
+      "id": "G1",
+      "status": "BLOCKED",
+      "remaining": "Historical AR/AP/asset/GL reconciliation and recovery evidence"
+    },
+    {
+      "id": "G2",
+      "status": "BLOCKED",
+      "remaining": "POS full journeys, hardware, user scope and performance"
+    },
+    {
+      "id": "G3",
+      "status": "BLOCKED",
+      "remaining": "Verify new SQL040 restore, actual UI history, SQL039/FEFO and native SQL2014"
+    },
+    {
+      "id": "G4",
+      "status": "BLOCKED",
+      "remaining": "100% runtime critical control matrix, branch/store record ACL, UI keyboard/zoom, PWA/security acceptance"
+    },
+    {
+      "id": "G5",
+      "status": "BLOCKED",
+      "remaining": "Complete installer, Windows fresh/upgrade/rollback, native SQL2014 and performance"
+    },
+    {
+      "id": "G6",
+      "status": "BLOCKED",
+      "remaining": "All C01-C16, large load, 24h soak, 7-14 day pilot, historical data and owner/accounting acceptance"
+    }
+  ],
+  "next_actions": [
+    "Review CI 48890202580 and exact current HEAD; archive fix must pass both isolated runs before acceptance.",
+    "Verify SQL040 populated restore; earlier SQL pipeline stopped before it.",
+    "New Sovereign E0-E9 branch must descend from latest verified PR #4 head, retain all previous G gates, and not merge main.",
+    "Complete G4 runtime critical controls and G5/G6 acceptance; native Windows SQL2014/physical devices remain open."
+  ],
+  "candidate_zip": null,
+  "package_sha256": null,
+  "verdict": "IMPLEMENTED_WITH_BLOCKERS",
+  "main_merge_authorized": false,
+  "production_deployment_authorized": false,
+  "goldmaster_approved": false
+}

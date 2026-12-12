@@ -1,0 +1,5 @@
+# E0 — نقطة الانطلاق الفعلية
+- PR #4 head: 512ccec4ec14bd7408acd4c436153c32473f3aea; PR #5 cumulative branch feature/v20-sovereign-financial-experience-turbocore; main=6a4a1b3189987664c64091972b532a63bf708958 unchanged.
+- Latest code checkpoint: 8319e0fcabe24ecfe76ecf2cdad8263fc21cbc1f, tree a8baaa5e6f9792ff7562548d976c383ec840a85c. Recursive Git tree untruncated: 406 tracked blobs before this documentation commit. 40 numbered SQL files; all blob SHA unchanged from PR #4 checkpoint. Sole workflow .github/workflows/v1902-phase1.yml uses isolated tests and contents read; no deploy step in reviewed workflow.
+- No direct clone: DNS fails in this execution environment. GitHub tree/files inspected through connector. Full runtime matrix, prior baseline screenshots and native environments remain open. Source ZIP not yet obtained/verified on final HEAD. PR #4 is rollback reference, no force push.
+- Prior failed run 48887691457: 4/6; regression 447 PASS, one native SQL2014 skip; SQL archive failure. Diagnostic run 48889801126 reproduces 42S02/208. No prior result is final evidence.
