@@ -88,7 +88,8 @@
       "status": "NOT_RUN",
       "implementation_evidence": [
         "1366/360 screenshots wired; other sizes/true zoom not run",
-        "Prior 360/390 and 1366/1440 evidence; no full size matrix/true 200% zoom."
+        "Prior 360/390 and 1366/1440 evidence; no full size matrix/true 200% zoom.",
+        "Latest 800 layout/navigation PASS, not actual 200% zoom or full width matrix."
       ],
       "reason": "Partial scoped evidence; full criterion remains open pending exact candidate verification and remaining scope."
     },
@@ -229,7 +230,8 @@
       "status": "NOT_RUN",
       "implementation_evidence": [
         "Confirmed filter scope export and original permission guards; actual report parity and drilldown pending",
-        "48893780025 browser PASS: income/aging filter transfer, no stale print, HTTP 16 view/print combinations and cross-screen denies. Live all-KPI source parity open."
+        "48893780025 browser PASS: income/aging filter transfer, no stale print, HTTP 16 view/print combinations and cross-screen denies. Live all-KPI source parity open.",
+        "Independent core SQL KPI + workbook parity PASS twice; all period and record-level drilldowns still open."
       ],
       "reason": "Partial scoped evidence; full criterion remains open pending exact candidate verification and remaining scope.",
       "scoped_evidence": {
@@ -661,7 +663,8 @@
       "status": "NOT_RUN",
       "implementation_evidence": [
         "Undefined margin real workbook unit test and synthetic export scope; full actual export parity pending",
-        "48893780025 browser PASS: complete balance-sheet print model includes assets/liabilities/equity; HTTP export view+print verified. Physical/PDF/XLS all parity open."
+        "48893780025 browser PASS: complete balance-sheet print model includes assets/liabilities/equity; HTTP export view+print verified. Physical/PDF/XLS all parity open.",
+        "7-sheet executive workbook core golden values PASS in real SQL2022 and HTTP regression; full report/physical export parity open."
       ],
       "reason": "Partial scoped evidence; full criterion remains open pending exact candidate verification and remaining scope."
     },
@@ -678,7 +681,8 @@
       "status": "NOT_RUN",
       "implementation_evidence": [
         "Archive server SQL predicate retained; repeated ACL test pending; branch/store record ACL not completed",
-        "48893780025 regression PASS: financial export view+print; user-to-branch/store grants missing; no full record scope enforcement."
+        "48893780025 regression PASS: financial export view+print; user-to-branch/store grants missing; no full record scope enforcement.",
+        "HTTP record scope tests pass for explicit branch/store read pilot with deny-by-default; no full production record policy."
       ],
       "reason": "Partial scoped evidence; full criterion remains open pending exact candidate verification and remaining scope."
     },
@@ -758,7 +762,8 @@
       "criterion": "CI النهائي على SHA المنتج نفسه وكل jobs موثقة.",
       "status": "NOT_RUN",
       "implementation_evidence": [
-        "Full six CI jobs enabled; run 48891520092 in progress"
+        "Full six CI jobs enabled; run 48891520092 in progress",
+        "All six jobs PASS on exact code SHA 8dabb18, run 48950936571; native/final package gate remains open."
       ],
       "reason": "Full criterion not verified on exact final candidate; review linked partial work and prior G evidence."
     },

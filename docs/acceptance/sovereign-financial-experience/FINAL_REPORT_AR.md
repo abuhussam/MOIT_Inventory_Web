@@ -6,3 +6,6 @@ PR #4 exact head 512ccec: 6/6 PASS (run 48890272649), plus two preceding full su
 
 ## دفعة Enterprise UI & Financial Workspace
 راجع G4_E1_E2_E3_DEEP_FINALIZATION_AR.md. CI 48893780025 كامل 6/6 (452+1 skip). أحدث عقد navigation يحتاج إعادة CI بعد تصحيح اختبار global القديم؛ G4/E1/E2/E3 مفتوحة ولا اعتماد نهائي.
+
+## إغلاق فشل CI
+راجع CI_FAILURE_CLOSURE_AR.md: 48950936571 نجحت المهام الست على 8dabb18، 454 اختباراً ناجحاً و1 native skip. تم إثبات KPI core SQL وExcel مرتين. قرار RC_WITH_BLOCKERS، لا نشر أو دمج. استأنف من STATE.json.
