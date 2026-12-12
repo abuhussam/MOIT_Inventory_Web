@@ -113,6 +113,8 @@ def create_app(
     security_state: Optional[SecurityStateStore] = None,
 ) -> FastAPI:
     cfg = settings or load_settings()
+    from .record_scope import compile_grants, enforce_record_scope
+    record_grants = compile_grants(cfg.record_scope_pilot)
     schema_ready = True
     if cfg.mode == "sqlserver":
         try:
@@ -262,6 +264,7 @@ def create_app(
         if not user:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="الحساب غير نشط أو غير موجود.")
 
+        enforce_record_scope(record_grants, user, request)
         perms = data_store.get_user_permissions(user_id)
         return SessionContext(
             user_id=user["user_id"],

@@ -91,6 +91,7 @@ class AppSettings:
     cookie_secure: bool = False  # True behind HTTPS reverse proxy
     sql: SqlServerConfig = field(default_factory=SqlServerConfig)
     allowed_hosts: tuple[str,...] = ()  # Explicit deployment allowlist; empty preserves existing LAN URLs.
+    record_scope_pilot: dict = field(default_factory=dict)  # API-only read pilot; disabled by default.
 
 
 class SecurityStateStore:
@@ -243,4 +244,5 @@ def load_settings(config_path: Path | None = None) -> AppSettings:
         cookie_secure=bool(raw.get("cookie_secure", False)),
         sql=sql_cfg,
         allowed_hosts=tuple(h.strip() for h in hosts),
+        record_scope_pilot=raw.get("record_scope_pilot", {}),
     )
