@@ -199,8 +199,18 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
             raise HTTPException(status_code=400, detail="نوع العملية غير صالح.")
         enforce_permission(session.permissions, "Transactions", "add" if operation == "create" else "edit")
         try:
-            result = committed_request(ops_svc.store, "save_transaction" if operation == "create" else "update_transaction",
-                                       session.user_id, request_id)
+            scope=getattr(session,"scoped_store_ids",None)
+            if scope is None:
+                result = committed_request(ops_svc.store, "save_transaction" if operation == "create" else "update_transaction",
+                                           session.user_id, request_id)
+            else:
+                # Re-authorize recovered results under the current grant in the
+                # same transaction; never expose a stale cached document ID.
+                with transaction(ops_svc.store):
+                    result=committed_request(ops_svc.store,"save_transaction",session.user_id,request_id)
+                    if result is not None:
+                        current=ops_svc.get_transaction_detail(result["trans_id"],allowed_stores=scope)
+                        require_transfer_payload(scope,current)
             return {"status": "COMMITTED", "trans_id": result["trans_id"]} if result is not None else {"status": "NOT_FOUND"}
         except Exception as exc:
             raise _map_err(exc)

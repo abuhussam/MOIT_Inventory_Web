@@ -94,6 +94,10 @@ def enforce_record_scope(grants,user,request):
         "/api/sales/invoices/{invoice_id}","/api/purchasing/invoices/{invoice_id}"):
         # Both branch and store predicates are mandatory for these reads.
         pass
+    elif route=="/api/ops/transaction-requests/{request_id}":
+        # Recovery only for the explicitly enabled create operation.
+        if not grant.allow_transfer_create or request.query_params.getlist("operation") not in ([],["create"]):
+            deny()
     elif route in (
         "/api/ops/transactions/{trans_id}","/api/ops/attachments/{attachment_id}"):
         # The route passes the actor grant to the SQL row predicate.

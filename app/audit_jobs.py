@@ -47,9 +47,13 @@ class AuditJobs:
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=10)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA synchronous=FULL")
-        return db
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA synchronous=FULL")
+            return db
+        except BaseException:
+            db.close()
+            raise
 
     def enqueue(self, target):
         if not CLONE_NAME.fullmatch(target):

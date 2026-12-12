@@ -1148,6 +1148,10 @@ class BusinessCycle:
                     posted=self.call("POST","/api/ops/transactions",client=writer,json=allowed)["item"]
                     replay=self.call("POST","/api/ops/transactions",client=writer,json=allowed)["item"]
                     self.ev.equal("scoped transfer exact replay",posted,replay)
+                    recovery=f"/api/ops/transaction-requests/{allowed['request_id']}"
+                    self.ev.equal("scoped transfer recovery after commit",self.call("GET",recovery,client=writer),{"status":"COMMITTED","trans_id":posted["trans_id"]})
+                    self.call("GET",recovery+"?operation=update",client=writer,status=403)
+                    self.ev.equal("unknown scoped transfer recovery",self.call("GET",f"/api/ops/transaction-requests/{uuid4()}",client=writer),{"status":"NOT_FOUND"})
                     self.ev.equal("scoped transfer exactly one",self.query("SELECT COUNT(*) FROM dbo.Transactions")[0][0],snapshot+1)
                     self.stock(self.i1,{self.s1:146,self.s2:19},18150,110)
                     self.call("POST",f"/api/ops/transactions/{posted['trans_id']}/cancel",client=writer,status=403,json={"reason":"must not allow"})
