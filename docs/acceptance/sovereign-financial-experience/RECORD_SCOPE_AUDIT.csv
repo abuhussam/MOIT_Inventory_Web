@@ -5,3 +5,4 @@ Financial reports,app/routes_fin_reports.py and app/fin_reports_store.py,screen 
 Inventory movements,app/routes_ops.py,screen action checks,no actor grant across source and target stores,OPEN
 Sales and purchases,app/routes_sales.py and app/routes_purchasing.py,screen action permissions,document-level branch/store grant and line scope not established,OPEN
 Archive,app/archive_acl.py and app/archive_store.py,existing record predicates,review folder grant administration and legacy global admin policy without locking administrators out,OPEN
+Stock movement read pilot,app/record_scope.py app/ops_store.py app/routes_ops.py,both endpoint predicate with bound SQL params applies count/page/detail/attachment,disabled by default; full write and policy lifecycle outstanding,PENDING_CI

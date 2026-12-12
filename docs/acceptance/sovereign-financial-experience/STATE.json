@@ -4,10 +4,10 @@
   "base_sha": "512ccec4ec14bd7408acd4c436153c32473f3aea",
   "work_branch": "feature/v20-sovereign-financial-experience-turbocore",
   "pr": 5,
-  "checkpoint_code_sha": "8dabb18eff93c20bed1bef646b8134a623bc9314",
+  "checkpoint_code_sha": "e69dc3a7b6b8fd0aff747c6ad9fbe635bace0eae",
   "head_sha": null,
   "head_resolution": "Resolve PR #5 HEAD at each resumption; this documentation commit follows checkpoint_code_sha and cannot contain its own hash. Do not use old SHA as current.",
-  "tested_sha": "8dabb18eff93c20bed1bef646b8134a623bc9314",
+  "tested_sha": "0a7427979497eda6868898d2deab7bac898d55f3",
   "artifact_sha256": null,
   "ci_runs": [
     {
@@ -107,6 +107,27 @@
       "regression_skipped": 1,
       "browser_navigation_layout_pass": 800,
       "release_verdict": "RC_WITH_BLOCKERS"
+    },
+    {
+      "run_id": 48952001279,
+      "sha": "0a7427979497eda6868898d2deab7bac898d55f3",
+      "status": "6/6 PASS",
+      "browser_artifact": 16607368572
+    },
+    {
+      "run_id": 48954967666,
+      "sha": "6bf46ee5c680109d4b32708dfc1e69561cdca5c2",
+      "status": "Regression failed at legacy denial assertion (transactions now allows scoped list, previous expectation 403); replaced by positive/negative scope tests"
+    },
+    {
+      "run_id": 48955081375,
+      "sha": "a1953da6cd78de0c82f9629d768454c4471c41a1",
+      "status": "Regression errors=4, old precision fixture accepts positional arguments only; fixed bounded calls in e69dc3a, no financial assertion removed"
+    },
+    {
+      "run_id": 48955461185,
+      "sha": "e69dc3a7b6b8fd0aff747c6ad9fbe635bace0eae",
+      "status": "2/6 completed success, remaining pending at observation"
     }
   ],
   "prior_gates": "G0–G6 remain OPEN; see docs/acceptance/v20.0-commercial-reliability/PROGRESS_STATE.json",
@@ -307,6 +328,21 @@
       "status": "PASS_SCOPED_CI",
       "source_sha": "8dabb18eff93c20bed1bef646b8134a623bc9314",
       "run_id": 48950936571
+    },
+    {
+      "commit_prefix": "6bf46ee",
+      "description": "Read pilot expanded to transactions page count/filter/detail/attachment with both endpoints authorized, parameter-bound SQL; max grants 500; unknown route/write deny",
+      "status": "IMPLEMENTED_UNVERIFIED_LATEST_CI"
+    },
+    {
+      "commit_prefix": "a1953da",
+      "description": "Scope HTTP and actual SQL transfer isolation test; date-window pushdown; cost lookup batches of 1000; Decimal treasury; sovereign release verdict fail-closed",
+      "status": "IMPLEMENTED_UNVERIFIED_LATEST_CI"
+    },
+    {
+      "commit_prefix": "e69dc3a",
+      "description": "Restore compatibility with existing positional precision fixture, independent cost parity lab and 4 targeted acceptance tests",
+      "status": "IMPLEMENTED_UNVERIFIED_LATEST_CI"
     }
   ],
   "remaining_tasks": [
@@ -352,18 +388,19 @@
     }
   ],
   "blockers": [
-    "Full production actor branch/store ACL not complete. Opt-in API-only read pilot is disabled by default; do not activate in production. Approved grants, lifecycle and full record/action enforcement required.",
-    "Latest all-screen images generated and 800 layouts passed; new artifact not yet manually reviewed. Full dialogs and CRUD action evidence, zoom, contrast, performance remain open.",
-    "Native Windows SQL2014 Engine12, peripheral hardware, matched benchmarks and pilot evidence absent.",
-    "Historical financial reconciliation not fully certified."
+    "New exact-SHA CI must pass after correcting earlier fixture failures. Do not claim green on e69dc3a yet.",
+    "Opt-in record read pilot remains disabled; finance and operations scoped reads only, all writes and other records denied. Full production user grants/delegation, write and cross-module record isolation policy remain open.",
+    "Baseline 320 screenshot SHA256 checks verified; broad visual contact-sheet sample inspected in both browsers/mobile+desktop/light+dark. Full-size dialog/action review, remaining themes, zoom/contrast and new exact-code screenshots open.",
+    "Native Windows SQL Server 2014 Engine12, peripheral hardware, actual benchmark and operational pilot not run.",
+    "Historical financial reconciliation and all 96 case-level criteria remain incomplete."
   ],
-  "next_action": "Resume from actual PR #5 HEAD. Do not repeat corrected test failures unless regression recurs. Inspect navigation artifact 16606548550; close full G4 record-scope policy and E1–E3 evidence. Then remaining E/G gates. No main merge or deployment.",
+  "next_action": "Resolve current PR #5 head and check exact CI incl. SQL scope tests and cost parity. If failure inspect root log, correct code without weakening oracle. Verify latest artifact package; retain original native and full production record policy blockers. No merge/deployment.",
   "productionReady": false,
   "main_merge_authorized": false,
   "production_deployment_authorized": false,
-  "verdict": "RC_WITH_BLOCKERS",
-  "observed_head_before_evidence_commit": "8dabb18eff93c20bed1bef646b8134a623bc9314",
-  "tested_sha_scope": "Full six-job CI 48950936571 on exact code SHA 8dabb18eff93c20bed1bef646b8134a623bc9314. Subsequent documentation-only commit is not itself a tested SHA.",
+  "verdict": "IMPLEMENTED_WITH_BLOCKERS",
+  "observed_head_before_evidence_commit": "e69dc3a7b6b8fd0aff747c6ad9fbe635bace0eae",
+  "tested_sha_scope": "Last fully green code baseline run 48952001279, six jobs. New G4/E6 changes require exact latest CI; do not promote pending work.",
   "verified_checkpoint_evidence": {
     "prior_archive_and_restore": {
       "source_sha": "512ccec4ec14bd7408acd4c436153c32473f3aea",
