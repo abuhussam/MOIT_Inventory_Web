@@ -52,18 +52,16 @@ for _ in range(60):
 else:
     raise RuntimeError('SQL readiness timeout')
 PY
-# Fail early on the focused archive ACL regression; retain the later independent
-# archive run after the financial workload to detect state-dependent failures.
-python acceptance/sql_archive_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/archive-preflight.log
-(cd "$package_root" && python acceptance/sql_lab.py --server tcp:127.0.0.1,14333) 2>&1 | tee sql-evidence/install-upgrade-restore.log
-python acceptance/sql_financial_lab.py --server tcp:127.0.0.1,14333 --evidence sql-evidence/v191-mixed-restore.json 2>&1 | tee sql-evidence/financial.log
-
-python acceptance/sql_archive_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/archive.log
-# Two independent, fresh databases; no reuse of financial state between cycles.
+# All functional SQL acceptance runs from the verified extracted package.
+# Evidence paths stay outside the package, so tests don't alter source.
+evidence_root="$PWD/sql-evidence"
+cd "$package_root"
+python acceptance/sql_archive_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee "$evidence_root/archive-preflight.log"
+python acceptance/sql_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee "$evidence_root/install-upgrade-restore.log"
+python acceptance/sql_financial_lab.py --server tcp:127.0.0.1,14333 --evidence "$evidence_root/v191-mixed-restore.json" 2>&1 | tee "$evidence_root/financial.log"
+python acceptance/sql_archive_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee "$evidence_root/archive.log"
 for cycle in 1 2; do
-  python acceptance/sql_business_lab.py --server tcp:127.0.0.1,14333 --evidence "sql-evidence/business-cycle-${cycle}.json" 2>&1 | tee "sql-evidence/business-cycle-${cycle}.log"
+  python acceptance/sql_business_lab.py --server tcp:127.0.0.1,14333 --evidence "$evidence_root/business-cycle-${cycle}.json" 2>&1 | tee "$evidence_root/business-cycle-${cycle}.log"
 done
-
-python acceptance/sql_vat_report_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee sql-evidence/vat-report.log
-
-python acceptance/sql_browser_operations.py --server tcp:127.0.0.1,14333 --output sql-evidence/browser-operations.json 2>&1 | tee sql-evidence/browser-operations.log
+python acceptance/sql_vat_report_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee "$evidence_root/vat-report.log"
+python acceptance/sql_browser_operations.py --server tcp:127.0.0.1,14333 --output "$evidence_root/browser-operations.json" 2>&1 | tee "$evidence_root/browser-operations.log"
