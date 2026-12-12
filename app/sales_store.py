@@ -15,6 +15,7 @@ Enforces strict accounting & inventory invariants in both SQL Server & Demo Mode
     restores ItemCosts.TotalQtyOnHand, and marks invoice CANCELLED.
 """
 from __future__ import annotations
+from .record_scope import invoice_allowed, invoice_predicate
 from .posting_transaction import financial_operation
 from . import pos_mixed_store
 from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value, invoice_unit_price, add_amount, legacy_exact_number, nonnegative_amount, positive_amount, legacy_input_number
@@ -942,7 +943,8 @@ class SalesService:
         }
 
     def list_sales_invoices(
-        self, customer_id: Optional[int] = None, status_filter: str = "", search: str = "", page: int = 1, page_size: int = 25
+        self, customer_id: Optional[int] = None, status_filter: str = "", search: str = "", page: int = 1, page_size: int = 25,
+        allowed_branches=None, allowed_stores=None
     ) -> Dict[str, Any]:
         cuss = {c["customer_id"]: c for c in self.list_customers(include_inactive=True)}
         stores = {s["store_id"]: s for s in self.master.list_stores()}
@@ -951,7 +953,7 @@ class SalesService:
         q = search.strip().lower()
 
         if self.is_demo:
-            rows = list(self.store.sales_invoices)  # type: ignore
+            rows = [r for r in self.store.sales_invoices if invoice_allowed(allowed_branches,allowed_stores,r["branch_id"],r["store_id"])]  # type: ignore
             if customer_id:
                 rows = [r for r in rows if int(r["customer_id"]) == int(customer_id)]
             if st_f:
@@ -972,7 +974,9 @@ class SalesService:
                   AND (? = N'' OR Status = ?)
                   AND (? = N'' OR LOWER(InvoiceNo) LIKE N'%' + ? + N'%')
             """
-            params = (customer_id, customer_id, st_f, st_f, q, q)
+            predicate,scope_args=invoice_predicate(allowed_branches,allowed_stores)
+            where+=predicate
+            params = (customer_id, customer_id, st_f, st_f, q, q)+scope_args
             cur.execute(f"SELECT COUNT(*) FROM dbo.SalesInvoices {where};", params)
             total = int(cur.fetchone()[0])
             offset = (page - 1) * page_size
@@ -1008,7 +1012,7 @@ class SalesService:
                 items.append(self._enrich_invoice(raw, cuss, stores, curs))
         return {"items": items, "total_count": total, "page": page, "page_size": page_size, "total_pages": max(1, (total + page_size - 1) // page_size)}
 
-    def get_sales_invoice(self, invoice_id: int) -> Dict[str, Any]:
+    def get_sales_invoice(self, invoice_id: int, allowed_branches=None, allowed_stores=None) -> Dict[str, Any]:
         cuss = {c["customer_id"]: c for c in self.list_customers(include_inactive=True)}
         stores = {s["store_id"]: s for s in self.master.list_stores()}
         curs = {c["currency_id"]: c for c in self.acct.list_currencies()}
@@ -1017,7 +1021,7 @@ class SalesService:
 
         if self.is_demo:
             inv = next((x for x in self.store.sales_invoices if int(x["invoice_id"]) == int(invoice_id)), None)  # type: ignore
-            if not inv:
+            if not inv or not invoice_allowed(allowed_branches,allowed_stores,inv["branch_id"],inv["store_id"]):
                 raise KeyError("فاتورة المبيعات غير موجودة.")
             lines = [
                 {
@@ -1039,16 +1043,18 @@ class SalesService:
         sql_store: SqlServerDataStore = self.store  # type: ignore
         with sql_store._connect() as conn:
             cur = conn.cursor()
+            predicate,scope_args=invoice_predicate(allowed_branches,allowed_stores)
+            hint=" WITH (HOLDLOCK)" if allowed_branches is not None or allowed_stores is not None else ""
             cur.execute(
-                """
+                f"""
                 SELECT InvoiceId, InvoiceNo, CONVERT(NVARCHAR(10), InvoiceDate, 23), CONVERT(NVARCHAR(10), DueDate, 23),
                        CustomerId, BranchId, StoreId, CostCenterId, CurrencyId, ExchangeRate, PaymentType,
                        CashBoxId, BankAccountId, SubtotalForeign, DiscountForeign, TaxForeign,
                        NetTotalForeign, NetTotalBase, PaidAmountBase, TotalCogsBase, GrossProfitBase,
                        Status, StockTransId, JournalId, ReversalJournalId, Notes, VatMode, VatTreatment, VatRate, TaxableBase, VatAmountBase, InitialPaidBase
-                FROM dbo.SalesInvoices WHERE InvoiceId = ?;
+                FROM dbo.SalesInvoices{hint} WHERE InvoiceId = ?{predicate};
                 """,
-                (int(invoice_id),),
+                (int(invoice_id),*scope_args),
             )
             r = cur.fetchone()
             if not r:

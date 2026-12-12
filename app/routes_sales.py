@@ -222,7 +222,8 @@ def build_sales_router(
         session=Depends(get_current_session),
     ):
         enforce_permission(session.permissions, "SalesInvoices", "view")
-        return sales_svc.list_sales_invoices(customer_id, status_filter, search, page, page_size)
+        return sales_svc.list_sales_invoices(customer_id, status_filter, search, page, page_size,
+            allowed_branches=getattr(session,"scoped_branch_ids",None),allowed_stores=getattr(session,"scoped_store_ids",None))
 
     @router.get("/invoices/request-status/{request_id}")
     def api_sales_request_status(request_id: str, session=Depends(get_current_session)):
@@ -237,7 +238,7 @@ def build_sales_router(
     def api_get_sales_invoice(invoice_id: int, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "SalesInvoices", "view")
         try:
-            return sales_svc.get_sales_invoice(invoice_id)
+            return sales_svc.get_sales_invoice(invoice_id,allowed_branches=getattr(session,"scoped_branch_ids",None),allowed_stores=getattr(session,"scoped_store_ids",None))
         except Exception as exc:
             raise _map_err(exc)
 

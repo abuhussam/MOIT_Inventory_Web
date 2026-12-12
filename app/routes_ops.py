@@ -16,7 +16,8 @@ from .inventory_lot_live import annual_lot_template
 from .decimal_route import DecimalJSONRoute
 from .permissions import enforce_permission, has_permission
 from .security import build_content_disposition
-from .posting_transaction import PostingConflict, committed_request
+from .posting_transaction import PostingConflict, committed_request, transaction
+from .record_scope import require_transfer_payload
 
 
 class TransactionLineIn(BaseModel):
@@ -103,6 +104,8 @@ class TransitionSessionPayload(BaseModel):
 
 
 def _map_err(exc: Exception) -> HTTPException:
+    if isinstance(exc, HTTPException):
+        return exc
     if isinstance(exc, PostingConflict):
         return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, KeyError):
@@ -161,7 +164,20 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
         if not ops_svc.is_demo and not body.request_id:
             raise HTTPException(status_code=400, detail="معرف طلب الحركة مطلوب. حدّث التطبيق.")
         try:
-            item = ops_svc.save_transaction(body.dict(), session.user_id)
+            payload=body.dict()
+            scope=getattr(session,"scoped_store_ids",None)
+            if scope is None:
+                item=ops_svc.save_transaction(payload,session.user_id)
+            else:
+                require_transfer_payload(scope,payload)
+                if not body.request_id:
+                    raise HTTPException(status_code=400,detail="معرف طلب الحركة مطلوب.")
+                # Same serializable unit as posting and request replay. Recheck
+                # current record before returning any cached success.
+                with transaction(ops_svc.store):
+                    item=ops_svc.save_transaction(payload,session.user_id)
+                    current=ops_svc.get_transaction_detail(item["trans_id"],allowed_stores=scope)
+                    require_transfer_payload(scope,current)
             return {"ok": True, "item": item}
         except Exception as exc:
             raise _map_err(exc)

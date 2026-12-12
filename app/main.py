@@ -94,6 +94,7 @@ class SessionContext(BaseModel):
     token_version: int
     permissions: Dict[str, Dict[str, Any]]
     scoped_store_ids: Optional[tuple[int,...]] = None
+    scoped_branch_ids: Optional[tuple[int,...]] = None
 
 
 
@@ -274,6 +275,7 @@ def create_app(
             token_version=expected_ver,
             permissions=perms,
             scoped_store_ids=tuple(sorted(record_grants[user_id].store_ids)) if user_id in record_grants else None,
+            scoped_branch_ids=tuple(sorted(record_grants[user_id].branch_ids)) if user_id in record_grants else None,
         )
 
     @app.get("/api/health")

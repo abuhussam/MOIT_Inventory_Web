@@ -161,13 +161,14 @@ def build_purchasing_router(
         session=Depends(get_current_session),
     ):
         enforce_permission(session.permissions, "PurchaseInvoices", "view")
-        return purchasing_svc.list_purchase_invoices(supplier_id, status_filter, search, page, page_size)
+        return purchasing_svc.list_purchase_invoices(supplier_id, status_filter, search, page, page_size,
+            allowed_branches=getattr(session,"scoped_branch_ids",None),allowed_stores=getattr(session,"scoped_store_ids",None))
 
     @router.get("/invoices/{invoice_id}")
     def api_get_invoice(invoice_id: int, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "PurchaseInvoices", "view")
         try:
-            return purchasing_svc.get_purchase_invoice(invoice_id)
+            return purchasing_svc.get_purchase_invoice(invoice_id,allowed_branches=getattr(session,"scoped_branch_ids",None),allowed_stores=getattr(session,"scoped_store_ids",None))
         except Exception as exc:
             raise _map_err(exc)
 
