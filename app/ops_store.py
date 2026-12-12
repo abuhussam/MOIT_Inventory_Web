@@ -518,7 +518,7 @@ class OperationsService:
             "total_pages": total_pages,
         }
 
-    def get_transaction_detail(self, trans_id: int, allowed_stores=None) -> Dict[str, Any]:
+    def get_transaction_detail(self, trans_id: int, allowed_stores=None, *, include_link_ids=False) -> Dict[str, Any]:
         if self.is_demo:
             t = next((x for x in self.store.transactions if x["trans_id"] == trans_id), None)  # type: ignore
             if not t or not movement_allowed(allowed_stores,t['from_store_id'],t['to_store_id']):
@@ -571,7 +571,8 @@ class OperationsService:
                        CONVERT(NVARCHAR(10), T.TransDate, 120), ISNULL(T.OrderedBy, N''), ISNULL(T.Notes, N''),
                        ISNULL(T.IsOilChange, 0), ISNULL(T.IsCancelled, 0), ISNULL(T.CancelReason, N''),
                        ISNULL(FS.StorePath, N''), ISNULL(TS.StorePath, N''), ISNULL(U.FullName, N''),
-                       ISNULL(V.UniqueNo, N''), T.CurrentMeter, T.NextMeter
+                       ISNULL(V.UniqueNo, N''), T.CurrentMeter, T.NextMeter,
+                       T.DirectorId, T.DirectedEntityId, T.DriverId, T.SectorId, T.VehicleId
                 FROM dbo.Transactions T{lock_hint}
                 LEFT JOIN dbo.vw_StorePaths FS ON FS.StoreId = T.FromStoreId
                 LEFT JOIN dbo.vw_StorePaths TS ON TS.StoreId = T.ToStoreId
@@ -621,6 +622,7 @@ class OperationsService:
                 "from_store": str(r[11]), "to_store": str(r[12]), "user_name": str(r[13]),
                 "vehicle_unique_no": str(r[14] or ""), "current_meter": float(r[15]) if r[15] is not None else None, "next_oil_change_meter": float(r[16]) if r[16] is not None else None,
                 "lines": lines, "attachments": atts,
+                **(dict(zip(("director_id", "directed_entity_id", "driver_id", "sector_id", "vehicle_id"), r[17:22])) if include_link_ids else {}),
             }
 
     def _validate_operational_store(self, store_id: int, label: str = "المخزن") -> None:

@@ -176,7 +176,7 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
                 # current record before returning any cached success.
                 with transaction(ops_svc.store):
                     item=ops_svc.save_transaction(payload,session.user_id)
-                    current=ops_svc.get_transaction_detail(item["trans_id"],allowed_stores=scope)
+                    current=ops_svc.get_transaction_detail(item["trans_id"],allowed_stores=scope,include_link_ids=True)
                     require_transfer_payload(scope,current)
             return {"ok": True, "item": item}
         except Exception as exc:
@@ -209,7 +209,7 @@ def build_ops_router(ops_svc: OperationsService, get_current_session: Callable) 
                 with transaction(ops_svc.store):
                     result=committed_request(ops_svc.store,"save_transaction",session.user_id,request_id)
                     if result is not None:
-                        current=ops_svc.get_transaction_detail(result["trans_id"],allowed_stores=scope)
+                        current=ops_svc.get_transaction_detail(result["trans_id"],allowed_stores=scope,include_link_ids=True)
                         require_transfer_payload(scope,current)
             return {"status": "COMMITTED", "trans_id": result["trans_id"]} if result is not None else {"status": "NOT_FOUND"}
         except Exception as exc:

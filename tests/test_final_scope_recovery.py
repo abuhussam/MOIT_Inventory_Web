@@ -28,7 +28,9 @@ class ScopeRecoveryTests(unittest.TestCase):
                         cached.assert_not_called()
                         continue
                     self.assertEqual(client.get(path).json(),{'status':'COMMITTED','trans_id':90001})
-                    detail.assert_called_once_with(90001,allowed_stores=(2,3))
+                    detail.assert_called_once_with(90001,allowed_stores=(2,3),include_link_ids=True)
+                    detail.return_value={"trans_type":"TRANSFER","from_store_id":2,"to_store_id":3,"vehicle_id":1}
+                    self.assertEqual(client.get(path).status_code,403)
                     detail.return_value={'trans_type':'OUT','from_store_id':2,'to_store_id':None}
                     denied=client.get(path)
                     self.assertEqual(denied.status_code,403)
