@@ -1112,7 +1112,47 @@ class BusinessCycle:
                     self.ev.equal("scope allowed attachment bytes",fetched.content.hex(),doc.hex())
                     self.call("GET","/api/ops/transactions",client=scoped,status=403,params={"store_id":self.s2})
                     self.call("POST","/api/ops/transactions",client=scoped,status=403,json={"trans_type":"IN"})
+                    for name,table,iid in (("sales","SalesInvoices",s["invoice_id"]),("purchasing","PurchaseInvoices",p["invoice_id"])):
+                        route=f"/api/{name}/invoices"
+                        result=self.call("GET",route,client=scoped,params={"page_size":200})
+                        expected_ids=self.query(f"SELECT InvoiceId FROM dbo.{table} WHERE BranchId=? AND StoreId=? ORDER BY InvoiceDate DESC,InvoiceId DESC",self.branch,self.s1)
+                        self.ev.equal("scoped invoice count "+name,result["total_count"],len(expected_ids))
+                        self.ev.equal("scoped invoice ids "+name,[r["invoice_id"] for r in result["items"]],[r[0] for r in expected_ids[:200]])
+                        self.ev.equal("scoped invoice detail "+name,self.call("GET",f"{route}/{iid}",client=scoped)["invoice_id"],iid)
+                # A matching branch without store access cannot reveal a header.
+                for branches,stores in (([self.branch],[self.s2]),([],[self.s1])):
+                    other_cfg=replace(self.app.state.settings,record_scope_pilot={"1":{"username":"admin","branch_ids":branches,"store_ids":stores}})
+                    other_app=create_app(settings=other_cfg,security_state=SecurityStateStore(Path(directory)/"other-state.json"))
+                    with TestClient(other_app) as other:
+                        self.call("POST","/api/auth/login",client=other,json={"username":"admin","password":password})
+                        for name,iid in (("sales",s["invoice_id"]),("purchasing",p["invoice_id"])):
+                            route=f"/api/{name}/invoices"
+                            self.ev.equal("foreign scope invoice count "+name,self.call("GET",route,client=other)["total_count"],0)
+                            self.call("GET",f"{route}/{iid}",client=other,status=404)
+                # Explicit opt-in for transfer create only. Verify posting and
+                # idempotency on actual isolated SQL. No extra financial posting.
+                write_cfg=replace(self.app.state.settings,record_scope_pilot={"1":{"username":"admin","branch_ids":[self.branch],"store_ids":[self.s1,self.s2],"allow_transfer_create":True}})
+                write_app=create_app(settings=write_cfg,security_state=SecurityStateStore(Path(directory)/"write-state.json"))
+                with TestClient(write_app) as writer:
+                    self.call("POST","/api/auth/login",client=writer,json={"username":"admin","password":password})
+                    allowed=dict(request_id=str(uuid4()),trans_type="TRANSFER",from_store_id=self.s2,to_store_id=self.s1,trans_date=self.today,lines=[dict(item_id=self.i1,unit_id=self.unit,quantity=1)])
+                    snapshot=self.query("SELECT COUNT(*) FROM dbo.Transactions")[0][0]
+                    for bad in (dict(allowed,to_store_id=2147483647),dict(allowed,from_store_id=2147483647),dict(allowed,trans_type="OUT"),dict(allowed,vehicle_id=1)):
+                        self.call("POST","/api/ops/transactions",client=writer,status=403,json=bad)
+                    self.ev.equal("denied transfer leaves count unchanged",self.query("SELECT COUNT(*) FROM dbo.Transactions")[0][0],snapshot)
+                    posted=self.call("POST","/api/ops/transactions",client=writer,json=allowed)["item"]
+                    replay=self.call("POST","/api/ops/transactions",client=writer,json=allowed)["item"]
+                    self.ev.equal("scoped transfer exact replay",posted,replay)
+                    self.ev.equal("scoped transfer exactly one",self.query("SELECT COUNT(*) FROM dbo.Transactions")[0][0],snapshot+1)
+                    self.stock(self.i1,{self.s1:146,self.s2:19},18150,110)
+                    self.call("POST",f"/api/ops/transactions/{posted['trans_id']}/cancel",client=writer,status=403,json={"reason":"must not allow"})
+                    self.call("POST","/api/sales/invoices",client=writer,status=403,json={})
+                    self.call("POST","/api/purchasing/invoices",client=writer,status=403,json={})
+                    self.call("POST",f"/api/ops/transactions/{posted['trans_id']}/cancel",json={"reason":"isolated scope test cleanup"})
+                    self.check("scoped transfer create/replay/cancel by admin no GL")
+                    self.stock(self.i1,{self.s1:145,self.s2:20},18150,110)
             print("PASS scoped movement paging/detail/attachment SQL both endpoints",flush=True)
+            print("PASS scoped invoice two-dimension reads and atomic transfer write/replay",flush=True)
         self.policies(mod_vat=True,vat_mode='EXCLUSIVE',default_vat_rate='15.0000')
         pv=self.invoice('purchasing',self.invoice_body('purchasing',self.i2,10,100,'CREDIT'),'VAT purchase',[(inv,1000),(a['1107'],150),(ap,-1150)],1150)
         self.ev.amount('VAT purchase snapshot taxable',pv['lines'][0]['line_taxable_base'],1000)
