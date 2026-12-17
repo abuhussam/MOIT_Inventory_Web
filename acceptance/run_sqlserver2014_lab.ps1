@@ -4,6 +4,7 @@ param([Parameter(Mandatory=$true)][string]$Server,
 $ErrorActionPreference = 'Stop'
 if (!$ConfirmIsolatedLab) { throw 'Dedicated isolated lab confirmation required.' }
 if ($env:OS -ne 'Windows_NT') { throw 'Windows required.' }
+if ($Server -match '[;{}\r\n]') { throw 'Invalid lab server.' }
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $sha = (git rev-parse HEAD)
 if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[a-f0-9]{40}$') { throw 'Pinned source checkout required.' }
@@ -54,6 +55,10 @@ with pyodbc.connect(SqlServerConfig(server=os.environ['MOIT_LAB_SERVER'],databas
     # development checkout. All evidence/log paths remain outside that package.
     Push-Location $extracted
     try {
+        $env:LIVE_SQLSERVER_LAB = '1'
+        try {
+            Invoke-LabStep 'native-migration-contract' @('-m','unittest','discover','-s','tests','-p','test_sqlserver2014_lab.py','-v')
+        } finally { Remove-Item Env:LIVE_SQLSERVER_LAB -ErrorAction SilentlyContinue }
         Invoke-LabStep 'install-upgrade-restore' @('acceptance/sql_lab.py','--server',$Server)
         Invoke-LabStep 'financial' @('acceptance/sql_financial_lab.py','--server',$Server,'--evidence',(Join-Path $out 'financial.json'))
         Invoke-LabStep 'archive' @('acceptance/sql_archive_lab.py','--server',$Server)

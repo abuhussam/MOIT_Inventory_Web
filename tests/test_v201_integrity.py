@@ -172,3 +172,28 @@ class Isolation(unittest.TestCase):
         cur.nextset=delayed
         with self.assertRaisesRegex(RuntimeError,"late schema failure"):
             ensure_database_initialized(AppSettings(),pyodbc_mod=SimpleNamespace(connect=lambda *a,**k:conn))
+
+
+class AdditionalBoundaries(unittest.TestCase):
+    def test_boolean_keys(self):
+        from app.pos_workspace import DraftEditLine
+        from app.routes_archive import MoveDocumentPayload
+        from app.routes_kpi import ActivateLotBody
+        from app.routes_policies import PresetApplyPayload
+        for model,data in [
+            (DraftEditLine,dict(item_id=True,unit_id=1,quantity="1",unit_price_foreign="2")),
+            (ActivateLotBody,dict(item_code="X",store_id=True,count_id=1)),
+            (MoveDocumentPayload,dict(folder_id=True)),
+            (PresetApplyPayload,dict(expected_revision=True))]:
+            with self.subTest(name=model.__name__),self.assertRaises(ValueError):
+                model(**data)
+
+    def test_native_harness_imports_existing_functions(self):
+        import ast
+        from pathlib import Path
+        import app.db_bootstrap as db
+        tree=ast.parse(Path(__file__).with_name("test_sqlserver2014_lab.py").read_text(encoding="utf-8-sig"))
+        imports=[a.name for n in ast.walk(tree) if isinstance(n,ast.ImportFrom) and n.module=='app.db_bootstrap' for a in n.names]
+        self.assertTrue(imports)
+        for name in imports:
+            self.assertTrue(hasattr(db,name),name)

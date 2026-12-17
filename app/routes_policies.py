@@ -4,18 +4,18 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from .decimal_route import FinancialInput
 
 from .permissions import enforce_permission
 from .policies_store import PolicyConflictError, PolicyDisabledError, SystemPoliciesService
 
 
-class PoliciesUpdatePayload(BaseModel):
+class PoliciesUpdatePayload(FinancialInput):
     values: Dict[str, Any]
     expected_revision: Optional[int] = None
 
 
-class PresetApplyPayload(BaseModel):
+class PresetApplyPayload(FinancialInput):
     expected_revision: Optional[int] = None
 
 

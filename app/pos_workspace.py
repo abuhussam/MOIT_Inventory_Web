@@ -6,7 +6,8 @@ calculation exists separately and is deliberately not mapped to legacy CASH.
 import datetime as dt
 import os
 from fastapi import Depends, HTTPException
-from pydantic import BaseModel, Field
+from .decimal_route import FinancialInput
+from pydantic import Field
 from .permissions import enforce_permission, has_permission
 from .posting_transaction import transaction
 from .pos_shifts import open_shift, current_shift, require_open, require_owned, close_shift, preview_close, list_shifts, shift_report
@@ -20,7 +21,7 @@ def enabled():
     return os.environ.get("MOIT_POS_WORKSPACE_PILOT","0")=="1"
 
 
-class OpenShiftBody(BaseModel):
+class OpenShiftBody(FinancialInput):
     shift_id: str = Field(max_length=36)
     branch_id: int
     store_id: int
@@ -29,42 +30,42 @@ class OpenShiftBody(BaseModel):
     device_label: str = Field(max_length=80)
 
 
-class CloseShiftBody(BaseModel):
+class CloseShiftBody(FinancialInput):
     request_id: str = Field(max_length=36)
     counted: str = Field(max_length=40)
     reason: str = Field(default="",max_length=400)
 
 
-class ClaimBody(BaseModel):
+class ClaimBody(FinancialInput):
     claim_id: str = Field(max_length=36)
     revision: int = Field(ge=1)
     accepted_digest: str | None = Field(default=None,max_length=64)
 
 
-class ClaimKey(BaseModel):
+class ClaimKey(FinancialInput):
     claim_id: str = Field(max_length=36)
     lot_confirmation: str | None = Field(default=None,pattern=r"^[0-9a-f]{64}$")
 
 
-class DraftStatusBody(BaseModel):
+class DraftStatusBody(FinancialInput):
     claim_id: str | None = Field(default=None,max_length=36)
 
 
-class DraftEditLine(BaseModel):
+class DraftEditLine(FinancialInput):
     item_id:int = Field(gt=0)
     unit_id:int = Field(gt=0)
     quantity:str = Field(max_length=32)
     unit_price_foreign:str = Field(max_length=32)
 
 
-class DraftEditBody(BaseModel):
+class DraftEditBody(FinancialInput):
     claim_id:str = Field(max_length=36)
     next_claim_id:str = Field(max_length=36)
     revision:int = Field(ge=1)
     lines:list[DraftEditLine] = Field(min_length=1,max_length=100)
 
 
-class DiscardBody(BaseModel):
+class DiscardBody(FinancialInput):
     revision: int = Field(ge=1)
     reason: str = Field(min_length=1,max_length=400)
     claim_id: str | None = Field(default=None,max_length=36)

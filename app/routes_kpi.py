@@ -8,7 +8,8 @@ from .inventory_lot_observation import record_count, inspect_count
 from .inventory_lot_live import activate, live_status, expiry_alerts
 from .posting_transaction import PostingConflict
 from .inventory_valuation import capture as capture_valuation, history as valuation_history, enabled as valuation_enabled
-from pydantic import BaseModel, Field, StrictBool
+from .decimal_route import FinancialInput, DecimalJSONRoute
+from pydantic import Field, StrictBool
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
@@ -17,7 +18,7 @@ from .permissions import enforce_permission, has_permission
 from .security import build_content_disposition
 
 
-class ReorderRuleBody(BaseModel):
+class ReorderRuleBody(FinancialInput):
     item_code: str = Field(min_length=1,max_length=80)
     store_id: int = Field(gt=0)
     minimum: str = Field(max_length=20)
@@ -25,23 +26,23 @@ class ReorderRuleBody(BaseModel):
     enabled: StrictBool
     revision: int = Field(ge=0,lt=2147483647)
 
-class LotCountLine(BaseModel):
+class LotCountLine(FinancialInput):
     batch_code: Optional[str] = Field(default=None,max_length=100)
     expiry_date: Optional[date] = None
     quantity: str = Field(max_length=20)
 
-class LotCountBody(BaseModel):
+class LotCountBody(FinancialInput):
     request_id: str = Field(min_length=36,max_length=36)
     item_code: str = Field(min_length=1,max_length=80)
     store_id: int = Field(gt=0)
     evidence_ref: str = Field(min_length=1,max_length=200)
     lines: list[LotCountLine] = Field(max_length=200)
 
-class ValuationCaptureBody(BaseModel):
+class ValuationCaptureBody(FinancialInput):
     request_id: str = Field(min_length=36,max_length=36)
     evidence_ref: str = Field(min_length=1,max_length=200)
 
-class ActivateLotBody(BaseModel):
+class ActivateLotBody(FinancialInput):
     item_code: str = Field(min_length=1,max_length=80)
     store_id: int = Field(gt=0)
     count_id: int = Field(gt=0)
@@ -50,7 +51,7 @@ def build_kpi_router(
     kpi_svc: ExecutiveKPIService,
     get_current_session: Callable,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/kpi", tags=["executive-kpi"])
+    router = APIRouter(route_class=DecimalJSONRoute, prefix="/api/kpi", tags=["executive-kpi"])
 
     @router.get("/executive")
     def api_executive_kpi(

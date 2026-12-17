@@ -1,9 +1,4 @@
-"""Windows Lab SQL Server 2014 (Compat 120) Live Verification Suite.
-Skipped automatically when LIVE_SQLSERVER_LAB=1 is not set (e.g., Linux sandbox).
-Run in Windows Lab via: acceptance\\run_sqlserver2014_lab.ps1
-"""
-from __future__ import annotations
-
+"""Opt-in Windows SQL Server 2014 Express acceptance on a fresh synthetic DB only."""
 import os
 import unittest
 
@@ -14,28 +9,36 @@ import unittest
 )
 class TestSqlServer2014LiveLab(unittest.TestCase):
     def test_01_engine_version_compat_120_and_migrations(self):
-        import pyodbc  # type: ignore
-        from app.config import load_settings
-        from app.db_bootstrap import upgrade_database
+        from contextlib import closing
+        from dataclasses import replace
+        from uuid import uuid4
+        import pyodbc
+        from app.db_bootstrap import ensure_database_initialized, MIGRATIONS
+        from acceptance.lab_settings import lab_config, verify_engine
 
-        settings = load_settings()
-        with pyodbc.connect(settings.sql.build_connection_string(), autocommit=True) as conn:
-            cur = conn.cursor()
-            cur.execute("SELECT @@VERSION, compatibility_level FROM sys.databases WHERE name = DB_NAME();")
-            ver, compat = cur.fetchone()
-            self.assertEqual(int(compat), 120, f"Expected compat 120, got {compat} ({ver})")
-
-        # Idempotent double upgrade check
-        r1 = upgrade_database(settings)
-        r2 = upgrade_database(settings)
-        self.assertTrue(r1.get("ok"))
-        self.assertTrue(r2.get("ok"))
-
-        with pyodbc.connect(settings.sql.build_connection_string(), autocommit=True) as conn:
-            cur = conn.cursor()
-            cur.execute("SELECT ScriptName FROM dbo.SchemaMigrations ORDER BY ScriptName;")
-            scripts = [str(r[0]) for r in cur.fetchall()]
-            self.assertIn("024_v1901_Patch.sql", scripts)
+        self.assertEqual(os.name, "nt")
+        self.assertEqual(os.environ.get("MOIT_SQL_LAB_KIND"), "windows2014")
+        server=os.environ["MOIT_LAB_SERVER"]
+        self.assertTrue(server and not any(c in server for c in ";{}\r\n"))
+        cfg=lab_config(server,"ERP_P23_LAB_"+uuid4().hex[:12])
+        self.assertEqual(cfg.sql.resolve_driver(),"ODBC Driver 17 for SQL Server")
+        def connect(sql):
+            return closing(pyodbc.connect(sql.build_connection_string(),autocommit=True))
+        with connect(replace(cfg.sql,database="master")) as db:
+            verify_engine(db)
+        created=ensure_database_initialized(cfg,install=True)
+        self.assertEqual(created["status"],"initialized_fresh")
+        with connect(cfg.sql) as db:
+            verify_engine(db,database=True)
+        for _ in range(2):
+            result=ensure_database_initialized(cfg,auto_migrate=True)
+            self.assertEqual(result["applied_migrations"],[])
+            self.assertEqual(result["verified_migrations"],sorted(MIGRATIONS))
+        with connect(cfg.sql) as db:
+            rows=db.cursor().execute("SELECT ScriptName FROM dbo.SchemaMigrations ORDER BY ScriptName").fetchall()
+            scripts=[str(row[0]) for row in rows]
+            self.assertIn("024_v1901_Patch.sql",scripts)
+            self.assertEqual(scripts,sorted(MIGRATIONS))
 
 
 if __name__ == "__main__":

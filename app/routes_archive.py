@@ -8,7 +8,8 @@ import time
 from typing import Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, Field
+from .decimal_route import FinancialInput, DecimalJSONRoute
+from pydantic import Field
 
 from .archive_store import ArchiveDmsService
 from .archive_acl import ArchiveACL
@@ -17,17 +18,17 @@ from .policies_store import PolicyDisabledError
 from .security import build_content_disposition
 
 
-class CreateFolderPayload(BaseModel):
+class CreateFolderPayload(FinancialInput):
     folder_name: str = Field(..., min_length=1, max_length=200)
     parent_folder_id: Optional[int] = None
     password: Optional[str] = None
 
 
-class UnlockPayload(BaseModel):
+class UnlockPayload(FinancialInput):
     password: str = ""
 
 
-class SaveDocumentPayload(BaseModel):
+class SaveDocumentPayload(FinancialInput):
     title: str = Field(..., min_length=1, max_length=300)
     document_type: str = "وثيقة رسمية"
     reference_no: str = ""
@@ -41,27 +42,27 @@ class SaveDocumentPayload(BaseModel):
     content_base64: str = Field(..., min_length=1, max_length=4 * ((25 * 1024 * 1024 + 2) // 3))
 
 
-class CreateGroupPayload(BaseModel):
+class CreateGroupPayload(FinancialInput):
     group_name: str = Field(..., min_length=2, max_length=150)
     description: str = ""
 
 
-class MoveDocumentPayload(BaseModel):
+class MoveDocumentPayload(FinancialInput):
     folder_id: int
 
 
-class SetPasswordPayload(BaseModel):
+class SetPasswordPayload(FinancialInput):
     password: Optional[str] = None
 
 
-class FolderGroupPermPayload(BaseModel):
+class FolderGroupPermPayload(FinancialInput):
     group_id: int
     can_view: bool = True
     can_upload: bool = False
     can_delete: bool = False
 
 
-class GroupMemberPayload(BaseModel):
+class GroupMemberPayload(FinancialInput):
     user_id: int
 
 
@@ -76,7 +77,7 @@ def _map_archive_err(exc: Exception) -> HTTPException:
 
 
 def build_archive_router(archive_svc: ArchiveDmsService, get_current_session: Callable, policies_svc=None) -> APIRouter:
-    router = APIRouter(prefix="/api/archive", tags=["ArchiveDMS"])
+    router = APIRouter(route_class=DecimalJSONRoute, prefix="/api/archive", tags=["ArchiveDMS"])
 
     @router.get("/folders")
     def api_list_folders(session=Depends(get_current_session)):
