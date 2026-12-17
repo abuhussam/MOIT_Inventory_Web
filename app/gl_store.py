@@ -235,7 +235,7 @@ class GeneralLedgerService:
     ) -> Dict[str, Any]:
         jdate = validate_iso_date(journal_date, "تاريخ القيد", required=True)
         desc = nvarchar(description, 400)
-        if source_module == "MANUAL":
+        if source_module in ("MANUAL", "IMPORT"):
             for line in lines:
                 nvarchar(line.get("line_notes"),300)
         if not desc:
@@ -256,7 +256,7 @@ class GeneralLedgerService:
             if not any(int(b["branch_id"]) == int(branch_id) for b in branches):
                 raise ValueError("الفرع المحدد غير موجود.")
 
-        if source_module == "MANUAL":
+        if source_module in ("MANUAL", "IMPORT"):
             if not any(int(b["branch_id"]) == int(branch_id) and b.get("is_active",True) for b in branches):
                 raise ValueError("الفرع موقوف.")
             centers = {c["cost_center_id"] for c in self.acct.list_cost_centers(include_inactive=True) if c.get("is_active",True)}

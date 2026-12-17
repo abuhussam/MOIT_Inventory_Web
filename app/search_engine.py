@@ -131,6 +131,10 @@ class InvertedPrefixIndex:
             matched = [self._records[i] for i, blob in enumerate(self._norm_blobs) if all(t in blob for t in terms)]
             return matched[:limit]
 
+        # Prefix buckets are capped at 12 characters. Match the rest before limiting.
+        long_terms = [term for term in terms if len(term)>12]
+        if long_terms:
+            candidate_ids = {i for i in candidate_ids if all(t in self._norm_blobs[i] for t in long_terms)}
         ordered = sorted(candidate_ids)
         return [self._records[i] for i in ordered[:limit]]
 

@@ -326,6 +326,56 @@ def run(server, evidence=None):
             rejected=cur.execute("SELECT name FROM sys."+catalog+" WHERE is_disabled=1 OR is_not_trusted=1").fetchall()
             print("constraint review",catalog,len(rejected),flush=True)
         print("PASS independent restore: row hashes, attachments, CHECKDB, CHECKCONSTRAINTS and journal cross-check",flush=True)
+    from io import BytesIO
+    from openpyxl import Workbook
+    # Exercise a financial write on the independent restored database only.
+    restored=create_app(settings=isolated)
+    require(restored.state.schema_ready,"restored SQL application readiness")
+    importer=restored.state.import_svc
+    book=Workbook()
+    book.active.append(["voucher_ref","journal_date","description","account_code","debit","credit"])
+    for ref in ("0001","0002"):
+        book.active.append([ref,today,"دفعة اختبار","1105","15.0001",0])
+        book.active.append([ref,today,"دفعة اختبار","3101",0,"15.0001"])
+    stream=BytesIO()
+    book.save(stream)
+    book.close()
+    batch=stream.getvalue()
+    original_create=importer.gl.create_journal
+    def fail_second(**kwargs):
+        result=original_create(**kwargs)
+        if "0002" in kwargs["description"]:
+            raise RuntimeError("injected second import journal")
+        return result
+    with patch.object(importer.gl,"create_journal",side_effect=fail_second):
+        try:
+            importer.commit_import("journals",batch,"skip",1)
+        except RuntimeError as exc:
+            require(str(exc)=="injected second import journal","unexpected batch failure")
+        else:
+            raise RuntimeError("batch fault not injected")
+    require(snapshot(separate)==before_restore,"SQL batch rollback left partial writes")
+    with ThreadPoolExecutor(5) as workers:
+        receipts=list(workers.map(lambda _:importer.commit_import("journals",batch,"skip",1),range(5)))
+    require(all(r==receipts[0] and r['inserted']==2 for r in receipts),"inconsistent SQL receipts")
+    with separate._connect() as db:
+        cur=db.cursor()
+        imported=cur.execute("SELECT TotalDebitBase,TotalCreditBase FROM dbo.JournalHeaders WHERE SourceModule=N'IMPORT' AND Status=N'POSTED'").fetchall()
+        require(len(imported)==2 and all(tuple(r)==(Decimal('15.0001'),)*2 for r in imported),"exact imported amounts and count")
+        print("PASS restored SQL: 2nd journal fault, full rollback, 5 identical concurrent imports, exactly 2 balanced journals",flush=True)
+        catalog={}
+        for key,sql in {
+              "columns":"SELECT SCHEMA_NAME(t.schema_id),t.name,c.name,TYPE_NAME(c.user_type_id),c.max_length,c.precision,c.scale,c.is_nullable,c.is_identity,c.is_computed,d.definition FROM sys.tables t JOIN sys.columns c ON t.object_id=c.object_id LEFT JOIN sys.default_constraints d ON d.object_id=c.default_object_id WHERE t.is_ms_shipped=0 ORDER BY t.name,c.column_id",
+              "indexes":"SELECT OBJECT_NAME(i.object_id),i.name,i.is_unique,i.is_primary_key,i.is_disabled,c.name,k.key_ordinal,k.is_included_column FROM sys.indexes i JOIN sys.index_columns k ON k.object_id=i.object_id AND k.index_id=i.index_id JOIN sys.columns c ON c.object_id=k.object_id AND c.column_id=k.column_id JOIN sys.tables t ON t.object_id=i.object_id WHERE t.is_ms_shipped=0 ORDER BY 1,2,7",
+              "foreign_keys":"SELECT f.name,OBJECT_NAME(f.parent_object_id),COL_NAME(f.parent_object_id,k.parent_column_id),OBJECT_NAME(f.referenced_object_id),COL_NAME(f.referenced_object_id,k.referenced_column_id),f.is_disabled,f.is_not_trusted FROM sys.foreign_keys f JOIN sys.foreign_key_columns k ON k.constraint_object_id=f.object_id ORDER BY 1",
+              "checks":"SELECT OBJECT_NAME(parent_object_id),name,definition,is_disabled,is_not_trusted FROM sys.check_constraints ORDER BY 1,2",
+              "objects":"SELECT SCHEMA_NAME(schema_id),name,type_desc FROM sys.objects WHERE is_ms_shipped=0 ORDER BY 1,2",
+              "tables":"SELECT t.name,SUM(p.rows) FROM sys.tables t JOIN sys.partitions p ON p.object_id=t.object_id WHERE t.is_ms_shipped=0 AND p.index_id IN (0,1) GROUP BY t.name ORDER BY 1"
+        }.items():
+            catalog[key]=[list(row) for row in cur.execute(sql).fetchall()]
+        if evidence:
+            Path(evidence).with_name("SQL_CATALOG.json").write_text(json.dumps(catalog,ensure_ascii=False),encoding="utf8")
+        print("SQL CATALOG",json.dumps({k:len(v) for k,v in catalog.items()}),flush=True)
     mutation=dict(purchase,request_id=str(uuid4()),lines=[dict(purchase['lines'][0],quantity=1)])
     svc.create_purchase_invoice(mutation,1)
     require(snapshot()!=before_restore,'post-backup mutation exists')

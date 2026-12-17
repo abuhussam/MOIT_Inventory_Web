@@ -143,7 +143,7 @@ def build_import_router(
         except Exception as exc:
             raise HTTPException(
                 status_code=500,
-                detail="تعذّر إتمام الحفظ الذري للدفعة؛ تم التراجع الكامل دون تعديل أي بيانات.",
+                detail="تعذّر تأكيد حفظ الدفعة. راجع السجل قبل إعادة المحاولة.",
             ) from exc
 
         if search_svc is not None and hasattr(search_svc, "invalidate_all"):

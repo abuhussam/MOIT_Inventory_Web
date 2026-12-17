@@ -561,6 +561,7 @@ def create_app(
     ops_svc.attach_accounting_engine(gl_svc=gl_svc, purchasing_svc=purchasing_svc, posting_svc=posting_profiles_svc)
     app.include_router(build_posting_profiles_router(posting_profiles_svc, get_current_session, gl_svc=gl_svc))
     import_svc = BulkImportService(data_store, master_svc, acct_svc=acct_svc, gl_svc=gl_svc)
+    import_svc.approvals = approvals_svc
     app.state.import_svc = import_svc
     app.include_router(build_import_router(import_svc, get_current_session, turbo_svc))
 

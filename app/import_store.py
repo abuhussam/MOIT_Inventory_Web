@@ -11,6 +11,11 @@ Provides:
 from __future__ import annotations
 
 import copy
+import hashlib
+from uuid import UUID
+from .amounts import decimal_value, legacy_exact_number, positive_amount, product
+from .validators import nvarchar, validate_iso_date
+from .posting_transaction import financial_operation
 import io
 import re
 from collections import deque
@@ -205,7 +210,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
             {"key": "account_code", "header": "كود الحساب", "required": True, "width": 16, "aliases": ["كود الحساب", "رمز الحساب", "account_code"]},
             {"key": "debit", "header": "مدين", "required": False, "width": 16, "aliases": ["مدين", "debit"]},
             {"key": "credit", "header": "دائن", "required": False, "width": 16, "aliases": ["دائن", "credit"]},
-            {"key": "currency_code", "header": "العملة (اختياري)", "required": False, "width": 14, "aliases": ["العملة", "رمز العملة", "currency_code", "currency"]},
+            {"key": "currency_code", "header": "العملة (اختياري)", "required": False, "width": 14, "aliases": ["العملة", "رمز العملة", "كود العملة", "currency_code", "currency"]},
             {"key": "exchange_rate", "header": "سعر الصرف (اختياري)", "required": False, "width": 16, "aliases": ["سعر الصرف", "exchange_rate", "rate"]},
             {"key": "cost_center_code", "header": "مركز التكلفة (اختياري)", "required": False, "width": 18, "aliases": ["مركز التكلفة", "كود مركز التكلفة", "cost_center_code"]},
             {"key": "line_notes", "header": "ملاحظة السطر", "required": False, "width": 24, "aliases": ["ملاحظة السطر", "ملاحظات", "line_notes"]},
@@ -299,6 +304,7 @@ class BulkImportService:
         self.master = master_svc
         self.acct = acct_svc
         self.gl = gl_svc
+        self.approvals = None
         self.is_demo = isinstance(store, DemoDataStore)
 
     # ------------------------------------------------------------------
@@ -497,7 +503,9 @@ class BulkImportService:
             col_index_by_key: Dict[str, int] = {}
             for idx, raw_h in enumerate(header_row, start=1):
                 nk = norm_arabic_key(raw_h)
-                if nk in alias_map and alias_map[nk] not in col_index_by_key:
+                if nk in alias_map and alias_map[nk] in col_index_by_key:
+                    raise ValueError(f"يوجد أكثر من عمود للحقل {alias_map[nk]}. يرجى تصحيح العناوين.")
+                if nk in alias_map:
                     col_index_by_key[alias_map[nk]] = idx
 
             missing_headers = [c["header"] for c in cols if c["required"] and c["key"] not in col_index_by_key]
@@ -513,6 +521,8 @@ class BulkImportService:
                 any_non_empty = False
                 for col in cols:
                     cidx = col_index_by_key.get(col["key"])
+                    if ekey == "journals" and cidx and ws_raw.cell(row=r,column=cidx).data_type == "f":
+                        raise ValueError(f"الصف {r}: يلزم إدخال قيمة ثابتة بدلاً من صيغة Excel للقيد.")
                     val = ws.cell(row=r, column=cidx).value if cidx else None
                     if val is None and cidx:
                         raw_val = ws_raw.cell(row=r, column=cidx).value
@@ -1061,7 +1071,10 @@ class BulkImportService:
                 errors.append("تاريخ القيد إلزامي.")
             else:
                 try:
+                    jdate = validate_iso_date(jdate,required=True)
                     self.gl._resolve_open_period(jdate)
+                    nvarchar(f"[{vref}] {desc}",400)
+                    nvarchar(lnotes,300)
                 except ValueError as exc:
                     errors.append(str(exc))
             if not desc:
@@ -1082,22 +1095,24 @@ class BulkImportService:
                 errors.append(f"رمز العملة «{ccode}» غير موجود.")
 
             rate_val = 1.0
-            if cur_obj and not cur_obj["is_base"]:
-                r_raw = sanitize_cell_text(raw.get("exchange_rate"))
-                if r_raw:
-                    try:
-                        rate_val = float(r_raw)
-                        if rate_val <= 0:
-                            errors.append("سعر الصرف يجب أن يكون أكبر من صفر.")
-                    except ValueError:
-                        errors.append("سعر الصرف غير صالح.")
-                else:
-                    try:
-                        rate_val = self.acct.get_effective_rate(cur_obj["currency_id"], jdate) if jdate else float(cur_obj.get("latest_rate") or 1.0)
-                    except Exception:
-                        rate_val = float(cur_obj.get("latest_rate") or 1.0)
+            if not cur_obj or not cur_obj.get("is_active",True):
+                errors.append("العملة غير متاحة أو موقوفة.")
+            else:
+                # Never strip a leading minus or replace missing historical FX with today's rate.
+                raw_rate = raw.get("exchange_rate")
+                try:
+                    if raw_rate is not None and str(raw_rate).strip():
+                        rate_val = positive_amount(raw_rate,6)
+                        if cur_obj["is_base"] and decimal_value(raw_rate) != 1:
+                            errors.append("يجب أن يكون سعر العملة الأساسية واحداً.")
+                    elif not cur_obj["is_base"]:
+                        rate_val = positive_amount(self.acct.get_effective_rate(cur_obj["currency_id"],jdate),6)
+                except ValueError:
+                    errors.append("سعر الصرف غير صالح أو غير متاح في تاريخ القيد.")
 
             cc_obj = cc_by_code.get(norm_arabic_key(cc_code)) if cc_code else None
+            if cc_obj and not cc_obj.get("is_active",True):
+                errors.append("مركز التكلفة موقوف.")
             if cc_code and not cc_obj:
                 errors.append(f"مركز التكلفة «{cc_code}» غير موجود.")
             if acc and acc.get("require_cost_center") and not cc_obj:
@@ -1107,10 +1122,12 @@ class BulkImportService:
                 if v is None or str(v).strip() == "":
                     return 0.0, None
                 try:
-                    f = float(v)
-                    return (f, None) if f >= 0 else (0.0, "لا يُسمح بمبالغ سالبة.")
+                    number = decimal_value(v)
+                    if number < 0:
+                        return 0.0, "لا يُسمح بمبالغ سالبة."
+                    return (positive_amount(number) if number else 0.0), None
                 except ValueError:
-                    return 0.0, f"قيمة رقمية غير صالحة ({v})."
+                    return 0.0, "قيمة رقمية غير صالحة أو غير قابلة للتخزين."
 
             dr, e1 = _num(raw.get("debit"))
             cr, e2 = _num(raw.get("credit"))
@@ -1121,8 +1138,14 @@ class BulkImportService:
             elif dr <= 0 and cr <= 0 and not e1 and not e2:
                 errors.append("يجب إدخال مبلغ أكبر من صفر في المدين أو الدائن.")
 
-            dr_base = round(dr * rate_val, 4)
-            cr_base = round(cr * rate_val, 4)
+            try:
+                dr_base = product(dr,rate_val)
+                cr_base = product(cr,rate_val)
+                if (dr or cr) and not (dr_base or cr_base):
+                    errors.append("قيمة السطر بالعملة الأساسية تساوي صفراً بعد التقريب.")
+            except ValueError as exc:
+                errors.append(str(exc))
+                dr_base = cr_base = None
             vouchers.setdefault(vref or f"__row_{row_num}", []).append(idx)
 
             out.append({
@@ -1154,13 +1177,26 @@ class BulkImportService:
                     out[i]["status"] = "ERROR"
                     out[i]["reason"] = (out[i]["reason"] + "؛ " if out[i]["status"] == "ERROR" and "سليم" not in out[i]["reason"] else "") + f"القيد «{vref}» يحتوي على سطر واحد فقط (يجب سطران على الأقل)."
                 continue
-            tot_dr = round(sum(out[i]["_parsed"]["debit_base"] for i in idxs), 4)
-            tot_cr = round(sum(out[i]["_parsed"]["credit_base"] for i in idxs), 4)
-            if abs(tot_dr - tot_cr) > 0.0001:
-                msg = f"القيد «{vref}» غير متوازن: المدين ({tot_dr:,.2f}) ≠ الدائن ({tot_cr:,.2f}) — الفرق ({abs(tot_dr - tot_cr):,.2f})."
+            group = [out[i]["_parsed"] for i in idxs]
+            reason = ""
+            if len({(r["journal_date"],r["description"]) for r in group}) != 1:
+                reason = "تعارض تاريخ أو بيان القيد الواحد."
+            elif any(out[i]["status"]=="ERROR" for i in idxs):
+                reason = "يوجد سطر غير صالح في القيد ذاته."
+            else:
+                try:
+                    debit = sum(decimal_value(r["debit_base"]) for r in group)
+                    credit = sum(decimal_value(r["credit_base"]) for r in group)
+                    legacy_exact_number(debit)
+                    legacy_exact_number(credit)
+                    if debit != credit:
+                        reason = f"القيد «{vref}» غير متوازن. الفرق {abs(debit-credit):,.4f}."
+                except ValueError as exc:
+                    reason = str(exc)
+            if reason:
                 for i in idxs:
-                    out[i]["status"] = "ERROR"
-                    out[i]["reason"] = msg
+                    if out[i]["status"] != "ERROR":
+                        out[i].update(status="ERROR",reason=reason)
         return out
 
     def _analyze_units(self, raw_rows: List[Dict[str, Any]], dup_mode: str) -> List[Dict[str, Any]]:
@@ -1420,8 +1456,22 @@ class BulkImportService:
         duplicate_mode: str,
         actor_id: int,
     ) -> Dict[str, Any]:
-        """Re-validate on server and execute atomically (all-or-nothing)."""
+        """Only a byte-identical journal batch by the same actor can replay its receipt."""
         ekey = resolve_entity_key(entity)
+        if ekey == "journals":
+            if (duplicate_mode or "skip").strip().lower() not in ("skip","update"):
+                raise ValueError("سياسة التكرار غير صالحة.")
+            digest = hashlib.sha256(file_bytes).hexdigest()
+            key = {"request_id":str(UUID(hex=digest[:32])), "sha256":digest}
+            return self._post_journal_batch(key, actor_id, file_bytes, duplicate_mode)
+        return self._commit_validated(ekey,file_bytes,duplicate_mode,actor_id)
+
+    @financial_operation
+    def _post_journal_batch(self, data, actor_id, file_bytes, duplicate_mode):
+        return self._commit_validated("journals",file_bytes,duplicate_mode,actor_id)
+
+    def _commit_validated(self, ekey, file_bytes, duplicate_mode, actor_id):
+        pending = 0
         spec = ENTITY_SPECS[ekey]
         preview = self.preview_import(ekey, file_bytes, duplicate_mode)
         summary = preview["summary"]
@@ -1452,14 +1502,21 @@ class BulkImportService:
             inserted = 0
             for vref, glines in groups.items():
                 first = glines[0]
-                self.gl.create_journal(
+                amount = sum(decimal_value(row["debit_base"]) for row in glines)
+                hold = self.approvals is not None and self.approvals.requires_approval(amount)
+                journal = self.gl.create_journal(
                     journal_date=first["journal_date"],
                     description=f"[{vref}] {first['description']}",
                     lines=glines,
                     actor_id=actor_id,
                     source_module="IMPORT",
-                    status_val="POSTED",
+                    status_val="DRAFT" if hold else "POSTED",
                 )
+                if hold:
+                    self.approvals.submit_request(module_code="GENERAL_LEDGER",entity_type="GL_JOURNAL",
+                        entity_id=journal["journal_id"],document_no=journal["journal_no"],amount_base=amount,
+                        summary_ar=f"قيد مستورد بانتظار الاعتماد {journal['journal_no']}",maker_user_id=actor_id)
+                    pending += 1
                 inserted += 1
             updated, skipped = 0, 0
         elif self.is_demo:
@@ -1481,7 +1538,9 @@ class BulkImportService:
             "updated": updated,
             "skipped": skipped,
             "total_rows": preview["total_rows"],
-            "message": f"تم اعتماد الاستيراد بنجاح: إضافة {inserted}، تحديث {updated}، تخطي {skipped}.",
+            **({"pending_approval": pending} if ekey == "journals" else {}),
+            "message": f"تم حفظ الدفعة. إضافة {inserted}، تحديث {updated}، تخطي {skipped}."
+                       + (f" بانتظار الاعتماد المزدوج {pending}." if pending else ""),
         }
 
     def _commit_demo(self, ekey: str, ordered_rows: List[Dict[str, Any]]) -> Tuple[int, int, int]:

@@ -423,9 +423,8 @@ class SalesService:
     ) -> Dict[str, Any]:
         sp = nonnegative_amount(sale_price_base)
         mp = nonnegative_amount(min_price_base)
-        if not any(int(u["unit_id"]) == int(unit_id) and u.get("is_active",True)
-                   for u in self.master.list_item_units(item_id)):
-            raise ValueError("الوحدة غير مرتبطة بالصنف أو غير نشطة.")
+        # Honor the existing legacy Items.UnitId fallback when no ItemUnits row exists.
+        self.purchasing._resolve_conversion_factor(item_id,unit_id)
         if mp > sp and not (pricing_currency_id and pricing_unit_price):
             raise ValueError("الحد الأدنى للسعر لا يمكن أن يتجاوز سعر البيع.")
         pcid = int(pricing_currency_id) if pricing_currency_id not in (None, "", 0) else None
