@@ -4,6 +4,10 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 
 def decimal_value(value):
     try:
+        if isinstance(value,str):
+            if "_" in value:
+                raise ValueError
+            value = value.replace("٫", ".")
         n = Decimal(str(value))
     except (ValueError, InvalidOperation):
         raise ValueError("القيمة الرقمية غير صالحة.") from None
@@ -143,3 +147,10 @@ def allocate_amount(total, weights):
         target = quant(total * cumulative / denominator)
         yield legacy_exact_number(target - previous)
         previous = target
+
+
+def conversion_factor_value(value):
+    exact = decimal_value(value)
+    if exact <= 0 or quant(exact, 6) != exact:
+        raise ValueError("معامل التحويل يجب أن يكون موجباً وبدقة ست خانات عشرية كحد أقصى.")
+    return legacy_exact_number(exact, 6)

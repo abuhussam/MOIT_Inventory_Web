@@ -5,11 +5,11 @@ from typing import Callable, List, Optional
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from .amounts import legacy_input_number
 
-from .decimal_route import DecimalJSONRoute
+from .decimal_route import DecimalJSONRoute, FinancialInput
 from .permissions import enforce_permission
 from .pos_barcodes import lookup_unit_barcode
 from .inventory_lot_live import pos_plan
@@ -19,7 +19,7 @@ from .policies_store import PolicyDisabledError
 from .sales_store import SalesService
 
 
-class CustomerPayload(BaseModel):
+class CustomerPayload(FinancialInput):
     customer_code: Optional[str] = None
     customer_name: str
     phone: str = ""
@@ -37,7 +37,7 @@ class CustomerUpdatePayload(CustomerPayload):
     customer_name: Optional[str] = None
 
 
-class ItemPricePayload(BaseModel):
+class ItemPricePayload(FinancialInput):
     item_id: int
     unit_id: int
     sale_price_base: float
@@ -46,7 +46,7 @@ class ItemPricePayload(BaseModel):
     pricing_unit_price: Optional[float] = None
 
 
-class SalesLinePayload(BaseModel):
+class SalesLinePayload(FinancialInput):
     item_id: int
     unit_id: int
     quantity: float
@@ -63,13 +63,13 @@ class SalesLinePayload(BaseModel):
     is_vat_recoverable: Optional[bool] = None
 
 
-class MixedTenderPayload(BaseModel):
+class MixedTenderPayload(FinancialInput):
     method: str = Field(max_length=8)
     target_id: int = Field(gt=0)
     amount: str = Field(max_length=40)
 
 
-class SalesInvoicePayload(BaseModel):
+class SalesInvoicePayload(FinancialInput):
     @field_validator("exchange_rate", "discount_foreign", "tax_foreign", "vat_rate", mode="before")
     @classmethod
     def preserve_numeric_input(cls, value):
@@ -100,11 +100,11 @@ class SalesInvoicePayload(BaseModel):
     lines: List[SalesLinePayload]
 
 
-class PosLotPlanBody(BaseModel):
+class PosLotPlanBody(FinancialInput):
     store_id: int = Field(gt=0)
     lines: List[SalesLinePayload] = Field(min_length=1,max_length=100)
 
-class SalesCancelPayload(BaseModel):
+class SalesCancelPayload(FinancialInput):
     cancel_date: str
     reason: str
 

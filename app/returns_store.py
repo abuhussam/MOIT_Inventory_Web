@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 from .amounts import decimal_value, quant, positive_amount, legacy_exact_number, remaining_return_amounts, cumulative_return_cost, stock_quantity
 from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .posting_transaction import BorrowedConnection, financial_operation
-from .validators import validate_finite_number, validate_iso_date
+from .validators import nvarchar, validate_finite_number, validate_iso_date
 
 
 SALES_REFUND_TYPES = ("CREDIT_NOTE", "CASH", "BANK")
@@ -452,7 +452,7 @@ class PartialReturnsService:
                 raise ValueError("حدد جهة رد المبلغ الأصلية صراحةً.")
             validate_refund(self.store,inv,refund_type,target,credit_refund_acc,tot_net_b)
 
-        reason = str(data.get("reason") or "").strip()[:400]
+        reason = nvarchar(data.get("reason") or "", 400)
         br_id = int(inv["branch_id"])
         store_id = int(inv["store_id"])
         cur_id = int(inv["currency_id"])
@@ -799,7 +799,7 @@ class PartialReturnsService:
         bank_acc_id = int(data["bank_account_id"]) if data.get("bank_account_id") else None
         debit_refund_acc = self._resolve_refund_account(refund_type, int(sup["account_id"]), cash_box_id, bank_acc_id)
 
-        reason = str(data.get("reason") or "").strip()[:400]
+        reason = nvarchar(data.get("reason") or "", 400)
         br_id = int(inv["branch_id"])
         store_id = int(inv["store_id"])
         cur_id = int(inv["currency_id"])
@@ -1084,7 +1084,7 @@ class PartialReturnsService:
     @financial_operation
     def reverse_sales_return(self, return_id: int, reversal_date: str, reason: str, actor_id: int) -> Dict[str, Any]:
         rdate = validate_iso_date(reversal_date, "تاريخ عكس مرتجع المبيعات")
-        clean_reason = str(reason or "").strip()[:300]
+        clean_reason = nvarchar(reason or "", 300)
         if not clean_reason:
             raise ValueError("يجب ذكر سبب عكس مرتجع المبيعات.")
         # Validate fiscal period is open for reversal date
@@ -1200,7 +1200,7 @@ class PartialReturnsService:
     @financial_operation
     def reverse_purchase_return(self, return_id: int, reversal_date: str, reason: str, actor_id: int) -> Dict[str, Any]:
         rdate = validate_iso_date(reversal_date, "تاريخ عكس مرتجع المشتريات")
-        clean_reason = str(reason or "").strip()[:300]
+        clean_reason = nvarchar(reason or "", 300)
         if not clean_reason:
             raise ValueError("يجب ذكر سبب عكس مرتجع المشتريات.")
         # Validate fiscal period is open for reversal date

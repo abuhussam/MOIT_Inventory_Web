@@ -4,18 +4,18 @@ from __future__ import annotations
 from typing import Callable, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from .amounts import legacy_input_number
 from .posting_transaction import PostingConflict, committed_request
 
-from .decimal_route import DecimalJSONRoute
+from .decimal_route import DecimalJSONRoute, FinancialInput
 from .permissions import enforce_permission
 from .policies_store import PolicyDisabledError
 from .returns_store import PartialReturnsService
 
 
-class ReturnLinePayload(BaseModel):
+class ReturnLinePayload(FinancialInput):
     original_line_id: int
     quantity: float
 
@@ -25,12 +25,12 @@ class ReturnLinePayload(BaseModel):
         return legacy_input_number(value)
 
 
-class LotReturnRow(BaseModel):
+class LotReturnRow(FinancialInput):
     item_id: int = Field(gt=0)
     batch_code: Optional[str] = Field(default=None,max_length=100)
     quantity: str = Field(max_length=20)
 
-class SalesReturnPayload(BaseModel):
+class SalesReturnPayload(FinancialInput):
     request_id: Optional[str] = Field(None, max_length=36)
     original_invoice_id: int
     return_date: Optional[str] = None
@@ -42,7 +42,7 @@ class SalesReturnPayload(BaseModel):
     lot_returns: Optional[List[LotReturnRow]] = Field(default=None,max_length=200)
 
 
-class DistributedReturnPart(BaseModel):
+class DistributedReturnPart(FinancialInput):
     refund_type: str = Field(max_length=20)
     cash_box_id: Optional[int] = None
     bank_account_id: Optional[int] = None
@@ -50,7 +50,7 @@ class DistributedReturnPart(BaseModel):
     lot_returns: Optional[List[LotReturnRow]] = Field(default=None,max_length=200)
 
 
-class DistributedReturnPayload(BaseModel):
+class DistributedReturnPayload(FinancialInput):
     request_id: str = Field(min_length=36,max_length=36)
     original_invoice_id: int = Field(gt=0)
     return_date: str
@@ -58,12 +58,12 @@ class DistributedReturnPayload(BaseModel):
     parts: List[DistributedReturnPart] = Field(min_length=2,max_length=10)
 
 
-class ReturnReversePayload(BaseModel):
+class ReturnReversePayload(FinancialInput):
     reversal_date: str
     reason: str
 
 
-class PurchaseReturnPayload(BaseModel):
+class PurchaseReturnPayload(FinancialInput):
     request_id: Optional[str] = Field(None, max_length=36)
     original_invoice_id: int
     return_date: Optional[str] = None

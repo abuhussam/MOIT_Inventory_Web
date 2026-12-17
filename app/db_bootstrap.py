@@ -8,7 +8,7 @@ from typing import List
 
 from .config import AppSettings, BASE_DIR, SqlServerConfig, load_settings
 
-_GO_LINE_RE = re.compile(r"(?im)^[ \t]*GO[ \t]*(?:--[^\r\n]*)?$")
+_GO_LINE_RE = re.compile(r"(?im)^[ \t]*GO[ \t]*(?:--[^\r\n]*)?\r?$")
 
 
 def split_sql_batches(sql_text: str, target_db: str = "LocalInventoryDB") -> List[str]:
@@ -98,6 +98,8 @@ def _ledger(cur, hashes):
     cur.execute("SELECT ScriptName, ScriptChecksum FROM dbo.SchemaMigrations" if has_hashes else "SELECT ScriptName FROM dbo.SchemaMigrations")
     rows = cur.fetchall()
     already = {str(row[0]) for row in rows}
+    if already.difference(hashes):
+        raise RuntimeError("سجل الترقيات يحتوي ملفات غير معروفة لهذا الإصدار. تحقق من توافق النسخة.")
     verified = set()
     if has_hashes:
         for name, digest in rows:
@@ -188,6 +190,8 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
                     THROW 51039,N'مخطط إعادة تصنيف التشغيلات غير مكتمل.',1;
                 IF OBJECT_ID(N'dbo.InventoryValuationSnapshots',N'U') IS NULL OR OBJECT_ID(N'dbo.InventoryValuationItems',N'U') IS NULL OR OBJECT_ID(N'dbo.InventoryValuationStores',N'U') IS NULL
                     THROW 51040,N'مخطط أدلة تقييم المخزون غير مكتمل.',1;""")
+            while cur.nextset():
+                pass
             return {"status": "already_initialized", "database": database,
                     "verified_migrations": sorted(verified), "legacy_unverified": sorted(already - verified)}
         conn.autocommit = False
@@ -233,6 +237,8 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
                     THROW 51039,N'مخطط إعادة تصنيف التشغيلات غير مكتمل.',1;
                 IF OBJECT_ID(N'dbo.InventoryValuationSnapshots',N'U') IS NULL OR OBJECT_ID(N'dbo.InventoryValuationItems',N'U') IS NULL OR OBJECT_ID(N'dbo.InventoryValuationStores',N'U') IS NULL
                     THROW 51040,N'مخطط أدلة تقييم المخزون غير مكتمل.',1;""")
+            while cur.nextset():
+                pass
             conn.commit()
         except Exception:
             conn.rollback()

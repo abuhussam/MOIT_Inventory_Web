@@ -4,14 +4,14 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any, Callable, Optional
 
+from .decimal_route import DecimalJSONRoute, FinancialInput
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
 
 from .permissions import enforce_permission, has_permission
 from .vat_engine import VatReportService, compute_invoice_vat
 
 
-class VatPreviewPayload(BaseModel):
+class VatPreviewPayload(FinancialInput):
     subtotal_foreign: float = 0.0
     discount_foreign: float = 0.0
     exchange_rate: float = 1.0
@@ -25,7 +25,7 @@ def build_vat_router(
     policies_svc: Any,
     get_current_session: Callable,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/vat", tags=["vat-engine"])
+    router = APIRouter(route_class=DecimalJSONRoute, prefix="/api/vat", tags=["vat-engine"])
 
     @router.get("/return")
     def api_vat_return(

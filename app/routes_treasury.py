@@ -4,18 +4,18 @@ from __future__ import annotations
 from typing import Callable, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from .amounts import legacy_input_number
 
-from .decimal_route import DecimalJSONRoute
+from .decimal_route import DecimalJSONRoute, FinancialInput
 from .permissions import enforce_permission
 from .posting_transaction import PostingConflict
 from .policies_store import PolicyDisabledError
 from .treasury_store import TreasuryService
 
 
-class CashBoxPayload(BaseModel):
+class CashBoxPayload(FinancialInput):
     box_code: Optional[str] = None
     box_name: str
     branch_id: Optional[int] = None
@@ -24,7 +24,7 @@ class CashBoxPayload(BaseModel):
     is_active: bool = True
 
 
-class BankAccountPayload(BaseModel):
+class BankAccountPayload(FinancialInput):
     bank_code: Optional[str] = None
     bank_name: str
     account_number: str = ""
@@ -35,7 +35,7 @@ class BankAccountPayload(BaseModel):
     is_active: bool = True
 
 
-class VoucherAllocationPayload(BaseModel):
+class VoucherAllocationPayload(FinancialInput):
     invoice_type: Optional[str] = None
     invoice_id: int
     allocated_foreign: float
@@ -46,7 +46,7 @@ class VoucherAllocationPayload(BaseModel):
         return legacy_input_number(value)
 
 
-class VoucherCreatePayload(BaseModel):
+class VoucherCreatePayload(FinancialInput):
     @field_validator("exchange_rate", "amount_foreign", mode="before")
     @classmethod
     def preserve_numeric_input(cls, value):
@@ -73,18 +73,18 @@ class VoucherCreatePayload(BaseModel):
     allocations: List[VoucherAllocationPayload] = []
 
 
-class VoucherCancelPayload(BaseModel):
+class VoucherCancelPayload(FinancialInput):
     cancel_date: str
     reason: str
 
 
-class ChequeClearPayload(BaseModel):
+class ChequeClearPayload(FinancialInput):
     bank_account_id: int
     clear_date: str
     notes: str = ""
 
 
-class ChequeBouncePayload(BaseModel):
+class ChequeBouncePayload(FinancialInput):
     bounce_date: str
     reason: str
 

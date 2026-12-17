@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 from .accounting_store import AccountingCoreService
 from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .gl_store import GeneralLedgerService
-from .validators import validate_date_range, validate_finite_number, validate_iso_date
+from .validators import nvarchar, validate_date_range, validate_finite_number, validate_iso_date
 
 VOUCHER_TYPE_AR = {"RECEIPT": "سند قبض", "PAYMENT": "سند صرف"}
 METHOD_AR = {"CASH": "نقدي (صندوق)", "BANK": "تحويل بنكي", "CHEQUE": "شيك مؤجل"}
@@ -217,8 +217,8 @@ class TreasuryService:
         return rows
 
     def create_cash_box(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
-        code = str(data.get("box_code") or "").strip().upper()[:30]
-        name = str(data.get("box_name") or "").strip()[:150]
+        code = nvarchar(str(data.get("box_code") or "").upper(), 30)
+        name = nvarchar(data.get("box_name") or "", 150)
         if not name:
             raise ValueError("اسم الصندوق النقدي إلزامي.")
         branches = self.acct.list_branches()
@@ -266,7 +266,7 @@ class TreasuryService:
         return next(x for x in self.list_cash_boxes(True) if x["cash_box_id"] == new_id)
 
     def update_cash_box(self, cash_box_id: int, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
-        name = str(data.get("box_name") or "").strip()[:150]
+        name = nvarchar(data.get("box_name") or "", 150)
         if not name:
             raise ValueError("اسم الصندوق النقدي إلزامي.")
         is_active = bool(data.get("is_active", True))
@@ -336,10 +336,10 @@ class TreasuryService:
         return rows
 
     def create_bank_account(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
-        code = str(data.get("bank_code") or "").strip().upper()[:30]
-        name = str(data.get("bank_name") or "").strip()[:150]
-        acc_num = str(data.get("account_number") or "").strip()[:80]
-        iban = str(data.get("iban") or "").strip()[:80]
+        code = nvarchar(str(data.get("bank_code") or "").upper(), 30)
+        name = nvarchar(data.get("bank_name") or "", 150)
+        acc_num = nvarchar(data.get("account_number") or "", 80)
+        iban = nvarchar(data.get("iban") or "", 80)
         if not name:
             raise ValueError("اسم البنك / الحساب البنكي إلزامي.")
         branches = self.acct.list_branches()
@@ -388,11 +388,11 @@ class TreasuryService:
         return next(x for x in self.list_bank_accounts(True) if x["bank_account_id"] == new_id)
 
     def update_bank_account(self, bank_account_id: int, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
-        name = str(data.get("bank_name") or "").strip()[:150]
+        name = nvarchar(data.get("bank_name") or "", 150)
         if not name:
             raise ValueError("اسم البنك إلزامي.")
-        acc_num = str(data.get("account_number") or "").strip()[:80]
-        iban = str(data.get("iban") or "").strip()[:80]
+        acc_num = nvarchar(data.get("account_number") or "", 80)
+        iban = nvarchar(data.get("iban") or "", 80)
         is_active = bool(data.get("is_active", True))
         if self.is_demo:
             bnk = next((x for x in self.store.bank_accounts if int(x["bank_account_id"]) == int(bank_account_id)), None)  # type: ignore
@@ -625,10 +625,10 @@ class TreasuryService:
             raise ValueError("طريقة الدفع يجب أن تكون CASH أو BANK أو CHEQUE.")
 
         vdate = validate_iso_date(data.get("voucher_date"), "تاريخ السند")
-        desc = str(data.get("description") or "").strip()[:400]
+        desc = nvarchar(data.get("description") or "", 400)
         if not desc:
             raise ValueError("البيان العام للسند إلزامي.")
-        party = str(data.get("party_name") or "").strip()[:200]
+        party = nvarchar(data.get("party_name") or "", 200)
         amt_f = positive_amount(data.get("amount_foreign"))
         counter_acc_id = int(data.get("counter_account_id") or 0)
         if counter_acc_id <= 0:
@@ -664,9 +664,9 @@ class TreasuryService:
 
         cash_box_id: Optional[int] = None
         bank_acc_id: Optional[int] = None
-        cheque_no = str(data.get("cheque_no") or "").strip()[:60]
+        cheque_no = nvarchar(data.get("cheque_no") or "", 60)
         cheque_due = str(data.get("cheque_due_date") or "").strip()
-        cheque_bank_name = str(data.get("cheque_bank_name") or "").strip()[:150]
+        cheque_bank_name = nvarchar(data.get("cheque_bank_name") or "", 150)
 
         if method == "CASH":
             boxes = {b["cash_box_id"]: b for b in self.list_cash_boxes(include_inactive=False)}
@@ -1430,14 +1430,14 @@ class TreasuryService:
             raw_c["status"] = "CLEARED"
             raw_c["bank_account_id"] = int(bank_account_id)
             raw_c["clearing_journal_id"] = jv_id
-            raw_c["status_notes"] = str(notes or "").strip()[:300]
+            raw_c["status_notes"] = nvarchar(notes or "", 300)
         else:
             sql_store: SqlServerDataStore = self.store  # type: ignore
             with sql_store._connect() as conn:
                 cur = conn.cursor()
                 cur.execute(
                     "UPDATE dbo.Cheques SET Status = N'CLEARED', BankAccountId = ?, ClearingJournalId = ?, StatusNotes = ? WHERE ChequeId = ?;",
-                    (int(bank_account_id), jv_id, str(notes or "").strip()[:300], int(cheque_id)),
+                    (int(bank_account_id), jv_id, nvarchar(notes or "", 300), int(cheque_id)),
                 )
                 conn.commit()
         self.store.write_audit_log("Cheques", int(cheque_id), "CLEAR", f"تحصيل الشيك {chq['cheque_no']} بقيد {jv['journal_no']}", actor_id)
@@ -1449,7 +1449,7 @@ class TreasuryService:
         if chq["status"] != "PENDING":
             raise ValueError(f"لا يمكن إثبات ارتجاع شيك بحالة ({chq['status_ar']})؛ يُسمح بذلك للشيكات المعلقة فقط.")
         bdate = validate_iso_date(bounce_date, "تاريخ الارتجاع")
-        clean_reason = str(reason or "").strip()[:300]
+        clean_reason = nvarchar(reason or "", 300)
         if not clean_reason:
             raise ValueError("يجب ذكر سبب ارتجاع الشيك.")
 

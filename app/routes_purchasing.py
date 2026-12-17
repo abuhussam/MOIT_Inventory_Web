@@ -5,17 +5,17 @@ from typing import Callable, List, Optional
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from .amounts import legacy_input_number
 
-from .decimal_route import DecimalJSONRoute
+from .decimal_route import DecimalJSONRoute, FinancialInput
 from .permissions import enforce_permission
 from .posting_transaction import PostingConflict
 from .purchasing_store import PurchasingService
 
 
-class SupplierPayload(BaseModel):
+class SupplierPayload(FinancialInput):
     supplier_code: Optional[str] = None
     supplier_name: str
     phone: str = ""
@@ -31,7 +31,7 @@ class SupplierUpdatePayload(SupplierPayload):
     supplier_name: Optional[str] = None
 
 
-class PurchaseLinePayload(BaseModel):
+class PurchaseLinePayload(FinancialInput):
     item_id: int
     unit_id: int
     quantity: float
@@ -48,7 +48,7 @@ class PurchaseLinePayload(BaseModel):
     is_vat_recoverable: Optional[bool] = None
 
 
-class LandedCostPayload(BaseModel):
+class LandedCostPayload(FinancialInput):
     cost_type: str
     amount_base: float
 
@@ -61,13 +61,13 @@ class LandedCostPayload(BaseModel):
     notes: str = ""
 
 
-class LotReceiptPayload(BaseModel):
+class LotReceiptPayload(FinancialInput):
     item_id: int = Field(gt=0)
     batch_code: str = Field(min_length=1,max_length=100)
     expiry_date: date
     quantity: str = Field(max_length=20)
 
-class PurchaseInvoicePayload(BaseModel):
+class PurchaseInvoicePayload(FinancialInput):
     @field_validator("exchange_rate", "discount_foreign", "tax_foreign", "vat_rate", mode="before")
     @classmethod
     def preserve_numeric_input(cls, value):
@@ -96,7 +96,7 @@ class PurchaseInvoicePayload(BaseModel):
     lot_receipts: Optional[List[LotReceiptPayload]] = Field(default=None,max_length=200)
 
 
-class PurchaseCancelPayload(BaseModel):
+class PurchaseCancelPayload(FinancialInput):
     cancel_date: str
     reason: str
 

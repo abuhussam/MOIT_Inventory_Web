@@ -3,14 +3,14 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, Optional
 
+from .decimal_route import DecimalJSONRoute, FinancialInput
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
 
 from .approvals_store import ApprovalsAndGuideService
 from .permissions import enforce_permission
 
 
-class ApprovalSubmitPayload(BaseModel):
+class ApprovalSubmitPayload(FinancialInput):
     module_code: str = "MANUAL"
     entity_type: str = "CUSTOM"
     entity_id: Optional[int] = None
@@ -20,7 +20,7 @@ class ApprovalSubmitPayload(BaseModel):
     payload: Dict[str, Any] = {}
 
 
-class ApprovalDecisionPayload(BaseModel):
+class ApprovalDecisionPayload(FinancialInput):
     decision_note: str = ""
 
 
@@ -38,7 +38,7 @@ def build_approvals_router(
     approvals_svc: ApprovalsAndGuideService,
     get_current_session: Callable,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/approvals", tags=["maker-checker-and-guide"])
+    router = APIRouter(route_class=DecimalJSONRoute, prefix="/api/approvals", tags=["maker-checker-and-guide"])
 
     @router.get("")
     def api_list_approvals(

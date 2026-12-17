@@ -22,3 +22,6 @@ venv/
 /release-package/
 
 /backup-policy.local.json
+
+/runtime_security_state-*.json
+/runtime_security_state-*.lock

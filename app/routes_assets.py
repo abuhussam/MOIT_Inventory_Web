@@ -4,8 +4,8 @@ from __future__ import annotations
 from typing import Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, field_validator
-from .decimal_route import DecimalJSONRoute
+from pydantic import field_validator
+from .decimal_route import DecimalJSONRoute, FinancialInput
 from .amounts import legacy_input_number
 
 from .assets_store import FixedAssetsService
@@ -13,7 +13,7 @@ from .permissions import enforce_permission
 from .policies_store import PolicyDisabledError
 
 
-class FixedAssetCreatePayload(BaseModel):
+class FixedAssetCreatePayload(FinancialInput):
     asset_code: Optional[str] = None
     asset_name: str
     category_name: str = "عام"
@@ -34,13 +34,13 @@ class FixedAssetCreatePayload(BaseModel):
     notes: str = ""
 
 
-class DepreciationRunPayload(BaseModel):
+class DepreciationRunPayload(FinancialInput):
     period_ym: str
     run_date: Optional[str] = None
     asset_id: Optional[int] = None
 
 
-class AssetDisposalPayload(BaseModel):
+class AssetDisposalPayload(FinancialInput):
     disposal_date: str
     proceeds_base: float = 0.0
 

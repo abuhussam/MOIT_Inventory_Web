@@ -6,6 +6,7 @@ altering any underlying base-unit accounting values.
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, List
 
 
@@ -32,9 +33,11 @@ def format_unit_breakdown(
       - 12.5 -> "1 شريط + 2.5 حبة"
     """
     try:
-        qty = float(base_qty if base_qty is not None else 0.0)
-    except (TypeError, ValueError):
-        qty = 0.0
+        qty = float(base_qty)
+        if not math.isfinite(qty) or isinstance(base_qty, bool):
+            return "غير متاح"
+    except (TypeError, ValueError, OverflowError):
+        return "غير متاح"
 
     # Filter valid positive-factor active units and deduplicate by factor
     valid_units: List[Dict[str, Any]] = []
@@ -47,7 +50,7 @@ def format_unit_breakdown(
         except (TypeError, ValueError):
             continue
         uname = str(u.get("unit_name") or "").strip()
-        if cf <= 0 or not uname:
+        if not math.isfinite(cf) or cf <= 0 or not uname:
             continue
         key = round(cf, 6)
         if key in seen_factors:

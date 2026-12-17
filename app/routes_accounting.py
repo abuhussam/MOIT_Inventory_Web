@@ -4,8 +4,8 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, field_validator
-from .decimal_route import DecimalJSONRoute
+from pydantic import field_validator
+from .decimal_route import DecimalJSONRoute, FinancialInput
 from .amounts import legacy_input_number
 
 from .accounting_store import AccountingCoreService
@@ -13,7 +13,7 @@ from .permissions import enforce_permission
 from .policies_store import PolicyDisabledError
 
 
-class BranchPayload(BaseModel):
+class BranchPayload(FinancialInput):
     branch_code: str = ""
     branch_name: str
     address: str = ""
@@ -23,7 +23,7 @@ class BranchPayload(BaseModel):
     store_ids: List[int] = []
 
 
-class CurrencyPayload(BaseModel):
+class CurrencyPayload(FinancialInput):
     currency_code: str
     currency_name: str
     symbol: str = ""
@@ -34,7 +34,7 @@ class CurrencyPayload(BaseModel):
     max_deviation_pct: Optional[float] = None
 
 
-class ExchangeRatePayload(BaseModel):
+class ExchangeRatePayload(FinancialInput):
     currency_id: int
     rate_date: str
     exchange_rate: float
@@ -51,7 +51,7 @@ class ExchangeRatePayload(BaseModel):
         return None if value is None else legacy_input_number(value)
 
 
-class QuickFxUpdatePayload(BaseModel):
+class QuickFxUpdatePayload(FinancialInput):
     currency_id: int
     exchange_rate: float
     buy_rate: Optional[float] = None
@@ -66,25 +66,25 @@ class QuickFxUpdatePayload(BaseModel):
         return None if value is None else legacy_input_number(value)
 
 
-class FiscalYearPayload(BaseModel):
+class FiscalYearPayload(FinancialInput):
     year_code: str
     year_name: str
     start_date: str
     end_date: str
 
 
-class PeriodTogglePayload(BaseModel):
+class PeriodTogglePayload(FinancialInput):
     is_closed: Optional[bool] = None
     period_status: Optional[str] = None
     reason: str = ""
 
 
-class PostingWindowPayload(BaseModel):
+class PostingWindowPayload(FinancialInput):
     allowed_backdate_days: Optional[int] = None
     allowed_future_days: Optional[int] = None
 
 
-class AccountPayload(BaseModel):
+class AccountPayload(FinancialInput):
     is_monetary: Optional[bool] = None
     account_code: str = ""
     account_name: str
@@ -97,7 +97,7 @@ class AccountPayload(BaseModel):
     is_active: bool = True
 
 
-class CostCenterPayload(BaseModel):
+class CostCenterPayload(FinancialInput):
     center_code: str = ""
     center_name: str
     parent_center_id: Optional[int] = None

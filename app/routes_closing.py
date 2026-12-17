@@ -3,14 +3,14 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
+from .decimal_route import DecimalJSONRoute, FinancialInput
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
 
 from .closing_store import FiscalClosingService
 from .permissions import enforce_permission
 
 
-class FxRevalPayload(BaseModel):
+class FxRevalPayload(FinancialInput):
     currency_id: int
     reval_date: str
     closing_rate: float
@@ -20,7 +20,7 @@ class FxRevalPayload(BaseModel):
     reverse_date: Optional[str] = None
 
 
-class YearClosingPayload(BaseModel):
+class YearClosingPayload(FinancialInput):
     fiscal_year_id: int
     notes: str = ""
 
@@ -37,7 +37,7 @@ def build_closing_router(
     closing_svc: FiscalClosingService,
     get_current_session: Callable,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/closing", tags=["fiscal-closing"])
+    router = APIRouter(route_class=DecimalJSONRoute, prefix="/api/closing", tags=["fiscal-closing"])
 
     @router.get("/fx-reval/preview")
     def api_fx_preview(

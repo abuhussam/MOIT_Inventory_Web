@@ -217,7 +217,7 @@ def load_settings(config_path: Path | None = None) -> AppSettings:
         settings = AppSettings(mode=env_mode or "sqlserver")
         return settings
 
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw = json.loads(path.read_text(encoding="utf-8-sig"))
     hosts=raw.get("allowed_hosts",[])
     if not isinstance(hosts,list) or any(not isinstance(h,str) or not h.strip() or h=="*" for h in hosts):
         raise ValueError("allowed_hosts must contain explicit host names or IP addresses")

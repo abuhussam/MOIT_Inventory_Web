@@ -26,6 +26,13 @@ def validate_iso_date(
             raise ValueError(f"{field_label} مطلوب بصيغة YYYY-MM-DD.")
         return None
     # Allow YYYY-MM-DD or YYYY-MM-DDTHH:MM... (strip time portion if ISO timestamp)
+    if len(s) > 10:
+        try:
+            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.][0-9]+)?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?",s):
+                raise ValueError
+            datetime.fromisoformat(s)
+        except ValueError:
+            raise ValueError(f"صيغة {field_label} أو الوقت غير صالحة.") from None
     date_part = s[:10]
     if len(date_part) != 10 or date_part[4] != "-" or date_part[7] != "-":
         raise ValueError(f"صيغة {field_label} غير صالحة؛ يجب أن تكون YYYY-MM-DD.")
@@ -60,8 +67,10 @@ def validate_finite_number(
     if value is None:
         return None
     try:
+        if isinstance(value, bool):
+            raise ValueError
         num = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError(f"{field_label} يجب أن تكون رقماً صالحاً.")
     if not math.isfinite(num):
         raise ValueError(f"{field_label} يجب أن تكون قيمة رقمية منتهية وصالحة.")
@@ -82,3 +91,11 @@ def validate_username(username: str) -> str:
             "اسم المستخدم يجب أن يتكون من 3 إلى 50 حرفاً (أحرف إنجليزية وأرقام و . _ - فقط بدون مسافات)."
         )
     return u
+
+
+def nvarchar(value, limit):
+    """NVARCHAR(n) stores n UTF-16 code units. Never discard a suffix."""
+    text = str(value if value is not None else "").strip()
+    if len(text.encode("utf-16-le")) > limit * 2:
+        raise ValueError(f"النص أطول من سعة الحقل ({limit} وحدة). يرجى اختصاره.")
+    return text

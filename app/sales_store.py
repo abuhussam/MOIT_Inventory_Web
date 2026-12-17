@@ -16,7 +16,7 @@ Enforces strict accounting & inventory invariants in both SQL Server & Demo Mode
 """
 from __future__ import annotations
 from .record_scope import invoice_allowed, invoice_predicate
-from .posting_transaction import financial_operation
+from .posting_transaction import financial_operation, finish_sql_cursor
 from . import pos_mixed_store
 from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value, invoice_unit_price, add_amount, legacy_exact_number, nonnegative_amount, positive_amount, legacy_input_number
 
@@ -30,7 +30,7 @@ from .master_store import MasterDataService
 from .ops_store import OperationsService
 from .purchasing_store import PurchasingService
 from .treasury_store import TreasuryService
-from .validators import validate_finite_number, validate_iso_date
+from .validators import nvarchar, validate_finite_number, validate_iso_date
 from .vat_engine import compute_invoice_vat, compute_lines_vat
 
 SALE_PAY_AR = {"CASH": "نقدي (صندوق)", "BANK": "تحويل بنكي", "CREDIT": "آجل (ذمم عملاء)", "MIXED": "دفع مختلط"}
@@ -217,14 +217,14 @@ class SalesService:
         return rows
 
     def create_customer(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
-        code = str(data.get("customer_code") or "").strip().upper()[:30]
-        name = str(data.get("customer_name") or "").strip()[:200]
+        code = nvarchar(str(data.get("customer_code") or "").upper(), 30)
+        name = nvarchar(data.get("customer_name"), 200)
         if not name:
             raise ValueError("اسم العميل إلزامي.")
-        phone = str(data.get("phone") or "").strip()[:60]
-        email = str(data.get("email") or "").strip()[:120]
-        address = str(data.get("address") or "").strip()[:250]
-        tax_no = str(data.get("tax_no") or "").strip()[:80]
+        phone = nvarchar(data.get("phone"), 60)
+        email = nvarchar(data.get("email"), 120)
+        address = nvarchar(data.get("address"), 250)
+        tax_no = nvarchar(data.get("tax_no"), 80)
         climit = quant(decimal_value(data.get("credit_limit_base", 0)))
         if decimal_value(data.get("credit_limit_base", 0)) < 0:
             raise ValueError("حد الائتمان لا يمكن أن يكون سالباً.")
@@ -304,7 +304,7 @@ class SalesService:
         for key, limit in (("customer_name", 200), ("phone", 60), ("email", 120),
                            ("address", 250), ("tax_no", 80)):
             if key in data:
-                changes[key] = str(data[key] or "").strip()[:limit]
+                changes[key] = nvarchar(data[key], limit)
         if "customer_name" in changes and not changes["customer_name"]:
             raise ValueError("اسم العميل إلزامي.")
         if "credit_limit_base" in data:
@@ -410,6 +410,7 @@ class SalesService:
             r["pricing_currency_code"] = curs_map.get(int(pcid), {}).get("currency_code", "") if pcid else ""
         return rows
 
+    @financial_operation
     def upsert_item_price(
         self,
         item_id: int,
@@ -420,16 +421,21 @@ class SalesService:
         pricing_currency_id: Optional[int] = None,
         pricing_unit_price: Optional[float] = None,
     ) -> Dict[str, Any]:
-        sp = float(validate_finite_number(sale_price_base, "سعر البيع", min_val=0) or 0.0)
-        mp = float(validate_finite_number(min_price_base, "الحد الأدنى للسعر", min_val=0) or 0.0)
+        sp = nonnegative_amount(sale_price_base)
+        mp = nonnegative_amount(min_price_base)
+        if not any(int(u["unit_id"]) == int(unit_id) and u.get("is_active",True)
+                   for u in self.master.list_item_units(item_id)):
+            raise ValueError("الوحدة غير مرتبطة بالصنف أو غير نشطة.")
         if mp > sp and not (pricing_currency_id and pricing_unit_price):
             raise ValueError("الحد الأدنى للسعر لا يمكن أن يتجاوز سعر البيع.")
         pcid = int(pricing_currency_id) if pricing_currency_id not in (None, "", 0) else None
         pprice = (
-            round(float(validate_finite_number(pricing_unit_price, "السعر بالعملة المرجعية", strictly_positive=True) or 0.0), 4)
+            positive_amount(pricing_unit_price)
             if pcid and pricing_unit_price not in (None, "", 0)
             else None
         )
+        if pcid and not any(c["currency_id"]==pcid and c.get("is_active",True) for c in self.acct.list_currencies()):
+            raise ValueError("عملة التسعير غير موجودة أو موقوفة.")
         if pcid and pprice is None:
             raise ValueError("يجب إدخال السعر بالعملة المرجعية عند تحديد عملة تسعير مرجعية.")
 
@@ -466,10 +472,11 @@ class SalesService:
                 """,
                 (
                     int(item_id), int(unit_id),
-                    round(sp, 4), round(mp, 4), pcid, pprice, int(item_id), int(unit_id),
-                    int(item_id), int(unit_id), round(sp, 4), round(mp, 4), pcid, pprice,
+                    quant(sp), quant(mp), pcid, quant(pprice) if pprice is not None else None, int(item_id), int(unit_id),
+                    int(item_id), int(unit_id), quant(sp), quant(mp), pcid, quant(pprice) if pprice is not None else None,
                 ),
             )
+            finish_sql_cursor(cur)
             conn.commit()
         self.store.write_audit_log("ItemPrices", int(item_id), "EDIT", f"تحديث سعر الصنف #{item_id} = {sp:,.2f}", actor_id)
         return next(x for x in self.list_item_prices(item_id) if int(x["unit_id"]) == int(unit_id))
@@ -767,7 +774,7 @@ class SalesService:
                 raise ValueError(f"الرصيد المتاح غير كافٍ للصنف رقم {iid} (المتاح: {available}، المطلوب: {needed}).")
 
         # 1. Post Linked 'OUT' Stock Transaction FIRST (strict anti-negative-stock guard!)
-        notes = str(data.get("notes") or "").strip()[:400]
+        notes = nvarchar(data.get("notes"), 400)
         stock_res = self.ops.save_transaction(
             {
                 "trans_type": "OUT",

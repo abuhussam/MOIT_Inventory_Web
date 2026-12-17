@@ -125,6 +125,26 @@ def run(server):
             cur.execute("IF NOT EXISTS (SELECT 1 FROM dbo.SchemaMigrations WHERE ScriptName=?) INSERT dbo.SchemaMigrations(ScriptName) VALUES (?)",(name,name))
         cur.execute("CREATE TABLE dbo.PhaseOneLabMarker (Marker int NOT NULL)")
         cur.execute("INSERT dbo.PhaseOneLabMarker VALUES (33)")
+    # Simulate a mid-upgrade failure without modifying any migration files.
+    from unittest.mock import patch
+    def interrupt(cur, path, *args, **kwargs):
+        count = _execute_file(cur, path, *args, **kwargs)
+        if path.name == MIGRATIONS[12]:
+            raise RuntimeError("simulated upgrade interruption")
+        return count
+    with patch("app.db_bootstrap._execute_file", side_effect=interrupt):
+        try:
+            ensure_database_initialized(old, auto_migrate=True)
+        except RuntimeError as exc:
+            require(str(exc) == "simulated upgrade interruption", "unexpected migration failure: "+str(exc))
+        else:
+            raise RuntimeError("migration interruption did not fire")
+    with connection(old, old.sql.database) as db:
+        cur=db.cursor()
+        require({r[0] for r in cur.execute("SELECT ScriptName FROM dbo.SchemaMigrations").fetchall()} == set(MIGRATIONS[:9]),"interrupted upgrade ledger changed")
+        require(cur.execute("SELECT Marker FROM dbo.PhaseOneLabMarker").fetchone()[0] == 33, "interrupted upgrade changed marker")
+        require(cur.execute("SELECT OBJECT_ID(N'dbo.PostingWindowSettings')").fetchone()[0] is None, "interrupted upgrade left DDL")
+    print("PASS interrupted migration ledger, DDL and marker rollback",flush=True)
     upgraded = ensure_database_initialized(old, auto_migrate=True)
     require(upgraded["legacy_unverified"] == sorted(MIGRATIONS[:9]), "historical digests must remain unverified")
     require(upgraded["verified_migrations"] == sorted(MIGRATIONS[9:]), "only executed migrations receive digests")

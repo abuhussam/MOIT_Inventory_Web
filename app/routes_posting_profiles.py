@@ -3,14 +3,14 @@ from __future__ import annotations
 
 from typing import Any, Callable, List, Optional
 
+from .decimal_route import DecimalJSONRoute, FinancialInput
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
 
 from .permissions import enforce_permission
 from .posting_profiles_store import PostingProfilesService
 
 
-class SupplierGroupPayload(BaseModel):
+class SupplierGroupPayload(FinancialInput):
     group_code: str
     group_name: str
     parent_payable_account_id: Optional[int] = None
@@ -20,7 +20,7 @@ class SupplierGroupPayload(BaseModel):
     is_active: bool = True
 
 
-class CustomerGroupPayload(BaseModel):
+class CustomerGroupPayload(FinancialInput):
     group_code: str
     group_name: str
     parent_receivable_account_id: Optional[int] = None
@@ -30,7 +30,7 @@ class CustomerGroupPayload(BaseModel):
     is_active: bool = True
 
 
-class StoreGroupPayload(BaseModel):
+class StoreGroupPayload(FinancialInput):
     group_code: str
     group_name: str
     inventory_account_id: Optional[int] = None
@@ -40,12 +40,12 @@ class StoreGroupPayload(BaseModel):
     is_active: bool = True
 
 
-class StoreAssignPayload(BaseModel):
+class StoreAssignPayload(FinancialInput):
     store_id: int
     group_id: int
 
 
-class ItemAccountingGroupPayload(BaseModel):
+class ItemAccountingGroupPayload(FinancialInput):
     group_code: str
     group_name: str
     inventory_account_id: Optional[int] = None
@@ -55,12 +55,12 @@ class ItemAccountingGroupPayload(BaseModel):
     is_active: bool = True
 
 
-class CategoryAssignPayload(BaseModel):
+class CategoryAssignPayload(FinancialInput):
     category_id: int
     group_id: int
 
 
-class AccountGroupPayload(BaseModel):
+class AccountGroupPayload(FinancialInput):
     group_code: str
     group_name: str
     group_type: str = "REPORTING"
@@ -68,12 +68,12 @@ class AccountGroupPayload(BaseModel):
     is_active: bool = True
 
 
-class AccountGroupAssignPayload(BaseModel):
+class AccountGroupAssignPayload(FinancialInput):
     account_group_id: int
     account_ids: List[int] = []
 
 
-class RecurringLinePayload(BaseModel):
+class RecurringLinePayload(FinancialInput):
     account_id: int
     cost_center_id: Optional[int] = None
     debit_amount: float = 0.0
@@ -81,7 +81,7 @@ class RecurringLinePayload(BaseModel):
     line_notes: str = ""
 
 
-class RecurringTemplatePayload(BaseModel):
+class RecurringTemplatePayload(FinancialInput):
     template_code: str
     template_name: str
     description: str = ""
@@ -90,7 +90,7 @@ class RecurringTemplatePayload(BaseModel):
     lines: List[RecurringLinePayload]
 
 
-class ExecuteRecurringPayload(BaseModel):
+class ExecuteRecurringPayload(FinancialInput):
     journal_date: str
     description: Optional[str] = None
     branch_id: Optional[int] = None
@@ -102,7 +102,7 @@ def build_posting_profiles_router(
     get_current_session: Callable,
     gl_svc: Any = None,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/groups", tags=["Advanced Groups & Posting Profiles"])
+    router = APIRouter(route_class=DecimalJSONRoute, prefix="/api/groups", tags=["Advanced Groups & Posting Profiles"])
 
     # 1. Supplier Groups
     @router.get("/suppliers")

@@ -96,6 +96,18 @@ def run(server, evidence=None):
         ids = list(pool.map(lambda _:svc.create_purchase_invoice(purchase,1)["invoice_id"],range(20)))
     after = counts()
     require(len(set(ids))==1 and [after[i]-before[i] for i in (0,1,2,3,5,6)]==[1]*6,"duplicate posting")
+    from decimal import Decimal
+    with state.store._connect() as conn:
+        rows=conn.cursor().execute("""
+            SELECT i.NetTotalBase,h.TotalDebitBase,h.TotalCreditBase,
+                   SUM(l.DebitBase),SUM(l.CreditBase),COUNT(*)
+            FROM dbo.PurchaseInvoices i JOIN dbo.JournalHeaders h ON h.JournalId=i.JournalId
+            JOIN dbo.JournalLines l ON l.JournalId=h.JournalId
+            WHERE i.InvoiceId=? AND h.Status=N'POSTED'
+            GROUP BY i.NetTotalBase,h.TotalDebitBase,h.TotalCreditBase
+        """,(ids[0],)).fetchall()
+        require(len(rows)==1 and list(rows[0])[:5]==[Decimal("1200.0000")]*5 and rows[0][5]==2,"independent credit purchase ledger")
+    print("PASS SQL oracle: 10 x 120 = 1200; header, debit, credit and two lines",flush=True)
     second=dict(purchase,request_id=str(uuid4()),lines=[dict(purchase["lines"][0],unit_price_foreign=180)])
     inv=svc.create_purchase_invoice(second,1)
     svc.cancel_purchase_invoice(inv["invoice_id"],today,"اختبار الإلغاء",1)
@@ -246,19 +258,19 @@ def run(server, evidence=None):
         require(upload.status_code==200,'restore attachment fixture')
         attachment_id=upload.json()['attachment']['attachment_id']
         require(c.get(f'/api/ops/attachments/{attachment_id}').content==attachment_bytes,'fixture bytes before backup')
-    def snapshot():
+    def snapshot(source=None):
         # Compare ordered complete rows of the critical tables for this small fixture.
         # Do not include audit rows: backup/restore intentionally append audit events.
-        tables=('PurchaseInvoices','PurchaseInvoiceLines','Transactions','TransactionLines',
+        tables=('ItemPrices','PurchaseInvoices','PurchaseInvoiceLines','Transactions','TransactionLines',
                 'JournalHeaders','JournalLines','ItemCosts','StockBalances','PostingRequests','TransactionAttachments',
                 'SalesInvoices','SalesInvoiceLines','PosUnitBarcodes','PosDrafts','PosShifts','PosInvoicePayments','PosShiftInvoices')
         result={}
-        with state.store._connect() as db:
+        with (source or state.store)._connect() as db:
             cur=db.cursor()
             for table in tables:
                 cur.execute('SELECT * FROM dbo.'+table)
                 rows=[repr(tuple(bytes(v) if isinstance(v,bytearray) else v for v in row)) for row in cur.fetchall()]
-                result[table]={'rows':len(rows),'sha256':hashlib.sha256('\n'.join(sorted(rows)).encode('utf-8')).hexdigest()}
+                result[table]={'row_hashes':sorted(hashlib.sha256(r.encode('utf8')).hexdigest() for r in rows),'rows':len(rows),'sha256':hashlib.sha256('\n'.join(sorted(rows)).encode('utf-8')).hexdigest()}
         return result
     before_restore=snapshot()
     backup_service=BackupRestoreService(cfg,state.store)
@@ -272,6 +284,48 @@ def run(server, evidence=None):
     require(backup["sha256"]==backup_digest(target),"actual populated backup SHA-256")
     require(backup["restore_tested"] is False,"VERIFYONLY not misrepresented as restore proof")
 
+    # Restore the synthetic backup to a new UUID database without REPLACE.
+    # SQL chooses its own default directory, including on Windows.
+    from app.db import SqlServerDataStore
+    isolated=lab_config(server,"ERP_P23_LAB_"+uuid4().hex[:12])
+    with closing(pyodbc.connect(replace(cfg.sql,database="master").build_connection_string(),autocommit=True)) as db:
+        cur=db.cursor()
+        dest=isolated.sql.database
+        require(cur.execute("SELECT DB_ID(?)",(dest,)).fetchone()[0] is None,"new destination required")
+        files=cur.execute("RESTORE FILELISTONLY FROM DISK=?",(str(target),)).fetchall()
+        while cur.nextset(): pass
+        paths=cur.execute("SELECT CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS nvarchar(4000)),CAST(SERVERPROPERTY('InstanceDefaultLogPath') AS nvarchar(4000))").fetchone()
+        require(all(paths) and sorted(row[2] for row in files)==["D","L"],"synthetic data and log paths required")
+        moves=[]
+        for row in files:
+            log=row[2]=="L"
+            name=str(row[0]).replace("'","''")
+            path=str(Path(paths[int(log)])/(dest+(".ldf" if log else ".mdf"))).replace("'","''")
+            moves.append("MOVE N'"+name+"' TO N'"+path+"'")
+        cur.execute("RESTORE DATABASE ["+dest+"] FROM DISK=? WITH CHECKSUM,RECOVERY,"+",".join(moves),(str(target),))
+        while cur.nextset(): pass
+    separate=SqlServerDataStore(isolated)
+    ensure_database_initialized(isolated)
+    require(snapshot(separate)==before_restore,"independent restored row hashes differ")
+    with separate._connect() as db:
+        cur=db.cursor()
+        verify_engine(db,database=True)
+        for check in ("DBCC CHECKDB WITH NO_INFOMSGS, ALL_ERRORMSGS, TABLERESULTS", "DBCC CHECKCONSTRAINTS WITH ALL_CONSTRAINTS, ALL_ERRORMSGS"):
+            cur.execute(check)
+            while True:
+                if cur.description:
+                    require(not cur.fetchall(), "isolated restore integrity failure: "+check)
+                if not cur.nextset(): break
+        require(not cur.execute("""SELECT h.JournalId FROM dbo.JournalHeaders h
+            LEFT JOIN dbo.JournalLines l ON h.JournalId=l.JournalId
+            WHERE h.Status IN (N'POSTED',N'REVERSED')
+            GROUP BY h.JournalId,h.TotalDebitBase,h.TotalCreditBase
+            HAVING COUNT(l.LineId)<2 OR SUM(l.DebitBase)<>SUM(l.CreditBase)
+                OR SUM(l.DebitBase)<>h.TotalDebitBase OR SUM(l.CreditBase)<>h.TotalCreditBase""").fetchall(),"header/line discrepancy")
+        for catalog in ("foreign_keys","check_constraints"):
+            rejected=cur.execute("SELECT name FROM sys."+catalog+" WHERE is_disabled=1 OR is_not_trusted=1").fetchall()
+            print("constraint review",catalog,len(rejected),flush=True)
+        print("PASS independent restore: row hashes, attachments, CHECKDB, CHECKCONSTRAINTS and journal cross-check",flush=True)
     mutation=dict(purchase,request_id=str(uuid4()),lines=[dict(purchase['lines'][0],quantity=1)])
     svc.create_purchase_invoice(mutation,1)
     require(snapshot()!=before_restore,'post-backup mutation exists')

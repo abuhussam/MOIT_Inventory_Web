@@ -17,7 +17,8 @@ from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .validators import validate_finite_number, validate_username
 from .permissions import SCREEN_CATALOG
 from .security import create_user_password_hash, validate_password_policy
-from .posting_transaction import finish_sql_cursor
+from .amounts import conversion_factor_value, quant
+from .posting_transaction import finish_sql_cursor, financial_operation
 
 LOOKUP_TABLES = {
     "directors": ("TransactionDirectors", "DirectorId", "DirectorName", "TransactionDirectors"),
@@ -654,8 +655,9 @@ class MasterDataService:
                 cur.close()
         return result
 
+    @financial_operation
     def add_item_unit(self, item_id: int, unit_id: int, conversion_factor: float, is_default: bool, actor_id: int) -> Dict[str, Any]:
-        conversion_factor = float(validate_finite_number(conversion_factor, "معامل التحويل", strictly_positive=True) or 1.0)
+        conversion_factor = conversion_factor_value(conversion_factor)
         if conversion_factor <= 0:
             raise ValueError("معامل التحويل يجب أن يكون أكبر من صفر.")
         if self.is_demo:
@@ -677,9 +679,10 @@ class MasterDataService:
                 cur.execute("UPDATE dbo.ItemUnits SET IsDefault = 0 WHERE ItemId = ?;", (item_id,))
             cur.execute(
                 "INSERT INTO dbo.ItemUnits (ItemId, UnitId, ConversionFactor, IsDefault, IsActive) OUTPUT INSERTED.ItemUnitId VALUES (?, ?, ?, ?, 1);",
-                (item_id, unit_id, conversion_factor, 1 if is_default else 0),
+                (item_id, unit_id, quant(conversion_factor, 6), 1 if is_default else 0),
             )
             new_id = int(cur.fetchone()[0])
+            finish_sql_cursor(cur)
             conn.commit()
         self.store.write_audit_log("ItemUnits", new_id, "ADD", f"ربط وحدة {unit_id} بالصنف {item_id}", actor_id)
         return {"item_unit_id": new_id, "item_id": item_id, "unit_id": unit_id, "conversion_factor": float(conversion_factor), "is_default": bool(is_default), "is_active": True}

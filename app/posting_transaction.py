@@ -29,7 +29,7 @@ class PostingConflict(ValueError):
 _current = ContextVar("posting_transaction", default=None)
 _demo_lock = RLock()
 FINANCIAL_FIELDS = frozenset("""
-currencies audit_logs transactions stock_balances journal_headers journal_lines purchase_invoices purchase_invoice_lines
+currencies item_prices item_units audit_logs transactions stock_balances journal_headers journal_lines purchase_invoices purchase_invoice_lines
 purchase_landed_costs sales_invoices sales_invoice_lines item_costs treasury_vouchers cheques
 invoice_settlement_allocations fiscal_periods fiscal_years fx_reval_runs fiscal_closing_runs
 posting_requests pos_drafts pos_shifts pos_shift_invoices pos_invoice_payments annual_sessions annual_inventory_sessions
@@ -51,6 +51,8 @@ class BorrowedConnection:
         return self
 
     def __exit__(self, *exc):
+        if exc[0] is not None:
+            self.failed = True
         return False
 
     def commit(self):

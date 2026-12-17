@@ -7,20 +7,20 @@ from datetime import date
 from typing import Any, Callable, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
 from .amounts import stock_quantity, exact_stock_input
 
 from .ops_store import OperationsService
 from .inventory_lot_live import annual_lot_template
-from .decimal_route import DecimalJSONRoute
+from .decimal_route import DecimalJSONRoute, FinancialInput
 from .permissions import enforce_permission, has_permission
 from .security import build_content_disposition
 from .posting_transaction import PostingConflict, committed_request, transaction
 from .record_scope import require_transfer_payload
 
 
-class TransactionLineIn(BaseModel):
+class TransactionLineIn(FinancialInput):
     item_id: int
     unit_id: int
     quantity: float = Field(..., gt=0)
@@ -31,7 +31,7 @@ class TransactionLineIn(BaseModel):
         return stock_quantity(value)
 
 
-class SaveTransactionPayload(BaseModel):
+class SaveTransactionPayload(FinancialInput):
     request_id: Optional[str] = Field(None, max_length=36)
     trans_type: str
     from_store_id: Optional[int] = None
@@ -50,27 +50,27 @@ class SaveTransactionPayload(BaseModel):
     lines: List[TransactionLineIn] = Field(..., min_items=1)
 
 
-class QuickAddLookupPayload(BaseModel):
+class QuickAddLookupPayload(FinancialInput):
     name: str = Field(..., min_length=1, max_length=200)
 
 
-class CancelPayload(BaseModel):
+class CancelPayload(FinancialInput):
     reason: str = Field(..., min_length=2, max_length=500)
 
 
-class AttachmentUploadPayload(BaseModel):
+class AttachmentUploadPayload(FinancialInput):
     file_name: str = Field(..., min_length=1, max_length=260)
     content_base64: str = Field(..., min_length=1)
 
 
-class CreateAnnualSessionPayload(BaseModel):
+class CreateAnnualSessionPayload(FinancialInput):
     inventory_year: int = Field(..., ge=2000, le=2100)
     store_id: int
     inventory_date: str
     notes: str = ""
 
 
-class SaveAnnualLinePayload(BaseModel):
+class SaveAnnualLinePayload(FinancialInput):
     counted_quantity: float = Field(..., ge=0)
 
     @field_validator("counted_quantity", mode="before")
@@ -80,7 +80,7 @@ class SaveAnnualLinePayload(BaseModel):
     notes: str = ""
 
 
-class ScanIncrementPayload(BaseModel):
+class ScanIncrementPayload(FinancialInput):
     item_code: str = Field(..., min_length=1, max_length=100)
     delta: Optional[float] = None
     set_qty: Optional[float] = None
@@ -91,13 +91,13 @@ class ScanIncrementPayload(BaseModel):
         return None if value is None else exact_stock_input(value)
 
 
-class AnnualLotCountRow(BaseModel):
+class AnnualLotCountRow(FinancialInput):
     item_id: int = Field(gt=0)
     batch_code: Optional[str] = Field(default=None,max_length=100)
     expiry_date: Optional[date] = None
     quantity: str = Field(max_length=20)
 
-class TransitionSessionPayload(BaseModel):
+class TransitionSessionPayload(FinancialInput):
     notes: str = ""
     lot_counts: Optional[List[AnnualLotCountRow]] = Field(default=None,max_length=1000)
     lot_evidence: Optional[str] = Field(default=None,max_length=200)

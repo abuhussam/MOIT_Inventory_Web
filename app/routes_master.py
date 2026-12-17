@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional
 
+from .decimal_route import DecimalJSONRoute, FinancialInput
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import Field, field_validator
 
 from .config import SecurityStateStore
 from .pos_barcodes import add_unit_barcode, list_unit_barcodes, delete_unit_barcode
@@ -14,46 +15,52 @@ from .posting_transaction import transaction, finish_sql_cursor
 from contextlib import nullcontext
 
 
-class StorePayload(BaseModel):
+class StorePayload(FinancialInput):
     store_name: str = Field(..., min_length=1, max_length=200)
     parent_store_id: Optional[int] = None
     is_active: bool = True
 
 
-class CategoryPayload(BaseModel):
+class CategoryPayload(FinancialInput):
     category_name: str = Field(..., min_length=1, max_length=200)
     parent_category_id: Optional[int] = None
     is_active: bool = True
 
 
-class UnitPayload(BaseModel):
+class UnitPayload(FinancialInput):
     unit_name: str = Field(..., min_length=1, max_length=100)
     is_active: bool = True
 
 
-class ItemPayload(BaseModel):
+class ItemPayload(FinancialInput):
     item_name: str = Field(..., min_length=1, max_length=250)
     category_id: int
     unit_id: int
     is_active: bool = True
 
 
-class ItemUnitPayload(BaseModel):
+class ItemUnitPayload(FinancialInput):
+    @field_validator("conversion_factor", mode="before")
+    @classmethod
+    def exact_conversion(cls, value):
+        from .amounts import conversion_factor_value
+        return conversion_factor_value(value)
+
     unit_id: int
     conversion_factor: float = Field(..., gt=0)
     is_default: bool = False
 
 
-class UnitBarcodePayload(BaseModel):
+class UnitBarcodePayload(FinancialInput):
     barcode: str = Field(..., min_length=1, max_length=64)
 
 
-class LookupPayload(BaseModel):
+class LookupPayload(FinancialInput):
     name: str = Field(..., min_length=1, max_length=200)
     is_active: bool = True
 
 
-class VehiclePayload(BaseModel):
+class VehiclePayload(FinancialInput):
     unique_no: str = Field(..., min_length=1, max_length=100)
     plate_no: str = ""
     vehicle_type: str = ""
@@ -63,14 +70,14 @@ class VehiclePayload(BaseModel):
     is_active: bool = True
 
 
-class UserSavePayload(BaseModel):
+class UserSavePayload(FinancialInput):
     username: str = Field(..., min_length=2, max_length=100)
     full_name: str = Field(..., min_length=2, max_length=200)
     is_active: bool = True
     password: Optional[str] = None
 
 
-class PermissionRowPayload(BaseModel):
+class PermissionRowPayload(FinancialInput):
     screen_name: str
     can_view: bool = False
     can_add: bool = False
@@ -79,7 +86,7 @@ class PermissionRowPayload(BaseModel):
     can_print: bool = False
 
 
-class SavePermissionsPayload(BaseModel):
+class SavePermissionsPayload(FinancialInput):
     permissions: List[PermissionRowPayload] = Field(max_length=len(SCREEN_CATALOG))
 
 
@@ -98,7 +105,7 @@ def build_master_router(
     security_state: SecurityStateStore,
     get_current_session: Callable,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/master", tags=["MasterData"])
+    router = APIRouter(route_class=DecimalJSONRoute, prefix="/api/master", tags=["MasterData"])
 
     def _enforce_lookup_perm(session, screen_name: str, action: str) -> None:
         if has_permission(session.permissions, screen_name, action) or has_permission(session.permissions, "TransactionLookups", action):

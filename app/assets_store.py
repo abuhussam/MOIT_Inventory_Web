@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 from .amounts import decimal_value, quant, legacy_exact_number, positive_amount, nonnegative_amount
 from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .posting_transaction import financial_operation
-from .validators import validate_finite_number, validate_iso_date
+from .validators import nvarchar, validate_finite_number, validate_iso_date
 
 
 PERIOD_YM_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -183,10 +183,10 @@ class FixedAssetsService:
         if self.policies is not None:
             self.policies.assert_module_enabled("mod_fixed_assets")
 
-        name = str(data.get("asset_name") or "").strip()[:160]
+        name = nvarchar(data.get("asset_name") or "", 160)
         if not name:
             raise ValueError("اسم الأصل الثابت مطلوب.")
-        category = str(data.get("category_name") or "عام").strip()[:100]
+        category = nvarchar(data.get("category_name") or "عام", 100)
         p_date = validate_iso_date(data.get("purchase_date") or dt.date.today().strftime("%Y-%m-%d"), "تاريخ الشراء")
         d_start = validate_iso_date(data.get("depreciation_start_date") or p_date, "تاريخ بدء الإهلاك")
         if d_start < p_date:
@@ -240,13 +240,13 @@ class FixedAssetsService:
             )
             acq_jv_id = int(jv["journal_id"])
 
-        notes = str(data.get("notes") or "").strip()[:400]
+        notes = nvarchar(data.get("notes") or "", 400)
         now_iso = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         if self.is_demo:
             s: DemoDataStore = self.store  # type: ignore
             new_id = max((int(x["asset_id"]) for x in s.fixed_assets), default=0) + 1  # type: ignore
-            code = str(data.get("asset_code") or f"FA-{new_id:04d}").strip()[:40]
+            code = nvarchar(data.get("asset_code") or f"FA-{new_id:04d}", 40)
             if any(x["asset_code"] == code for x in s.fixed_assets):  # type: ignore
                 raise ValueError(f"رمز الأصل الثابت ({code}) مستخدم مسبقًا.")
             rec = {
@@ -270,7 +270,7 @@ class FixedAssetsService:
             cur = conn.cursor()
             cur.execute("SELECT ISNULL(MAX(AssetId), 0) + 1 FROM dbo.FixedAssets WITH (UPDLOCK, HOLDLOCK);")
             seq = int(cur.fetchone()[0])
-            code = str(data.get("asset_code") or f"FA-{seq:04d}").strip()[:40]
+            code = nvarchar(data.get("asset_code") or f"FA-{seq:04d}", 40)
             cur.execute(
                 """
                 INSERT INTO dbo.FixedAssets

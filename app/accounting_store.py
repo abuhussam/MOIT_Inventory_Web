@@ -16,7 +16,7 @@ import datetime as dt
 from typing import Any, Dict, List, Optional
 
 from .db import DataStore, DemoDataStore, SqlServerDataStore
-from .validators import validate_finite_number, validate_iso_date
+from .validators import nvarchar, validate_finite_number, validate_iso_date
 
 ROOT_TYPE_AR = {
     "ASSET": "الأصول",
@@ -663,10 +663,10 @@ class AccountingCoreService:
             else rate_val
         )
         eff_ts = self._normalize_effective_at(rdate, effective_at)
-        src_clean = str(rate_source or "MANUAL").strip().upper()[:40] or "MANUAL"
+        src_clean = nvarchar(str(rate_source or "MANUAL").upper(), 40) or "MANUAL"
         if force_override:
             src_clean = "OVERRIDE"
-        clean_notes = str(notes or "").strip()[:250]
+        clean_notes = nvarchar(notes or "", 250)
 
         if self.is_demo:
             s: DemoDataStore = self.store  # type: ignore
@@ -979,7 +979,7 @@ class AccountingCoreService:
         st = str(period_status or "").strip().upper()
         if st not in ("OPEN", "SOFT_CLOSE", "HARD_CLOSE"):
             raise ValueError("حالة الفترة المحاسبية يجب أن تكون OPEN أو SOFT_CLOSE أو HARD_CLOSE.")
-        clean_reason = str(reason or "").strip()[:250]
+        clean_reason = nvarchar(reason or "", 250)
         is_closed_flag = st in ("SOFT_CLOSE", "HARD_CLOSE")
         st_ar = {"OPEN": "مفتوحة (OPEN)", "SOFT_CLOSE": "إغلاق مؤقت (SOFT_CLOSE)", "HARD_CLOSE": "إغلاق نهائي (HARD_CLOSE)"}[st]
 

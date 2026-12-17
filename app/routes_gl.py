@@ -5,17 +5,16 @@ from typing import Any, Callable, Dict, List, Optional
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel
 
 from .gl_store import GeneralLedgerService
 from .posting_transaction import financial_operation, PostingConflict
 from pydantic import Field
-from .decimal_route import DecimalJSONRoute
+from .decimal_route import DecimalJSONRoute, FinancialInput
 from .permissions import enforce_permission
 from .security import build_content_disposition
 
 
-class JournalLinePayload(BaseModel):
+class JournalLinePayload(FinancialInput):
     account_id: int
     cost_center_id: Optional[int] = None
     currency_id: Optional[int] = None
@@ -25,7 +24,7 @@ class JournalLinePayload(BaseModel):
     line_notes: str = ""
 
 
-class JournalCreatePayload(BaseModel):
+class JournalCreatePayload(FinancialInput):
     journal_date: str
     description: str
     branch_id: Optional[int] = None
@@ -36,7 +35,7 @@ class JournalCreatePayload(BaseModel):
     request_id: Optional[str] = Field(None, max_length=36)
 
 
-class JournalReversePayload(BaseModel):
+class JournalReversePayload(FinancialInput):
     reverse_date: str
     reason: str
 

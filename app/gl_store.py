@@ -23,7 +23,7 @@ from openpyxl.utils import get_column_letter
 
 from .accounting_store import AccountingCoreService
 from .db import DataStore, DemoDataStore, SqlServerDataStore
-from .validators import validate_date_range, validate_finite_number, validate_iso_date
+from .validators import nvarchar, validate_date_range, validate_finite_number, validate_iso_date
 
 _EXCEL_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
@@ -233,8 +233,11 @@ class GeneralLedgerService:
         allow_soft_close: bool = False,
         conn: Any = None,
     ) -> Dict[str, Any]:
-        jdate = validate_iso_date(journal_date, "تاريخ القيد")
-        desc = str(description or "").strip()[:400]
+        jdate = validate_iso_date(journal_date, "تاريخ القيد", required=True)
+        desc = nvarchar(description, 400)
+        if source_module == "MANUAL":
+            for line in lines:
+                nvarchar(line.get("line_notes"),300)
         if not desc:
             raise ValueError("بيان القيد (الوصف) إلزامي.")
         st_val = (status_val or "POSTED").strip().upper()
@@ -253,6 +256,16 @@ class GeneralLedgerService:
             if not any(int(b["branch_id"]) == int(branch_id) for b in branches):
                 raise ValueError("الفرع المحدد غير موجود.")
 
+        if source_module == "MANUAL":
+            if not any(int(b["branch_id"]) == int(branch_id) and b.get("is_active",True) for b in branches):
+                raise ValueError("الفرع موقوف.")
+            centers = {c["cost_center_id"] for c in self.acct.list_cost_centers(include_inactive=True) if c.get("is_active",True)}
+            currencies = {c["currency_id"] for c in self.acct.list_currencies() if c.get("is_active",True)}
+            for i,line in enumerate(lines,1):
+                if line.get("cost_center_id") and int(line["cost_center_id"]) not in centers:
+                    raise ValueError(f"السطر {i}: مركز التكلفة غير موجود أو موقوف.")
+                if line.get("currency_id") and int(line["currency_id"]) not in currencies:
+                    raise ValueError(f"السطر {i}: العملة غير موجودة أو موقوفة.")
         prepared, tot_dr, tot_cr = self._prepare_and_validate_lines(jdate, lines)
         now_iso = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 

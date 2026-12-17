@@ -26,7 +26,7 @@ from .gl_store import GeneralLedgerService
 from .master_store import MasterDataService
 from .ops_store import OperationsService
 from .treasury_store import TreasuryService
-from .validators import validate_finite_number, validate_iso_date
+from .validators import nvarchar, validate_finite_number, validate_iso_date
 from .vat_engine import compute_invoice_vat, compute_lines_vat
 
 PAY_TYPE_AR = {"CREDIT": "آجل (ذمم موردين)", "CASH": "نقدي (صندوق)", "BANK": "تحويل بنكي"}
@@ -204,14 +204,14 @@ class PurchasingService:
         return rows
 
     def create_supplier(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
-        code = str(data.get("supplier_code") or "").strip().upper()[:30]
-        name = str(data.get("supplier_name") or "").strip()[:200]
+        code = nvarchar(str(data.get("supplier_code") or "").upper(), 30)
+        name = nvarchar(data.get("supplier_name"), 200)
         if not name:
             raise ValueError("اسم المورد إلزامي.")
-        phone = str(data.get("phone") or "").strip()[:60]
-        email = str(data.get("email") or "").strip()[:120]
-        address = str(data.get("address") or "").strip()[:250]
-        tax_no = str(data.get("tax_no") or "").strip()[:80]
+        phone = nvarchar(data.get("phone"), 60)
+        email = nvarchar(data.get("email"), 120)
+        address = nvarchar(data.get("address"), 250)
+        tax_no = nvarchar(data.get("tax_no"), 80)
         settings = self.gl.get_settings()
         sg_id = int(data["supplier_group_id"]) if data.get("supplier_group_id") else None
         sg_map = self._get_supplier_groups_map()
@@ -282,7 +282,7 @@ class PurchasingService:
         for key, limit in (("supplier_name", 200), ("phone", 60), ("email", 120),
                            ("address", 250), ("tax_no", 80)):
             if key in data:
-                changes[key] = str(data[key] or "").strip()[:limit]
+                changes[key] = nvarchar(data[key], limit)
         if "supplier_name" in changes and not changes["supplier_name"]:
             raise ValueError("اسم المورد إلزامي.")
         if "is_active" in data:
@@ -600,7 +600,7 @@ class PurchasingService:
         prepared_lcs: List[Dict[str, Any]] = []
         total_lc_b = 0.0
         for idx, lc in enumerate(raw_lcs, start=1):
-            ctype = str(lc.get("cost_type") or "").strip()[:80]
+            ctype = nvarchar(lc.get("cost_type"), 80)
             amt_b = positive_amount(lc.get("amount_base"))
             cr_acc = int(lc.get("credit_account_id") or 0)
             if not ctype or cr_acc <= 0:
@@ -608,7 +608,7 @@ class PurchasingService:
             total_lc_b = add_amount(total_lc_b, amt_b)
             prepared_lcs.append({
                 "cost_type": ctype, "amount_base": round(amt_b, 4),
-                "credit_account_id": cr_acc, "notes": str(lc.get("notes") or "").strip()[:250],
+                "credit_account_id": cr_acc, "notes": nvarchar(lc.get("notes"), 250),
             })
 
         # Preserve exact VAT-adjusted line costs; allocate only landed cost proportionally.
@@ -656,8 +656,8 @@ class PurchasingService:
                 "line_notes": f"تكلفة توريد ({lc['cost_type']}): {lc['notes']}".strip(),
             })
 
-        sup_inv_no = str(data.get("supplier_invoice_no") or "").strip()[:80]
-        notes = str(data.get("notes") or "").strip()[:400]
+        sup_inv_no = nvarchar(data.get("supplier_invoice_no"), 80)
+        notes = nvarchar(data.get("notes"), 400)
         jv = self.gl.create_journal(
             journal_date=inv_date,
             description=f"فاتورة مشتريات من {sup['supplier_name']} {('#' + sup_inv_no) if sup_inv_no else ''}".strip(),

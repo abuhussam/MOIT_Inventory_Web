@@ -116,6 +116,8 @@ def create_app(
 ) -> FastAPI:
     cfg = settings or load_settings()
     from .record_scope import compile_grants, enforce_record_scope
+    if cfg.mode not in ("demo", "sqlserver"):
+        raise ValueError("وضع التشغيل غير معروف. تحقق من الإعدادات.")
     record_grants = compile_grants(cfg.record_scope_pilot)
     schema_ready = True
     if cfg.mode == "sqlserver":
@@ -125,7 +127,12 @@ def create_app(
             schema_ready = False
             import logging as _log
             _log.getLogger("inventory.main").warning("تعذّر التهيئة التلقائية لقاعدة البيانات عند الإقلاع: %s", _boot_exc)
-    state = security_state or SecurityStateStore()
+    # Old signing keys were shared between Demo and live databases.
+    # Fresh per-target state invalidates old sessions without dropping any records.
+    scope = "demo" if cfg.mode == "demo" else "sql-" + hashlib.sha256(
+        (cfg.sql.server + "\0" + cfg.sql.database).encode("utf-8")
+    ).hexdigest()
+    state = security_state or SecurityStateStore(BASE_DIR / f"runtime_security_state-{scope}.json")
     data_store: DataStore = store or (DemoDataStore() if cfg.mode == "demo" else SqlServerDataStore(cfg))
 
     login_limiter = LoginGuard(None if cfg.mode == "demo" else state.state_path.with_suffix(".login.sqlite3"))
