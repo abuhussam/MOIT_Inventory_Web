@@ -398,7 +398,7 @@ class ReportsService:
         # except for an explicit print/export. No persistent schema changes.
         create_sql = """
             SET NOCOUNT ON;
-            CREATE TABLE #ReportMovement (
+            DECLARE @ReportMovement TABLE (
                 TransId INT, LineId INT, TransNo NVARCHAR(50), TransTypeName NVARCHAR(50),
                 TransType NVARCHAR(20), TransDate DATE, FromStoreId INT NULL,
                 FromStorePath NVARCHAR(MAX), ToStoreId INT NULL, ToStorePath NVARCHAR(MAX),
@@ -409,21 +409,21 @@ class ReportsService:
                 IsCancelled BIT, IsOpeningRow BIT);
         """
         populate_sql = """
-            INSERT INTO #ReportMovement
+            INSERT INTO @ReportMovement
             EXEC dbo.usp_Report_ItemMovementWithOpeningBalance
                 @ItemId=?, @StoreId=?, @DateFrom=?, @DateTo=?;
         """
         totals_sql = """
             SELECT COUNT_BIG(CASE WHEN IsOpeningRow=0 THEN 1 END),
                 COALESCE(MAX(CASE WHEN IsOpeningRow=1 THEN RunningBalance END),0),
-                COALESCE((SELECT TOP(1) RunningBalance FROM #ReportMovement
+                COALESCE((SELECT TOP(1) RunningBalance FROM @ReportMovement
                     ORDER BY IsOpeningRow ASC,TransDate DESC,TransId DESC,LineId DESC),0)
-            FROM #ReportMovement;
+            FROM @ReportMovement;
         """
         sql = """
             SELECT TransNo,TransTypeName,TransDate,FromStorePath,ToStorePath,
                    InQuantity,OutQuantity,RunningBalance,OrderedBy,Notes,TransType
-            FROM #ReportMovement WHERE IsOpeningRow=0
+            FROM @ReportMovement WHERE IsOpeningRow=0
         """
         sql += " ORDER BY TransDate DESC,TransId DESC,LineId DESC" if latest_first else " ORDER BY TransDate,TransId,LineId"
         params = []
@@ -432,17 +432,23 @@ class ReportsService:
             params.extend(((page - 1) * page_size, page_size))
         with self.store._connect() as conn:
             cur = conn.cursor()
-            # Separate ODBC executions on the same session: the temporary snapshot
-            # remains stable, without relying on driver-specific nextset behavior.
-            cur.execute(create_sql)
+            # The driver may execute prepared statements in different scopes.
+            # Keep the procedure result and both reads in one parameterized
+            # batch. The table variable dies with the batch, even on errors.
             try:
-                cur.execute(populate_sql, (item_id, store_id, date_from, date_to))
-                cur.execute(totals_sql)
+                cur.execute(create_sql + populate_sql + totals_sql + sql,
+                            (item_id, store_id, date_from, date_to, *params))
+                while cur.description is None:
+                    if not cur.nextset():
+                        raise RuntimeError("تعذر قراءة إجماليات حركة الصنف.")
                 total, opening, closing = cur.fetchone()
-                cur.execute(sql, tuple(params))
+                if not cur.nextset():
+                    raise RuntimeError("تعذر قراءة تفاصيل حركة الصنف.")
                 raw_rows = cur.fetchall()
+                while cur.nextset() is True:
+                    pass
             finally:
-                cur.execute("DROP TABLE #ReportMovement;")
+                cur.close()
             rows = []
             for r in raw_rows:
                 from_path, to_path = str(r[3] or ""), str(r[4] or "")
@@ -566,14 +572,23 @@ class ReportsService:
             cur=conn.cursor()
             try:
                 cur.execute(create)
+                while cur.nextset() is True:
+                    pass
                 cur.execute(populate,(item_id,sid,date_from,date_to))
+                while cur.nextset() is True:
+                    pass
                 cur.execute(totals)
                 total,opening,closing=cur.fetchone()
                 cur.execute(page_sql,(opening,(page-1)*page_size,page_size))
+                while cur.nextset() is True:
+                    pass
                 cur.execute(decorate,(sid,))
                 raw_rows=cur.fetchall()
             finally:
                 cur.execute("IF OBJECT_ID('tempdb..#MovementPage') IS NOT NULL DROP TABLE #MovementPage; IF OBJECT_ID('tempdb..#MovementBase') IS NOT NULL DROP TABLE #MovementBase;")
+                while cur.nextset() is True:
+                    pass
+                cur.close()
         item_units=self.master.list_item_units(item_id)
         rows=[]
         for r in raw_rows:

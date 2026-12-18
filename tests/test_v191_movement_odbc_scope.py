@@ -59,3 +59,26 @@ class MovementScopeTests(unittest.TestCase):
             svc.report_item_movement(1,"2026-01-01","2026-01-02")
         self.assertFalse(existing)
         self.assertEqual(cur.execute.call_count,3)
+
+    def test_reference_and_export_do_not_depend_on_cross_batch_temp_tables(self):
+        for size in (None,25):
+            svc,_,cur=self.make_service()
+            cur.execute.side_effect=None
+            cur.nextset.side_effect=[True,None]
+            result=svc.report_item_movement(2,"2026-01-01","2026-01-02",page=2,page_size=size,_reference=True)
+            sql,params=cur.execute.call_args.args
+            self.assertEqual(cur.execute.call_count,1)
+            self.assertIn("DECLARE @ReportMovement TABLE",sql)
+            self.assertIn("EXEC dbo.usp_Report_ItemMovementWithOpeningBalance",sql)
+            self.assertNotIn("#ReportMovement",sql)
+            self.assertEqual(params,(2,None,"2026-01-01","2026-01-02")+(() if size is None else (25,25)))
+            self.assertEqual(result['closing_balance'],1.125)
+            cur.close.assert_called_once()
+
+    def test_export_propagates_delayed_errors_instead_of_returning_partial_rows(self):
+        svc,_,cur=self.make_service()
+        cur.execute.side_effect=None
+        cur.nextset.side_effect=[True,RuntimeError("deferred ODBC error")]
+        with self.assertRaisesRegex(RuntimeError,"deferred ODBC"):
+            svc.report_item_movement(1,"2026-01-01","2026-01-02",page_size=None)
+        cur.close.assert_called_once()
