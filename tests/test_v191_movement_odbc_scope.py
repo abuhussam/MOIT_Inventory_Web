@@ -64,14 +64,15 @@ class MovementScopeTests(unittest.TestCase):
         for size in (None,25):
             svc,_,cur=self.make_service()
             cur.execute.side_effect=None
-            cur.nextset.side_effect=[True,None]
+            cur.nextset.return_value=None
+            cur.fetchall.return_value=[(None,)*12+(0,Decimal("1.125"),Decimal("1.125"))]
             result=svc.report_item_movement(2,"2026-01-01","2026-01-02",page=2,page_size=size,_reference=True)
             sql,params=cur.execute.call_args.args
             self.assertEqual(cur.execute.call_count,1)
             self.assertIn("DECLARE @ReportMovement TABLE",sql)
             self.assertIn("EXEC dbo.usp_Report_ItemMovementWithOpeningBalance",sql)
             self.assertNotIn("#ReportMovement",sql)
-            self.assertEqual(params,(2,None,"2026-01-01","2026-01-02")+(() if size is None else (25,25)))
+            self.assertEqual(params,(2,None,"2026-01-01","2026-01-02")+(() if size is None else (25,50)))
             self.assertEqual(result['closing_balance'],1.125)
             cur.close.assert_called_once()
 

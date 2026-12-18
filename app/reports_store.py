@@ -413,42 +413,48 @@ class ReportsService:
             EXEC dbo.usp_Report_ItemMovementWithOpeningBalance
                 @ItemId=?, @StoreId=?, @DateFrom=?, @DateTo=?;
         """
-        totals_sql = """
-            SELECT COUNT_BIG(CASE WHEN IsOpeningRow=0 THEN 1 END),
-                COALESCE(MAX(CASE WHEN IsOpeningRow=1 THEN RunningBalance END),0),
-                COALESCE((SELECT TOP(1) RunningBalance FROM @ReportMovement
-                    ORDER BY IsOpeningRow ASC,TransDate DESC,TransId DESC,LineId DESC),0)
-            FROM @ReportMovement;
+        # Return totals and details as ONE result. In particular an empty or
+        # out-of-range page still yields one aggregate row, even on drivers
+        # that expose no second result set after INSERT EXEC.
+        order = "TransDate DESC,TransId DESC,LineId DESC" if latest_first else "TransDate,TransId,LineId"
+        interval = "D.position_no > ? AND D.position_no <= ?" if page_size is not None else "1=1"
+        params = ((page - 1) * page_size, page * page_size) if page_size is not None else ()
+        sql = f"""
+            ;WITH Totals AS (
+                SELECT COUNT_BIG(CASE WHEN IsOpeningRow=0 THEN 1 END) AS TotalCount,
+                    COALESCE(MAX(CASE WHEN IsOpeningRow=1 THEN RunningBalance END),0) AS OpeningAmount,
+                    COALESCE((SELECT TOP(1) RunningBalance FROM @ReportMovement
+                        ORDER BY IsOpeningRow ASC,TransDate DESC,TransId DESC,LineId DESC),0) AS ClosingAmount
+                FROM @ReportMovement
+            ), Details AS (
+                SELECT ROW_NUMBER() OVER (ORDER BY {order}) AS position_no,
+                    TransNo,TransTypeName,TransDate,FromStorePath,ToStorePath,
+                    InQuantity,OutQuantity,RunningBalance,OrderedBy,Notes,TransType
+                FROM @ReportMovement WHERE IsOpeningRow=0
+            )
+            SELECT D.TransNo,D.TransTypeName,D.TransDate,D.FromStorePath,D.ToStorePath,
+                   D.InQuantity,D.OutQuantity,D.RunningBalance,D.OrderedBy,D.Notes,D.TransType,
+                   D.position_no,T.TotalCount,T.OpeningAmount,T.ClosingAmount
+            FROM Totals T LEFT JOIN Details D ON {interval}
+            ORDER BY D.position_no;
         """
-        sql = """
-            SELECT TransNo,TransTypeName,TransDate,FromStorePath,ToStorePath,
-                   InQuantity,OutQuantity,RunningBalance,OrderedBy,Notes,TransType
-            FROM @ReportMovement WHERE IsOpeningRow=0
-        """
-        sql += " ORDER BY TransDate DESC,TransId DESC,LineId DESC" if latest_first else " ORDER BY TransDate,TransId,LineId"
-        params = []
-        if page_size is not None:
-            sql += " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
-            params.extend(((page - 1) * page_size, page_size))
         with self.store._connect() as conn:
             cur = conn.cursor()
-            # The driver may execute prepared statements in different scopes.
-            # Keep the procedure result and both reads in one parameterized
-            # batch. The table variable dies with the batch, even on errors.
             try:
-                cur.execute(create_sql + populate_sql + totals_sql + sql,
-                            (item_id, store_id, date_from, date_to, *params))
+                cur.execute(create_sql + populate_sql + sql, (item_id, store_id, date_from, date_to, *params))
                 while cur.description is None:
                     if not cur.nextset():
-                        raise RuntimeError("تعذر قراءة إجماليات حركة الصنف.")
-                total, opening, closing = cur.fetchone()
-                if not cur.nextset():
-                    raise RuntimeError("تعذر قراءة تفاصيل حركة الصنف.")
+                        raise RuntimeError("تعذر قراءة حركة الصنف.")
                 raw_rows = cur.fetchall()
                 while cur.nextset() is True:
                     pass
             finally:
                 cur.close()
+            if not raw_rows:
+                raise RuntimeError("تعذر قراءة إجماليات حركة الصنف.")
+            total, opening, closing = raw_rows[0][12:15]
+            if raw_rows[0][11] is None:
+                raw_rows = []
             rows = []
             for r in raw_rows:
                 from_path, to_path = str(r[3] or ""), str(r[4] or "")
