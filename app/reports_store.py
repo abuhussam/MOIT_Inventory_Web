@@ -488,27 +488,25 @@ class ReportsService:
             raise ValueError("يجب تحديد الصنف.")
         # Match the historical procedure's NULL/0 global scope.
         sid = store_id or None
-        # ODBC parameterized batches can execute in a nested prepared scope.
-        # Create local temp objects in a parameter-free outer-session batch
-        # before any parameterized INSERT. SELECT INTO inside sp_prepexec
-        # can otherwise leave no table visible to the next cursor.execute.
+        # Keep the ranked page, source rows and balances in one SQL scope.
+        # No session-local object survives this call or a failed statement.
         create = """
             SET NOCOUNT ON;
-            CREATE TABLE #MovementBase (
+            DECLARE @MovementBase TABLE (
                 TransId INT NOT NULL, LineId INT NOT NULL, TransDate DATE NOT NULL,
                 TransNo NVARCHAR(50), TransType NVARCHAR(20), FromStoreId INT, ToStoreId INT,
                 OrderedBy NVARCHAR(200), Notes NVARCHAR(MAX),
                 InQuantity DECIMAL(18,3), OutQuantity DECIMAL(18,3),
                 DeltaQuantity DECIMAL(18,3), BeforePeriod BIT NOT NULL
             );
-            CREATE TABLE #MovementPage (
+            DECLARE @MovementPage TABLE (
                 TransId INT NOT NULL, LineId INT NOT NULL, TransDate DATE NOT NULL,
                 RunningBalance DECIMAL(18,3)
             );
         """
         populate = """
             DECLARE @ItemId INT=?, @StoreId INT=?, @DateFrom DATE=?, @DateTo DATE=?;
-            INSERT INTO #MovementBase
+            INSERT INTO @MovementBase
                 (TransId,LineId,TransDate,TransNo,TransType,FromStoreId,ToStoreId,OrderedBy,Notes,
                  InQuantity,OutQuantity,DeltaQuantity,BeforePeriod)
             SELECT T.TransId, TL.LineId, T.TransDate, T.TransNo, T.TransType,
@@ -538,26 +536,26 @@ class ReportsService:
             OPTION(RECOMPILE);
         """
         totals = """
-            SELECT COUNT_BIG(CASE WHEN BeforePeriod=0 THEN 1 END),
-                   CAST(COALESCE(SUM(CASE WHEN BeforePeriod=1 THEN DeltaQuantity ELSE 0 END),0) AS decimal(18,3)),
-                   CAST(COALESCE(SUM(DeltaQuantity),0) AS decimal(18,3))
-            FROM #MovementBase;
+            DECLARE @N BIGINT, @Opening DECIMAL(18,3), @Closing DECIMAL(18,3);
+            SELECT @N=COUNT_BIG(CASE WHEN BeforePeriod=0 THEN 1 END),
+                   @Opening=CAST(COALESCE(SUM(CASE WHEN BeforePeriod=1 THEN DeltaQuantity ELSE 0 END),0) AS decimal(18,3)),
+                   @Closing=CAST(COALESCE(SUM(DeltaQuantity),0) AS decimal(18,3))
+            FROM @MovementBase;
         """
         order = "TransDate DESC,TransId DESC,LineId DESC" if latest_first else "TransDate,TransId,LineId"
         page_sql = """
             ;WITH Running AS (
                 SELECT TransId,LineId,TransDate,
-                    CAST(CAST(? AS decimal(18,3)) +
+                    CAST(@Opening +
                         CAST(SUM(DeltaQuantity) OVER(ORDER BY TransDate,TransId,LineId
                              ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS decimal(19,3))
                         AS decimal(18,3)) AS RunningBalance
-                FROM #MovementBase WHERE BeforePeriod=0
+                FROM @MovementBase WHERE BeforePeriod=0
             )
-            INSERT INTO #MovementPage (TransId,LineId,TransDate,RunningBalance)
+            INSERT INTO @MovementPage (TransId,LineId,TransDate,RunningBalance)
             SELECT TransId,LineId,TransDate,RunningBalance FROM Running
-            ORDER BY """ + order + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY;"
+            ORDER BY """ + order + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY OPTION(RECOMPILE);"
         decorate = """
-            DECLARE @StoreId INT=?;
             SELECT B.TransNo,
                    CASE B.TransType WHEN N'IN' THEN N'قبض' WHEN N'OUT' THEN N'صرف'
                         WHEN N'TRANSFER' THEN N'تحويل' ELSE B.TransType END,
@@ -569,32 +567,31 @@ class ReportsService:
                         THEN N'تحويل صادر إلى: '+ISNULL(TSP.StorePath,N'')
                         WHEN B.TransType=N'TRANSFER' AND @StoreId>0 AND B.ToStoreId=@StoreId
                         THEN N'تحويل وارد من: '+ISNULL(FSP.StorePath,N'')
-                        ELSE B.Notes END,B.TransType
-            FROM #MovementPage P JOIN #MovementBase B ON B.TransId=P.TransId AND B.LineId=P.LineId
+                        ELSE B.Notes END,B.TransType,P.LineId,@N,@Opening,@Closing
+            FROM (SELECT 1 AS seed) S
+            LEFT JOIN @MovementPage P ON 1=1
+            LEFT JOIN @MovementBase B ON B.TransId=P.TransId AND B.LineId=P.LineId
             LEFT JOIN dbo.vw_StorePaths FSP ON FSP.StoreId=B.FromStoreId
             LEFT JOIN dbo.vw_StorePaths TSP ON TSP.StoreId=B.ToStoreId
             ORDER BY """ + ("P.TransDate DESC,P.TransId DESC,P.LineId DESC" if latest_first else "P.TransDate,P.TransId,P.LineId")
         with self.store._connect() as conn:
-            cur=conn.cursor()
+            cur = conn.cursor()
             try:
-                cur.execute(create)
+                cur.execute(create + populate + totals + page_sql + decorate + " OPTION(RECOMPILE);",
+                            (item_id, sid, date_from, date_to, (page-1)*page_size, page_size))
+                while cur.description is None:
+                    if not cur.nextset():
+                        raise RuntimeError("تعذر قراءة صفحة حركة الصنف.")
+                raw_rows = cur.fetchall()
                 while cur.nextset() is True:
                     pass
-                cur.execute(populate,(item_id,sid,date_from,date_to))
-                while cur.nextset() is True:
-                    pass
-                cur.execute(totals)
-                total,opening,closing=cur.fetchone()
-                cur.execute(page_sql,(opening,(page-1)*page_size,page_size))
-                while cur.nextset() is True:
-                    pass
-                cur.execute(decorate,(sid,))
-                raw_rows=cur.fetchall()
             finally:
-                cur.execute("IF OBJECT_ID('tempdb..#MovementPage') IS NOT NULL DROP TABLE #MovementPage; IF OBJECT_ID('tempdb..#MovementBase') IS NOT NULL DROP TABLE #MovementBase;")
-                while cur.nextset() is True:
-                    pass
                 cur.close()
+        if not raw_rows:
+            raise RuntimeError("تعذر قراءة إجماليات صفحة حركة الصنف.")
+        total, opening, closing = raw_rows[0][12:15]
+        if raw_rows[0][11] is None:
+            raw_rows = []
         item_units=self.master.list_item_units(item_id)
         rows=[]
         for r in raw_rows:
