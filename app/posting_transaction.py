@@ -68,6 +68,23 @@ def atomic_write(method):
     return execute
 
 
+CATALOG_FIELDS = frozenset(("items", "stores", "categories", "units"))
+
+
+def catalog_write(method):
+    """Enlist catalogue edits in the parent transaction, copying Demo only on write."""
+    @wraps(method)
+    def execute(self, *args, **kwargs):
+        with transaction(self.store) as unit:
+            if isinstance(unit, dict):
+                memo = {}
+                for key in CATALOG_FIELDS:
+                    if key not in unit:
+                        unit[key] = _snapshot(vars(self.store)[key], memo)
+            return method(self, *args, **kwargs)
+    return execute
+
+
 class BorrowedConnection:
     """Only the outer document may commit, roll back or close the connection."""
     def __init__(self, connection):

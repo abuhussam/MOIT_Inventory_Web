@@ -821,17 +821,23 @@ class PurchasingService:
             "total_capitalized_base": round(float(inv["net_total_base"]) + float(inv["landed_cost_base"]), 4),
         }
 
+    def _enrich_sql_invoice(self, raw, r):
+        sups = {raw["supplier_id"]: {"supplier_code":str(r[-4] or ""), "supplier_name":str(r[-3] or "")}}
+        stores = {raw["store_id"]: {"store_name":str(r[-2] or "")}}
+        curs = {raw["currency_id"]: {"currency_code":str(r[-1] or "")}}
+        return self._enrich_invoice(raw, sups, stores, curs)
+
     def list_purchase_invoices(
         self, supplier_id: Optional[int] = None, status_filter: str = "", search: str = "", page: int = 1, page_size: int = 25,
         allowed_branches=None, allowed_stores=None
     ) -> Dict[str, Any]:
-        sups = {s["supplier_id"]: s for s in self.list_suppliers(include_inactive=True)}
-        stores = {s["store_id"]: s for s in self.master.list_stores()}
-        curs = {c["currency_id"]: c for c in self.acct.list_currencies()}
         st_f = status_filter.strip().upper()
         q = search.strip().lower()
 
         if self.is_demo:
+            sups = {s["supplier_id"]: s for s in self.list_suppliers(include_inactive=True)}
+            stores = {s["store_id"]: s for s in self.master.list_stores()}
+            curs = {c["currency_id"]: c for c in self.acct.list_currencies()}
             rows = [r for r in self.store.purchase_invoices if invoice_allowed(allowed_branches,allowed_stores,r["branch_id"],r["store_id"])]  # type: ignore
             if supplier_id:
                 rows = [r for r in rows if int(r["supplier_id"]) == int(supplier_id)]
@@ -864,8 +870,12 @@ class PurchasingService:
                 SELECT InvoiceId, InvoiceNo, SupplierInvoiceNo, CONVERT(NVARCHAR(10), InvoiceDate, 23),
                        CONVERT(NVARCHAR(10), DueDate, 23), SupplierId, BranchId, StoreId, CurrencyId, ExchangeRate,
                        PaymentType, CashBoxId, BankAccountId, SubtotalForeign, DiscountForeign, TaxForeign,
-                       LandedCostBase, NetTotalForeign, NetTotalBase, PaidAmountBase, Status, StockTransId, JournalId, ReversalJournalId, Notes
-                FROM dbo.PurchaseInvoices {where}
+                       LandedCostBase, NetTotalForeign, NetTotalBase, PaidAmountBase, Status, StockTransId, JournalId, ReversalJournalId, Notes,
+                       (SELECT p.SupplierCode FROM dbo.Suppliers p WHERE p.SupplierId=h.SupplierId),
+                       (SELECT p.SupplierName FROM dbo.Suppliers p WHERE p.SupplierId=h.SupplierId),
+                       (SELECT st.StoreName FROM dbo.Stores st WHERE st.StoreId=h.StoreId),
+                       (SELECT c.CurrencyCode FROM dbo.Currencies c WHERE c.CurrencyId=h.CurrencyId)
+                FROM dbo.PurchaseInvoices AS h {where}
                 ORDER BY InvoiceDate DESC, InvoiceId DESC
                 OFFSET ? ROWS FETCH NEXT ? ROWS ONLY;
                 """,
@@ -887,7 +897,7 @@ class PurchasingService:
                     "journal_id": int(r[22]), "reversal_journal_id": int(r[23]) if r[23] is not None else None,
                     "notes": str(r[24] or ""),
                 }
-                items.append(self._enrich_invoice(raw, sups, stores, curs))
+                items.append(self._enrich_sql_invoice(raw, r))
         return {"items": items, "total_count": total, "page": page, "page_size": page_size, "total_pages": max(1, (total + page_size - 1) // page_size)}
 
     def get_purchase_invoice(self, invoice_id: int, allowed_branches=None, allowed_stores=None) -> Dict[str, Any]:
@@ -1001,10 +1011,7 @@ class PurchasingService:
                 }
                 for cr in cur.fetchall()
             ]
-            sups = {raw["supplier_id"]: {"supplier_code":str(r[-4] or ""), "supplier_name":str(r[-3] or "")}}
-            stores = {raw["store_id"]: {"store_name":str(r[-2] or "")}}
-            curs = {raw["currency_id"]: {"currency_code":str(r[-1] or "")}}
-            out = self._enrich_invoice(raw, sups, stores, curs)
+            out = self._enrich_sql_invoice(raw, r)
             out["lines"] = lines
             out["landed_costs"] = lcs
             return out

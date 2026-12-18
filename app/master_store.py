@@ -11,6 +11,7 @@ Matches C# repositories:
 from __future__ import annotations
 
 import datetime as dt
+from contextlib import nullcontext
 from typing import Any, Dict, List, Optional
 
 from .db import DataStore, DemoDataStore, SqlServerDataStore
@@ -18,7 +19,7 @@ from .validators import validate_finite_number, validate_username
 from .permissions import SCREEN_CATALOG
 from .security import create_user_password_hash, validate_password_policy
 from .amounts import conversion_factor_value, quant
-from .posting_transaction import finish_sql_cursor, financial_operation
+from .posting_transaction import finish_sql_cursor, financial_operation, catalog_write
 
 LOOKUP_TABLES = {
     "directors": ("TransactionDirectors", "DirectorId", "DirectorName", "TransactionDirectors"),
@@ -179,6 +180,7 @@ class MasterDataService:
             cur.execute("SELECT ? + N'-' + RIGHT(N'000000' + CAST((ISNULL(MAX(StoreId), 0) + 1) AS NVARCHAR(20)), 6) FROM dbo.Stores;", (prefix,))
             return str(cur.fetchone()[0])
 
+    @catalog_write
     def create_store(self, store_name: str, parent_store_id: Optional[int], actor_id: int) -> Dict[str, Any]:
         name = store_name.strip()
         if not name:
@@ -198,10 +200,11 @@ class MasterDataService:
                 (code, name, parent_store_id),
             )
             new_id = int(cur.fetchone()[0])
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("Stores", new_id, "ADD", f"إضافة مخزن: {name} ({code})", actor_id)
         return {"store_id": new_id, "store_code": code, "store_name": name, "parent_store_id": parent_store_id, "is_active": True}
 
+    @catalog_write
     def update_store(self, store_id: int, store_name: str, parent_store_id: Optional[int], is_active: bool, actor_id: int) -> None:
         if parent_store_id == store_id:
             raise ValueError("لا يمكن جعل المخزن أباً لنفسه.")
@@ -232,9 +235,10 @@ class MasterDataService:
             cur.execute("UPDATE dbo.Stores SET StoreName=?, ParentStoreId=?, IsActive=? WHERE StoreId=?;", (name, parent_store_id, 1 if is_active else 0, store_id))
             if cur.rowcount == 0:
                 raise KeyError("المخزن غير موجود.")
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("Stores", store_id, "EDIT", f"تعديل مخزن: {name}", actor_id)
 
+    @catalog_write
     def delete_store(self, store_id: int, actor_id: int) -> None:
         if self.is_demo:
             if any(r["parent_store_id"] == store_id for r in self.store.stores):  # type: ignore
@@ -255,11 +259,11 @@ class MasterDataService:
             if int(cur.fetchone()[0]) > 0:
                 raise ValueError("لا يمكن حذف مخزن مرتبط بحركات مخزنية — يمكنك تعطيله بدلاً من حذفه.")
             cur.execute("DELETE FROM dbo.Stores WHERE StoreId = ?;", (store_id,))
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("Stores", store_id, "DELETE", f"حذف مخزن رقم {store_id}", actor_id)
 
     # ---------------- CATEGORIES ----------------
-    def list_categories(self, search: str = "", include_inactive: bool = True) -> List[Dict[str, Any]]:
+    def list_categories(self, search: str = "", include_inactive: bool = True, *, connection=None) -> List[Dict[str, Any]]:
         if self.is_demo:
             rows = self.store.categories  # type: ignore
             q = search.strip().lower()
@@ -284,7 +288,7 @@ class MasterDataService:
         ORDER BY ISNULL(P.CategoryPath, C.CategoryName);
         """
         q = search.strip()
-        with sql_store._connect() as conn:
+        with (nullcontext(connection) if connection is not None else sql_store._connect()) as conn:
             cur = conn.cursor()
             cur.execute(sql, (1 if include_inactive else 0, q, q, q, q))
             return [
@@ -307,6 +311,7 @@ class MasterDataService:
             cur.execute("SELECT ? + N'-' + RIGHT(N'000000' + CAST((ISNULL(MAX(CategoryId), 0) + 1) AS NVARCHAR(20)), 6) FROM dbo.ItemCategories;", (prefix,))
             return str(cur.fetchone()[0])
 
+    @catalog_write
     def create_category(self, category_name: str, parent_category_id: Optional[int], actor_id: int) -> Dict[str, Any]:
         name = category_name.strip()
         if not name:
@@ -326,10 +331,11 @@ class MasterDataService:
                 (code, name, parent_category_id),
             )
             new_id = int(cur.fetchone()[0])
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("ItemCategories", new_id, "ADD", f"إضافة تصنيف: {name} ({code})", actor_id)
         return {"category_id": new_id, "category_code": code, "category_name": name, "parent_category_id": parent_category_id, "is_active": True}
 
+    @catalog_write
     def update_category(self, category_id: int, category_name: str, parent_category_id: Optional[int], is_active: bool, actor_id: int) -> None:
         if parent_category_id == category_id:
             raise ValueError("لا يمكن جعل التصنيف أباً لنفسه.")
@@ -358,9 +364,12 @@ class MasterDataService:
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute("UPDATE dbo.ItemCategories SET CategoryName=?, ParentCategoryId=?, IsActive=? WHERE CategoryId=?;", (name, parent_category_id, 1 if is_active else 0, category_id))
-            conn.commit()
+            if cur.rowcount == 0:
+                raise KeyError("التصنيف غير موجود.")
+            finish_sql_cursor(cur)
         self.store.write_audit_log("ItemCategories", category_id, "EDIT", f"تعديل تصنيف: {name}", actor_id)
 
+    @catalog_write
     def delete_category(self, category_id: int, actor_id: int) -> None:
         if self.is_demo:
             if any(r["parent_category_id"] == category_id for r in self.store.categories):  # type: ignore
@@ -374,11 +383,11 @@ class MasterDataService:
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute("DELETE FROM dbo.ItemCategories WHERE CategoryId = ?;", (category_id,))
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("ItemCategories", category_id, "DELETE", f"حذف تصنيف رقم {category_id}", actor_id)
 
     # ---------------- UNITS ----------------
-    def list_units(self, search: str = "", include_inactive: bool = True) -> List[Dict[str, Any]]:
+    def list_units(self, search: str = "", include_inactive: bool = True, *, connection=None) -> List[Dict[str, Any]]:
         if self.is_demo:
             q = search.strip().lower()
             return [
@@ -387,11 +396,12 @@ class MasterDataService:
             ]
         sql_store: SqlServerDataStore = self.store  # type: ignore
         q = search.strip()
-        with sql_store._connect() as conn:
+        with (nullcontext(connection) if connection is not None else sql_store._connect()) as conn:
             cur = conn.cursor()
             cur.execute("SELECT UnitId, UnitName, IsActive FROM dbo.Units WHERE (? = 1 OR IsActive = 1) AND (? = N'' OR UnitName LIKE N'%' + ? + N'%') ORDER BY UnitName;", (1 if include_inactive else 0, q, q))
             return [{"unit_id": int(r[0]), "unit_name": str(r[1]), "is_active": bool(r[2])} for r in cur.fetchall()]
 
+    @catalog_write
     def create_unit(self, unit_name: str, actor_id: int) -> Dict[str, Any]:
         name = unit_name.strip()
         if not name:
@@ -409,10 +419,11 @@ class MasterDataService:
             cur = conn.cursor()
             cur.execute("INSERT INTO dbo.Units (UnitName, IsActive) OUTPUT INSERTED.UnitId VALUES (?, 1);", (name,))
             new_id = int(cur.fetchone()[0])
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("Units", new_id, "ADD", f"إضافة وحدة: {name}", actor_id)
         return {"unit_id": new_id, "unit_name": name, "is_active": True}
 
+    @catalog_write
     def update_unit(self, unit_id: int, unit_name: str, is_active: bool, actor_id: int) -> None:
         name = unit_name.strip()
         if not name:
@@ -429,9 +440,12 @@ class MasterDataService:
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute("UPDATE dbo.Units SET UnitName=?, IsActive=? WHERE UnitId=?;", (name, 1 if is_active else 0, unit_id))
-            conn.commit()
+            if cur.rowcount == 0:
+                raise KeyError("الوحدة غير موجود.")
+            finish_sql_cursor(cur)
         self.store.write_audit_log("Units", unit_id, "EDIT", f"تعديل وحدة: {name}", actor_id)
 
+    @catalog_write
     def delete_unit(self, unit_id: int, actor_id: int) -> None:
         if self.is_demo:
             if any(i["unit_id"] == unit_id for i in self.store.items):  # type: ignore
@@ -443,16 +457,16 @@ class MasterDataService:
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute("DELETE FROM dbo.Units WHERE UnitId = ?;", (unit_id,))
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("Units", unit_id, "DELETE", f"حذف وحدة رقم {unit_id}", actor_id)
 
     # ---------------- ITEMS & ITEM UNITS ----------------
-    def preview_next_item_code(self) -> str:
+    def preview_next_item_code(self, *, connection=None) -> str:
         if self.is_demo:
             max_id = max((i["item_id"] for i in self.store.items), default=0)  # type: ignore
             return f"ITEM-{max_id + 1:06d}"
         sql_store: SqlServerDataStore = self.store  # type: ignore
-        with sql_store._connect() as conn:
+        with (nullcontext(connection) if connection is not None else sql_store._connect()) as conn:
             cur = conn.cursor()
             cur.execute("SELECT N'ITEM-' + RIGHT(N'000000' + CAST((ISNULL(MAX(ItemId), 0) + 1) AS NVARCHAR(20)), 6) FROM dbo.Items;")
             return str(cur.fetchone()[0])
@@ -502,15 +516,17 @@ class MasterDataService:
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute(sql, (1 if include_inactive else 0, category_id, category_id, q, q, q))
-            return [
-                {
-                    "item_id": int(r[0]), "item_code": str(r[1]), "item_name": str(r[2]),
-                    "category_id": int(r[3]), "unit_id": int(r[4]), "is_active": bool(r[5]),
-                    "category_path": str(r[6] or ""), "unit_name": str(r[7] or ""), "units_count": int(r[8] or 0),
-                }
-                for r in cur.fetchall()
-            ]
+            return [self._item_row(r) for r in cur.fetchall()]
 
+    @staticmethod
+    def _item_row(r):
+        return {
+            "item_id": int(r[0]), "item_code": str(r[1]), "item_name": str(r[2]),
+            "category_id": int(r[3]), "unit_id": int(r[4]), "is_active": bool(r[5]),
+            "category_path": str(r[6] or ""), "unit_name": str(r[7] or ""), "units_count": int(r[8] or 0),
+        }
+
+    @catalog_write
     def create_item(self, item_name: str, category_id: int, unit_id: int, actor_id: int) -> Dict[str, Any]:
         name = item_name.strip()
         if not name:
@@ -532,11 +548,14 @@ class MasterDataService:
                 (code, name, category_id, unit_id),
             )
             new_id = int(cur.fetchone()[0])
+            finish_sql_cursor(cur)
+            cur = conn.cursor()
             cur.execute("INSERT INTO dbo.ItemUnits (ItemId, UnitId, ConversionFactor, IsDefault, IsActive) VALUES (?, ?, 1, 1, 1);", (new_id, unit_id))
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("Items", new_id, "ADD", f"إضافة صنف: {name} ({code})", actor_id)
         return {"item_id": new_id, "item_code": code, "item_name": name, "category_id": category_id, "unit_id": unit_id, "is_active": True}
 
+    @catalog_write
     def update_item(self, item_id: int, item_name: str, category_id: int, unit_id: int, is_active: bool, actor_id: int) -> None:
         name = item_name.strip()
         if not name:
@@ -552,9 +571,12 @@ class MasterDataService:
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute("UPDATE dbo.Items SET ItemName=?, CategoryId=?, UnitId=?, IsActive=? WHERE ItemId=?;", (name, category_id, unit_id, 1 if is_active else 0, item_id))
-            conn.commit()
+            if cur.rowcount == 0:
+                raise KeyError("الصنف غير موجود.")
+            finish_sql_cursor(cur)
         self.store.write_audit_log("Items", item_id, "EDIT", f"تعديل صنف: {name}", actor_id)
 
+    @catalog_write
     def delete_item(self, item_id: int, actor_id: int) -> None:
         if self.is_demo:
             it = next((i for i in self.store.items if i["item_id"] == item_id), None)  # type: ignore
@@ -588,7 +610,7 @@ class MasterDataService:
             cur.execute("DELETE FROM dbo.Items WHERE ItemId = ?;", (item_id,))
             if cur.rowcount == 0:
                 raise KeyError("الصنف غير موجود.")
-            conn.commit()
+            finish_sql_cursor(cur)
         sql_store.write_audit_log("Items", item_id, "DELETE", f"حذف صنف غير مستخدم رقم {item_id}", actor_id)
 
     def list_item_units(self, item_id: int) -> List[Dict[str, Any]]:
@@ -687,8 +709,11 @@ class MasterDataService:
         self.store.write_audit_log("ItemUnits", new_id, "ADD", f"ربط وحدة {unit_id} بالصنف {item_id}", actor_id)
         return {"item_unit_id": new_id, "item_id": item_id, "unit_id": unit_id, "conversion_factor": float(conversion_factor), "is_default": bool(is_default), "is_active": True}
 
+    @catalog_write
     def delete_item_unit(self, item_unit_id: int, actor_id: int) -> None:
         if self.is_demo:
+            if not any(x["item_unit_id"] == item_unit_id for x in self.store.item_units):
+                raise KeyError("وحدة الصنف غير موجودة.")
             self.store.item_units = [x for x in self.store.item_units if x["item_unit_id"] != item_unit_id]  # type: ignore
             self.store.write_audit_log("ItemUnits", item_unit_id, "DELETE", f"حذف وحدة صنف رقم {item_unit_id}", actor_id)
             return
@@ -696,7 +721,9 @@ class MasterDataService:
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute("DELETE FROM dbo.ItemUnits WHERE ItemUnitId = ?;", (item_unit_id,))
-            conn.commit()
+            if cur.rowcount == 0:
+                raise KeyError("وحدة الصنف غير موجودة.")
+            finish_sql_cursor(cur)
         self.store.write_audit_log("ItemUnits", item_unit_id, "DELETE", f"حذف وحدة صنف رقم {item_unit_id}", actor_id)
 
     # ---------------- TRANSACTION LOOKUPS (4 Simple + Vehicles) ----------------
@@ -760,6 +787,47 @@ class MasterDataService:
         self.store.write_audit_log(tbl, rec_id, "EDIT", f"تعديل {clean}", actor_id)
 
 
+    def _sql_item_page(self, search, category_id, include_inactive, page, page_size, with_options):
+        # Count and clamp in the same statement. Join labels and count units
+        # only for the requested page. Preserve the existing ItemId ordering.
+        q = search.strip()
+        sql = """
+        WITH Ranked AS (
+            SELECT ItemId, ROW_NUMBER() OVER (ORDER BY ItemId DESC) AS rn,
+                   COUNT(*) OVER () AS n
+            FROM dbo.Items
+            WHERE (? = 1 OR IsActive = 1) AND (? IS NULL OR CategoryId = ?)
+              AND (? = N'' OR ItemName LIKE N'%' + ? + N'%' OR ItemCode LIKE N'%' + ? + N'%')
+        ), PageRows AS (
+            SELECT ItemId, n, rn, CASE WHEN ? > (n-1)/? THEN (n-1)/? ELSE ? END AS page_index
+            FROM Ranked
+        )
+        SELECT I.ItemId, I.ItemCode, I.ItemName, I.CategoryId, I.UnitId, I.IsActive,
+               ISNULL(P.CategoryPath, C.CategoryName), ISNULL(U.UnitName,N''),
+               (SELECT COUNT(*) FROM dbo.ItemUnits IU WHERE IU.ItemId=I.ItemId AND IU.IsActive=1), R.n
+        FROM PageRows R JOIN dbo.Items I ON I.ItemId=R.ItemId
+        LEFT JOIN dbo.ItemCategories C ON C.CategoryId=I.CategoryId
+        LEFT JOIN dbo.vw_ItemCategoryPaths P ON P.CategoryId=I.CategoryId
+        LEFT JOIN dbo.Units U ON U.UnitId=I.UnitId
+        WHERE (R.rn-1)/? = R.page_index ORDER BY R.rn;
+        """
+        index = min(page-1, 2147483647)
+        with self.store._connect() as conn:
+            cur = conn.cursor()
+            cur.execute(sql, (int(include_inactive), category_id, category_id, q, q, q,
+                              index, page_size, page_size, index, page_size))
+            rows = cur.fetchall()
+            finish_sql_cursor(cur)
+            total = int(rows[0][9]) if rows else 0
+            pages = max(1, (total+page_size-1)//page_size)
+            result = dict(items=[self._item_row(r) for r in rows], total_count=total,
+                          page=min(page,pages), page_size=page_size, total_pages=pages)
+            if with_options:
+                result.update(next_code=self.preview_next_item_code(connection=conn),
+                              categories=self.list_categories(connection=conn),
+                              units=self.list_units(connection=conn))
+            return result
+
     def list_items_paged(
         self,
         search: str = "",
@@ -767,10 +835,13 @@ class MasterDataService:
         include_inactive: bool = True,
         page: int = 1,
         page_size: int = 25,
+        *, with_options: bool = False,
     ) -> Dict[str, Any]:
         import math
         page = max(1, int(page))
         page_size = max(1, min(500, int(page_size)))
+        if not self.is_demo:
+            return self._sql_item_page(search, category_id, include_inactive, page, page_size, with_options)
         all_rows = self.list_items(search=search, category_id=category_id, include_inactive=include_inactive)
         total = len(all_rows)
         total_pages = max(1, math.ceil(total / page_size))

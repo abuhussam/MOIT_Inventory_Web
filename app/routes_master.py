@@ -232,8 +232,10 @@ def build_master_router(
         if page is not None:
             paged = master_svc.list_items_paged(
                 search=search, category_id=category_id,
-                include_inactive=include_inactive, page=page, page_size=page_size,
+                include_inactive=include_inactive, page=page, page_size=page_size, with_options=True,
             )
+            if "next_code" in paged:
+                return paged
             return {
                 **paged,
                 "next_code": master_svc.preview_next_item_code(),

@@ -95,3 +95,42 @@ class Closure(unittest.TestCase):
             data['lines'][0][field]=True
             with self.subTest(field=field),self.assertRaises(ValueError):
                 PurchaseInvoicePayload.model_validate(data)
+
+    def test_catalog_audit_rollback(self):
+        master=self.f.master
+        row=self.store.items[0]
+        cat,unit=row["category_id"],row["unit_id"]
+        for action,args in [(master.create_item,("جديد",cat,unit,1)),
+                            (master.update_item,(row["item_id"],"تعديل",cat,unit,False,1)),
+                            (master.create_store,("جديد",None,1)),
+                            (master.create_unit,("جديد",1)),
+                            (master.create_category,("جديد",None,1))]:
+            def snapshot():
+                return deepcopy([getattr(self.store,t) for t in ("items","item_units","categories","stores","units")])
+            with self.subTest(method=action.__name__):
+                previous=snapshot()
+                with patch.object(self.store,"write_audit_log",side_effect=RuntimeError("audit")),self.assertRaises(RuntimeError):
+                    action(*args)
+                self.assertEqual(previous,snapshot())
+
+    def test_catalog_nested_transaction_rollback(self):
+        row=self.store.items[0]
+        before=deepcopy(self.store.items)
+        with self.assertRaises(RuntimeError):
+            with transaction(self.store):
+                self.f.master.create_item("جديد",row["category_id"],row["unit_id"],1)
+                self.assertEqual(len(self.store.items),len(before)+1)
+                raise RuntimeError("late failure")
+        self.assertEqual(self.store.items,before)
+
+    def test_catalog_pages_and_parallel_codes(self):
+        m=self.f.master
+        r=self.store.items[0]
+        with ThreadPoolExecutor(10) as pool:
+            codes=list(pool.map(lambda n:m.create_item(f"اختبار {n}",r["category_id"],r["unit_id"],1)["item_code"],range(20)))
+        self.assertEqual(len(set(codes)),20)
+        all_rows=m.list_items()
+        for page in (1,2,10**15):
+            data=m.list_items_paged(page=page,page_size=3)
+            n=(data["page"]-1)*3
+            self.assertEqual((data["items"],data["total_count"]),(all_rows[n:n+3],len(all_rows)))

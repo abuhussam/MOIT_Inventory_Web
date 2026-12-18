@@ -19,7 +19,7 @@ from .permissions import SCREEN_CATALOG
 from .security import create_user_password_hash
 
 
-from .posting_transaction import FINANCIAL_FIELDS, active, finish_sql_cursor
+from .posting_transaction import CATALOG_FIELDS, FINANCIAL_FIELDS, active, finish_sql_cursor
 
 
 class DataStore(ABC):
@@ -426,14 +426,14 @@ class DemoDataStore(DataStore):
     """Self-contained realistic store for instant Phase 1 UI preview & automated testing."""
 
     def __getattribute__(self, name):
-        if name in FINANCIAL_FIELDS:
+        if name in FINANCIAL_FIELDS or name in CATALOG_FIELDS:
             shadow = active(self)
             if shadow is not None and name in shadow:
                 return shadow[name]
         return super().__getattribute__(name)
 
     def __setattr__(self, name, value):
-        if name in FINANCIAL_FIELDS:
+        if name in FINANCIAL_FIELDS or name in CATALOG_FIELDS:
             shadow = active(self)
             if shadow is not None:
                 shadow[name] = value

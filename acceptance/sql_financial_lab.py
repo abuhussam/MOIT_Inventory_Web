@@ -178,6 +178,9 @@ def run(server, evidence=None, *, comparison=False):
             require(len({c.cookies.get(cfg.cookie_name) for c in readers})==10,'10 distinct reader sessions')
             rejected=readers[0].post('/api/purchasing/invoices',json=dict(purchase,request_id=str(uuid4())))
             require(rejected.status_code==403,'mixed reader write denied')
+            # Separate the first binding / cold plan from steady-state samples.
+            for path in ("/api/master/items?page=1&page_size=25","/api/purchasing/invoices"):
+                require(clients[0].get(path).status_code==200,"warm GET "+path)
             total_writes=0
             for workers in (1,5,10,20):
                 before_wave=counts()
@@ -228,7 +231,7 @@ def run(server, evidence=None, *, comparison=False):
                 op_metrics={}
                 for label,values in grouped.items():
                     v=sorted(values)
-                    op_metrics[label]={'samples':len(v),'p50_ms':round(1000*median(v),3),
+                    op_metrics[label]={'samples':len(v),'latency_ms':[1000*t for t in v],'p50_ms':round(1000*median(v),3),
                         'p95_ms':round(1000*v[math.ceil(len(v)*.95)-1],3),'max_ms':round(1000*v[-1],3)}
                 count=sum(len(v) for v in grouped.values())
                 row={'sessions':workers,'writers':expected_writes,'readers':workers-expected_writes,
@@ -248,6 +251,29 @@ def run(server, evidence=None, *, comparison=False):
             client.close()
 
     if comparison:
+        # Run last in each isolated comparison DB. Do not perturb the mixed
+        # fixture or the regular backup/restore assertions.
+        items=[store.create_item(f"مادة اختبار {i}",category,uid,1)["item_id"] for i in range(100)]
+        sizes=list(range(1,11))+list(range(10,0,-1))+[100]
+        timings=[]
+        with TestClient(app) as c:
+            require(c.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'size fixture login')
+            for size in sizes:
+                body=dict(purchase,request_id=str(uuid4()),lines=[
+                    dict(item_id=key,unit_id=uid,quantity=1,unit_price_foreign=120) for key in items[:size]])
+                start=perf_counter()
+                res=c.post('/api/purchasing/invoices',json=body)
+                duration=1000*(perf_counter()-start)
+                require(res.status_code==200,'posting by size '+str(size)+' '+res.text[:160])
+                posted=res.json()['invoice']
+                require(len(posted['lines'])==size and posted['net_total_base']==120*size,'size fixture line and amount parity')
+                timings.append(dict(lines=size,ms=duration))
+        with state.store._connect() as conn:
+            require(not conn.cursor().execute('SELECT JournalId FROM dbo.JournalLines GROUP BY JournalId HAVING SUM(DebitBase)<>SUM(CreditBase)').fetchall(),'size journal balance')
+        if evidence:
+            saved=json.loads(Path(evidence).read_text(encoding='utf-8'))
+            saved["invoice_sizes"]=timings
+            Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
         return
 
     # Independent SQL rollback and late-audit tests. Only the generated lab
@@ -269,6 +295,34 @@ def run(server, evidence=None, *, comparison=False):
     require(detail['supplier_name']=="مورد مختبر" and detail['lines'][0]['item_name']=="صنف مختبر"
             and detail['lines'][0]['unit_name']=="وحدة مختبر","targeted invoice labels")
     print("PASS SQL atomic party audit and targeted invoice labels",flush=True)
+
+    with patch.object(svc,"list_suppliers",side_effect=AssertionError("supplier scan")):
+        listing=svc.list_purchase_invoices(supplier_id=supplier,page_size=3)
+        require(len(listing["items"])==3,"purchase page length")
+        for row in listing["items"]:
+            full=svc.get_purchase_invoice(row["invoice_id"])
+            require(all(full[k]==row[k] for k in ("supplier_code","supplier_name","store_name",
+                    "currency_code","invoice_no","net_total_base")),"scoped purchase page matches document")
+        require(not svc.list_purchase_invoices(allowed_stores=())["items"],"no cross-store listing")
+    expected=store.list_items()
+    with patch.object(state.store,"write_audit_log",side_effect=RuntimeError("catalogue audit")):
+        try:
+            store.create_item("محاولة مرفوضة",category,uid,1)
+        except RuntimeError as exc:
+            require(str(exc)=="catalogue audit","audit error propagated")
+        else:
+            raise AssertionError("missing catalogue rollback")
+    require(expected==store.list_items(),"item + unit rollback")
+    options=(store.preview_next_item_code(),store.list_categories(),store.list_units())
+    with patch.object(store,"list_items",side_effect=AssertionError("full catalogue")):
+        for page in (1,2,10**13):
+            data=store.list_items_paged(page=page,page_size=2,with_options=True)
+            start=(min(page,max(1,(len(expected)+1)//2))-1)*2
+            require(data["items"]==expected[start:start+2] and data["total_count"]==len(expected),
+                    "page preserves all item fields and order")
+            require((data["next_code"],data["categories"],data["units"])==options,"item option parity")
+        require(store.list_items_paged(search="XYZ-missing-99")["total_count"]==0,"empty page")
+    print("PASS bounded page controls, scoping, SQL catalogue audit rollback",flush=True)
 
     # Phase 3 preliminary populated backup/restore (actual engine, generated lab DB only).
     from app.backup_store import BackupRestoreService
@@ -640,6 +694,13 @@ def run(server, evidence=None, *, comparison=False):
         Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
     require(lookup_evidence["p95_ms"]<=500,"C02 POS 100k prefix P95 exceeds 500ms")
     print("PASS C02 100k bounded indexed POS search",flush=True)
+    filtered=store.list_items(search=prefix+"000")
+    for requested in (1, 2, 4000, 10000000):
+        page_result=store.list_items_paged(search=prefix+"000",page=requested,page_size=25)
+        start=25*(min(requested,max(1,(len(filtered)+24)//25))-1)
+        require(page_result["items"]==filtered[start:start+25] and page_result["total_count"]==len(filtered),
+                "SQL 100k filtered page parity")
+    print("PASS 100k catalogue page parity",len(filtered),flush=True)
     # Matched same-process SQL measurement of the old N+1 path against
     # the batched path. Both use the same actual catalogue filter, rows and
     # numeric fields; no synthetic timing or comparison against another host.
