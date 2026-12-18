@@ -281,6 +281,24 @@ def run(server, evidence=None, *, comparison=False):
             Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
         return
 
+    # Compare every output field against the historical grouping on the same
+    # immutable fixture, including inactive and zero-balance accounts.
+    from datetime import timedelta
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    with state.store._connect() as db:
+        actual_branch = db.cursor().execute("SELECT BranchId FROM dbo.PurchaseInvoices WHERE InvoiceId=?",
+                                            ids[0]).fetchone()[0]
+    fin = state.fin_svc
+    for start in (today, tomorrow):
+        for branch_filter, centre_filter in ((None,None), (actual_branch,None),
+                                             (2147483647,None), (None,2147483647)):
+            for hide_zero in (True, False):
+                args = (start,start,branch_filter,centre_filter,hide_zero)
+                with patch.object(fin, "_trial_data", side_effect=fin._trial_lines):
+                    prior_trial = fin.get_trial_balance(*args)
+                require(fin.get_trial_balance(*args)==prior_trial, "trial balance aggregation drift "+str(args))
+    print("PASS 16 exact trial balance comparisons: opening, movement, branch, cost centre and hide_zero",flush=True)
+
     # Independent SQL rollback and late-audit tests. Only the generated lab
     # database is reachable, and the normal workload has already finished.
     with state.store._connect() as connection:

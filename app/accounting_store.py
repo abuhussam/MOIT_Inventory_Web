@@ -167,8 +167,9 @@ class AccountingCoreService:
 
     # ---------------- TREE PATH HELPER ----------------
     @staticmethod
-    def _build_path(rows: List[Dict[str, Any]], id_k: str, name_k: str, parent_k: str, target_id: int) -> str:
-        by_id = {int(r[id_k]): r for r in rows}
+    def _build_path(rows: List[Dict[str, Any]], id_k: str, name_k: str, parent_k: str, target_id: int, *, by_id=None) -> str:
+        if by_id is None:
+            by_id = {int(r[id_k]): r for r in rows}
         parts: List[str] = []
         cur = by_id.get(target_id)
         seen = set()
@@ -1118,13 +1119,14 @@ class AccountingCoreService:
         q = (search or "").strip().lower()
         rt = (root_type or "").strip().upper()
         out = []
+        by_id = {int(r["account_id"]): r for r in rows}
         for r in rows:
             if not include_inactive and not r["is_active"]:
                 continue
             if rt and r["root_type"] != rt:
                 continue
             r.setdefault("is_monetary", r["root_type"] in ("ASSET","LIABILITY") and not r["account_code"].startswith(("1105","12","13")))
-            path = self._build_path(rows, "account_id", "account_name", "parent_account_id", int(r["account_id"]))
+            path = self._build_path(rows, "account_id", "account_name", "parent_account_id", int(r["account_id"]), by_id=by_id)
             if q and q not in r["account_code"].lower() and q not in r["account_name"].lower() and q not in path.lower():
                 continue
             out.append({
@@ -1307,10 +1309,11 @@ class AccountingCoreService:
         parent_ids = {int(r["parent_center_id"]) for r in rows if r.get("parent_center_id") is not None}
         q = (search or "").strip().lower()
         out = []
+        by_id = {int(r["cost_center_id"]): r for r in rows}
         for r in rows:
             if not include_inactive and not r["is_active"]:
                 continue
-            path = self._build_path(rows, "cost_center_id", "center_name", "parent_center_id", int(r["cost_center_id"]))
+            path = self._build_path(rows, "cost_center_id", "center_name", "parent_center_id", int(r["cost_center_id"]), by_id=by_id)
             if q and q not in r["center_code"].lower() and q not in r["center_name"].lower() and q not in path.lower():
                 continue
             out.append({

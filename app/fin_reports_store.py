@@ -31,7 +31,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from .accounting_store import AccountingCoreService
+from .accounting_store import AccountingCoreService, ROOT_TYPE_AR
+from .posting_transaction import finish_sql_cursor
 from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .gl_store import GeneralLedgerService, _safe_excel_val
 from .purchasing_store import PurchasingService
@@ -109,18 +110,49 @@ class FinancialReportsService:
             ]
 
     # ---------------- 1. TRIAL BALANCE (ميزان المراجعة) ----------------
-    def get_trial_balance(
-        self,
-        date_from: str,
-        date_to: str,
-        branch_id: Optional[int] = None,
-        cost_center_id: Optional[int] = None,
-        hide_zero: bool = True,
-    ) -> Dict[str, Any]:
-        df = validate_iso_date(date_from, "من تاريخ")
-        dt_to = validate_iso_date(date_to, "إلى تاريخ")
-        validate_date_range(df, dt_to)
+    def _trial_data(self, df, dt_to, branch_id, cost_center_id):
+        if not isinstance(self.store, SqlServerDataStore):
+            return self._trial_lines(df, dt_to, branch_id, cost_center_id)
 
+        # Preserve the chart (including inactive posting accounts), even when
+        # the branch, cost centre or date filter leaves no matching movements.
+        # Return four exact sums per account in one read, without hierarchy paths.
+        query = """
+            WITH Totals AS (
+                SELECT L.AccountId,
+                    SUM(CASE WHEN H.JournalDate < ? THEN L.DebitBase ELSE 0 END) AS OD,
+                    SUM(CASE WHEN H.JournalDate < ? THEN L.CreditBase ELSE 0 END) AS OC,
+                    SUM(CASE WHEN H.JournalDate >= ? THEN L.DebitBase ELSE 0 END) AS PD,
+                    SUM(CASE WHEN H.JournalDate >= ? THEN L.CreditBase ELSE 0 END) AS PC
+                FROM dbo.JournalLines L
+                INNER JOIN dbo.JournalHeaders H ON H.JournalId=L.JournalId
+                WHERE H.Status IN (N'POSTED',N'REVERSED') AND H.JournalDate<=?
+                    AND (? IS NULL OR H.BranchId=?)
+                    AND (? IS NULL OR L.CostCenterId=?)
+                GROUP BY L.AccountId
+            )
+            SELECT C.AccountId, C.AccountCode, C.AccountName, C.RootType,
+                   ISNULL(T.OD,0), ISNULL(T.OC,0), ISNULL(T.PD,0), ISNULL(T.PC,0)
+            FROM dbo.ChartOfAccounts C
+            LEFT JOIN Totals T ON T.AccountId=C.AccountId
+            WHERE C.IsPosting=1;
+        """
+        with self.store._connect() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(query, (df, df, df, df, dt_to, branch_id, branch_id, cost_center_id, cost_center_id))
+                records = cur.fetchall()
+            finally:
+                finish_sql_cursor(cur)
+        accts, agg = [], {}
+        for key, code, name, root, od, oc, pd, pc in records:
+            accts.append(dict(account_id=int(key), account_code=str(code), account_name=str(name),
+                              root_type=str(root), root_type_ar=ROOT_TYPE_AR.get(root, root)))
+            agg[int(key)] = dict(op_dr=decimal_value(od), op_cr=decimal_value(oc),
+                                 per_dr=decimal_value(pd), per_cr=decimal_value(pc))
+        return accts, agg
+
+    def _trial_lines(self, df, dt_to, branch_id, cost_center_id):
         accts = [a for a in self.acct.list_accounts(include_inactive=True) if a["is_posting"]]
         lines = self._fetch_posted_lines(branch_id, cost_center_id,None,dt_to)
 
@@ -140,6 +172,21 @@ class FinancialReportsService:
                 agg[aid]["per_dr"] = (agg[aid]["per_dr"] + ln["debit_base"])
                 agg[aid]["per_cr"] = (agg[aid]["per_cr"] + ln["credit_base"])
 
+        return accts, agg
+
+    def get_trial_balance(
+        self,
+        date_from: str,
+        date_to: str,
+        branch_id: Optional[int] = None,
+        cost_center_id: Optional[int] = None,
+        hide_zero: bool = True,
+    ) -> Dict[str, Any]:
+        df = validate_iso_date(date_from, "من تاريخ")
+        dt_to = validate_iso_date(date_to, "إلى تاريخ")
+        validate_date_range(df, dt_to)
+
+        accts, agg = self._trial_data(df, dt_to, branch_id, cost_center_id)
         rows = []
         tot_op_dr = tot_op_cr = tot_per_dr = tot_per_cr = tot_cl_dr = tot_cl_cr = Decimal(0)
 
