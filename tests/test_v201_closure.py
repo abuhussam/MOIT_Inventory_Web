@@ -185,3 +185,34 @@ class Closure(unittest.TestCase):
             data=m.list_items_paged(page=page,page_size=3)
             n=(data["page"]-1)*3
             self.assertEqual((data["items"],data["total_count"]),(all_rows[n:n+3],len(all_rows)))
+
+
+class LiveSessionSnapshot(unittest.TestCase):
+    def test_fresh_snapshot_per_request_across_workers(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from app.config import SecurityStateStore
+        from app.security import issue_session_token
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            a, b = SecurityStateStore(path), SecurityStateStore(path)
+
+            def issue():
+                return issue_session_token(1, "user", "اختبار", b.get_token_version(1),
+                                           b.signing_secret, 300)
+
+            token = issue()
+            with patch.object(a, "_load_or_init", wraps=a._load_or_init) as load:
+                payload, version = a.read_verified_session(token)
+                self.assertEqual(payload["ver"], version)
+                load.assert_called_once_with()
+            b.revoke_session(payload["jti"], payload["exp"])
+            self.assertEqual(a.read_verified_session(token), (None, None))
+            fresh = issue()
+            b.bump_token_version(1)
+            payload, version = a.read_verified_session(fresh)
+            self.assertNotEqual(payload["ver"], version)
+            fresh = issue()
+            b.rotate_signing_secret()
+            self.assertEqual(a.read_verified_session(fresh), (None, None))
+            self.assertEqual(a.read_verified_session("bad"), (None, None))

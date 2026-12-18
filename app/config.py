@@ -178,6 +178,16 @@ class SecurityStateStore:
             self._load_or_init()
             return self._signing_secret
 
+    def read_verified_session(self, token: str):
+        """Check signature, revocation and account generation in one fresh snapshot."""
+        from .security import decode_and_verify_token
+        with self._state_lock():
+            self._load_or_init()
+            payload = decode_and_verify_token(token, self._signing_secret)
+            if not payload or payload["jti"] in self._revoked_sessions:
+                return None, None
+            return payload, int(self._token_versions.get(str(payload["sub"]), 1))
+
     def get_token_version(self, user_id: int) -> int:
         with self._state_lock():
             self._load_or_init()

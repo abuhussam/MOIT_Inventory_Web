@@ -5,6 +5,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .decimal_route import DecimalJSONRoute, FinancialInput
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from pydantic import Field, field_validator
 
 from .config import SecurityStateStore
@@ -234,7 +235,8 @@ def build_master_router(
                 include_inactive=include_inactive, page=page, page_size=page_size, with_options=True,
             )
             if "next_code" in paged:
-                return paged
+                # SQL pages contain only explicitly projected JSON primitives.
+                return JSONResponse(content=paged)
             return {
                 **paged,
                 "next_code": master_svc.preview_next_item_code(),

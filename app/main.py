@@ -260,12 +260,11 @@ def create_app(
         if not token:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="يرجى تسجيل الدخول أولاً.")
 
-        payload = decode_and_verify_token(token, state.signing_secret)
-        if not payload or state.is_session_revoked(str(payload.get("jti") or "")):
+        payload, expected_ver = state.read_verified_session(token)
+        if not payload:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="انتهت صلاحية الجلسة أو أنها غير صالحة.")
 
         user_id = int(payload.get("sub", 0))
-        expected_ver = state.get_token_version(user_id)
         if int(payload.get("ver", -1)) != expected_ver:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="تم إبطال الجلسة بعد تحديث بيانات الأمان.")
 
