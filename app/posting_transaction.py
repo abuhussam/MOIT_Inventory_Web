@@ -68,7 +68,7 @@ def atomic_write(method):
     return execute
 
 
-CATALOG_FIELDS = frozenset(("items", "stores", "categories", "units"))
+CATALOG_FIELDS = frozenset(("items", "stores", "categories", "units", "vehicles", "lookups", "users", "permissions"))
 
 
 def catalog_write(method):
@@ -79,7 +79,7 @@ def catalog_write(method):
             if isinstance(unit, dict):
                 memo = {}
                 for key in CATALOG_FIELDS:
-                    if key not in unit:
+                    if key not in unit and key in vars(self.store):
                         unit[key] = _snapshot(vars(self.store)[key], memo)
             return method(self, *args, **kwargs)
     return execute
@@ -236,6 +236,20 @@ def financial_operation(method):
                 if cached[0] != digest:
                     raise PostingConflict("استُخدم معرف الطلب مع بيانات مختلفة.")
                 return json.loads(cached[1])
+            # Keep existing receipts scoped to their owner. A miss must not turn a
+            # retry from another session into a second accounting document.
+            # The outer posting lock serializes this check with insertion.
+            if isinstance(unit, dict):
+                conflict = any(op == identity[0] and rid == key and uid != identity[1]
+                               for op, uid, rid in unit["posting_requests"])
+            else:
+                cur = unit.cursor()
+                cur.execute("SELECT TOP (1) 1 FROM dbo.PostingRequests WHERE Operation=? AND RequestId=? AND ActorId<>?",
+                            (identity[0], key, identity[1]))
+                conflict = cur.fetchone() is not None
+                finish_sql_cursor(cur)
+            if conflict:
+                raise PostingConflict("تعذر إعادة استخدام معرف طلب الترحيل.")
             result = method(self, *args, **kwargs)
             encoded = json.dumps(result, default=str, ensure_ascii=False)
             if isinstance(unit, dict):

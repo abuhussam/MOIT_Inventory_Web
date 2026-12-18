@@ -12,7 +12,6 @@ from .pos_barcodes import add_unit_barcode, list_unit_barcodes, delete_unit_barc
 from .master_store import LOOKUP_TABLES, MasterDataService
 from .permissions import enforce_permission, has_permission, SCREEN_CATALOG, VALID_ACTIONS
 from .posting_transaction import transaction, finish_sql_cursor
-from contextlib import nullcontext
 
 
 class StorePayload(FinancialInput):
@@ -62,10 +61,10 @@ class LookupPayload(FinancialInput):
 
 class VehiclePayload(FinancialInput):
     unique_no: str = Field(..., min_length=1, max_length=100)
-    plate_no: str = ""
-    vehicle_type: str = ""
-    model: str = ""
-    color: str = ""
+    plate_no: str = Field(default="", max_length=50)
+    vehicle_type: str = Field(default="", max_length=150)
+    model: str = Field(default="", max_length=150)
+    color: str = Field(default="", max_length=100)
     manufacture_year: Optional[int] = Field(default=None, ge=1950, le=2100)
     is_active: bool = True
 
@@ -402,7 +401,7 @@ def build_master_router(
 
     def user_admin_unit():
         # SQL guard and update use the same serializable unit; demo is synthetic.
-        return nullcontext() if master_svc.is_demo else transaction(master_svc.store)
+        return transaction(master_svc.store)
 
     def guard_user_admin(actor,target,rows=None):
         store=master_svc.store

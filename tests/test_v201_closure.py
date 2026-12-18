@@ -80,6 +80,52 @@ class Closure(unittest.TestCase):
                 raise RuntimeError('cancel')
         self.assertEqual(entry['items'][0]['amount'],Decimal('1.0001'))
 
+    def test_foreign_actor_cannot_repeat_a_post(self):
+        from app.posting_transaction import PostingConflict
+        req = dict(self.case.data, request_id=str(uuid4()))
+        original = self.case.buy(req)
+        before = self.case.snapshot()
+        for payload in (req, dict(req, notes="modified")):
+            with self.assertRaises(PostingConflict):
+                self.f.purchasing.create_purchase_invoice(payload, 2)
+        self.assertEqual(before, self.case.snapshot())
+        self.assertEqual(self.case.buy(req)["invoice_id"], original["invoice_id"])
+
+    def test_admin_rollback_and_duplicate_names(self):
+        master = self.f.master
+        fields = ("users", "permissions", "vehicles", "lookups", "audit_logs")
+        snapshot = lambda: deepcopy([getattr(self.store, f) for f in fields])
+        user = self.store.users[2]
+        with self.assertRaises(ValueError):
+            master.save_user(self.store.users[1]["username"], "duplicate", True, None, 1, 2)
+        before = snapshot()
+        for fn, args in [
+            (master.save_user, (user["username"], "changed", False, None, 1, 2)),
+            (master.save_user_permissions_matrix, (2, [], 1)),
+            (master.create_lookup, ("drivers", "اختبار", 1)),
+            (master.update_lookup, ("drivers", self.store.lookups["drivers"][0]["id"], "جديد", False, 1)),
+            (master.save_vehicle, (dict(unique_no="تجربة"), 1)),
+            (master.save_vehicle, (dict(unique_no="تعديل"), 1, 1)),
+        ]:
+            with self.subTest(fn=fn.__name__), patch.object(self.store, "_append_audit", side_effect=RuntimeError("audit")):
+                with self.assertRaisesRegex(RuntimeError, "audit"):
+                    fn(*args)
+                self.assertEqual(before, snapshot())
+
+    def test_item_link_rejection_before_write(self):
+        m = self.f.master
+        missing = 2147483647
+        self.store.units[-1]["is_active"] = False
+        before = deepcopy([self.store.items, self.store.item_units, self.store.audit_logs])
+        for unit in (missing, self.store.units[-1]["unit_id"]):
+            with self.assertRaises(ValueError):
+                m.create_item("جديد", 1, unit, 1)
+        with self.assertRaises(ValueError):
+            m.create_item("جديد", missing, 1, 1)
+        with self.assertRaises(ValueError):
+            m.add_item_unit(missing, 1, 2, True, 1)
+        self.assertEqual(before, [self.store.items, self.store.item_units, self.store.audit_logs])
+
     def test_lost_answer_replay(self):
         request=dict(self.case.data,request_id=str(uuid4()))
         before=len(self.store.journal_headers)

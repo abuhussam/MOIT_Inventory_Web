@@ -526,11 +526,36 @@ class MasterDataService:
             "category_path": str(r[6] or ""), "unit_name": str(r[7] or ""), "units_count": int(r[8] or 0),
         }
 
+    def _check_item_links(self, unit_id, *, category_id=None, item_id=None):
+        if self.is_demo:
+            valid = any(r["unit_id"] == unit_id and r["is_active"] for r in self.store.units)
+            if category_id is not None:
+                valid &= any(r["category_id"] == category_id and r["is_active"] for r in self.store.categories)
+            if item_id is not None:
+                valid &= any(r["item_id"] == item_id and r["is_active"] for r in self.store.items)
+        else:
+            with self.store._connect() as conn:
+                cur = conn.cursor()
+                query = "SELECT 1 FROM dbo.Units WHERE UnitId=? AND IsActive=1"
+                args = [unit_id]
+                if category_id is not None:
+                    query += " AND EXISTS(SELECT 1 FROM dbo.ItemCategories WHERE CategoryId=? AND IsActive=1)"
+                    args.append(category_id)
+                if item_id is not None:
+                    query += " AND EXISTS(SELECT 1 FROM dbo.Items WHERE ItemId=? AND IsActive=1)"
+                    args.append(item_id)
+                cur.execute(query, tuple(args))
+                valid = cur.fetchone() is not None
+                finish_sql_cursor(cur)
+        if not valid:
+            raise ValueError("الصنف أو الوحدة أو التصنيف غير موجود أو غير نشط.")
+
     @catalog_write
     def create_item(self, item_name: str, category_id: int, unit_id: int, actor_id: int) -> Dict[str, Any]:
         name = item_name.strip()
         if not name:
             raise ValueError("اسم الصنف مطلوب.")
+        self._check_item_links(unit_id, category_id=category_id)
         code = self.preview_next_item_code()
         if self.is_demo:
             new_id = max((i["item_id"] for i in self.store.items), default=0) + 1  # type: ignore
@@ -679,6 +704,7 @@ class MasterDataService:
 
     @financial_operation
     def add_item_unit(self, item_id: int, unit_id: int, conversion_factor: float, is_default: bool, actor_id: int) -> Dict[str, Any]:
+        self._check_item_links(unit_id, item_id=item_id)
         conversion_factor = conversion_factor_value(conversion_factor)
         if conversion_factor <= 0:
             raise ValueError("معامل التحويل يجب أن يكون أكبر من صفر.")
@@ -741,6 +767,7 @@ class MasterDataService:
             cur.execute(f"SELECT {id_col}, {name_col}, IsActive FROM dbo.{tbl} WHERE (? = N'' OR {name_col} LIKE N'%' + ? + N'%') ORDER BY {name_col};", (q, q))
             return [{"id": int(r[0]), "name": str(r[1]), "is_active": bool(r[2])} for r in cur.fetchall()]
 
+    @catalog_write
     def create_lookup(self, kind: str, name: str, actor_id: int) -> Dict[str, Any]:
         if kind not in LOOKUP_TABLES:
             raise ValueError("نوع التعريف غير مدعوم.")
@@ -760,10 +787,11 @@ class MasterDataService:
             cur = conn.cursor()
             cur.execute(f"INSERT INTO dbo.{tbl} ({name_col}, IsActive) OUTPUT INSERTED.{id_col} VALUES (?, 1);", (clean,))
             new_id = int(cur.fetchone()[0])
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log(tbl, new_id, "ADD", f"إضافة {clean}", actor_id)
         return {"id": new_id, "name": clean, "is_active": True}
 
+    @catalog_write
     def update_lookup(self, kind: str, rec_id: int, name: str, is_active: bool, actor_id: int) -> None:
         if kind not in LOOKUP_TABLES:
             raise ValueError("نوع التعريف غير مدعوم.")
@@ -783,7 +811,10 @@ class MasterDataService:
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute(f"UPDATE dbo.{tbl} SET {name_col}=?, IsActive=? WHERE {id_col}=?;", (clean, 1 if is_active else 0, rec_id))
-            conn.commit()
+            if cur.rowcount != 1:
+                finish_sql_cursor(cur)
+                raise KeyError("السجل غير موجود.")
+            finish_sql_cursor(cur)
         self.store.write_audit_log(tbl, rec_id, "EDIT", f"تعديل {clean}", actor_id)
 
 
@@ -812,21 +843,60 @@ class MasterDataService:
         WHERE (R.rn-1)/? = R.page_index ORDER BY R.rn;
         """
         index = min(page-1, 2147483647)
+        params = (int(include_inactive), category_id, category_id, q, q, q,
+                  index, page_size, page_size, index, page_size)
+        # The default view has no filter and cannot require last-page clamping.
+        # Read the newest keys directly, and reuse the option labels below.
+        first = with_options and page == 1 and include_inactive and category_id is None and not q
+        if first:
+            sql = """
+                SELECT TOP (?) I.ItemId,I.ItemCode,I.ItemName,I.CategoryId,I.UnitId,I.IsActive,
+                       (SELECT COUNT(*) FROM dbo.ItemUnits X WHERE X.ItemId=I.ItemId AND X.IsActive=1),
+                       (SELECT COUNT(*) FROM dbo.Items)
+                FROM dbo.Items I ORDER BY I.ItemId DESC;
+            """
+            params = (page_size,)
+        if with_options:
+            sql += """
+                SELECT N'ITEM-' + RIGHT(N'000000' + CAST((ISNULL(MAX(ItemId),0)+1) AS NVARCHAR(20)),6)
+                FROM dbo.Items;
+                SELECT C.CategoryId,C.CategoryCode,C.CategoryName,C.ParentCategoryId,C.IsActive,
+                       ISNULL(P.CategoryPath,C.CategoryName)
+                FROM dbo.ItemCategories C LEFT JOIN dbo.vw_ItemCategoryPaths P ON P.CategoryId=C.CategoryId
+                ORDER BY ISNULL(P.CategoryPath,C.CategoryName);
+                SELECT UnitId,UnitName,IsActive FROM dbo.Units ORDER BY UnitName;
+            """
         with self.store._connect() as conn:
             cur = conn.cursor()
-            cur.execute(sql, (int(include_inactive), category_id, category_id, q, q, q,
-                              index, page_size, page_size, index, page_size))
-            rows = cur.fetchall()
-            finish_sql_cursor(cur)
-            total = int(rows[0][9]) if rows else 0
-            pages = max(1, (total+page_size-1)//page_size)
-            result = dict(items=[self._item_row(r) for r in rows], total_count=total,
-                          page=min(page,pages), page_size=page_size, total_pages=pages)
-            if with_options:
-                result.update(next_code=self.preview_next_item_code(connection=conn),
-                              categories=self.list_categories(connection=conn),
-                              units=self.list_units(connection=conn))
-            return result
+            try:
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+                options = {}
+                if with_options:
+                    def read_set():
+                        while cur.nextset():
+                            if cur.description:
+                                return cur.fetchall()
+                        raise RuntimeError("تعذر تحميل بيانات خيارات الأصناف.")
+                    code, = read_set()
+                    categories = [dict(category_id=int(r[0]), category_code=str(r[1]), category_name=str(r[2]),
+                                       parent_category_id=int(r[3]) if r[3] is not None else None,
+                                       is_active=bool(r[4]), category_path=str(r[5])) for r in read_set()]
+                    units = [dict(unit_id=int(r[0]), unit_name=str(r[1]), is_active=bool(r[2]))
+                             for r in read_set()]
+                    options = dict(next_code=str(code[0]), categories=categories, units=units)
+                while cur.nextset():
+                    pass
+            finally:
+                cur.close()
+        total = int(rows[0][-1]) if rows else 0
+        pages = max(1, (total+page_size-1)//page_size)
+        if first:
+            paths = {r["category_id"]:r["category_path"] for r in categories}
+            labels = {r["unit_id"]:r["unit_name"] for r in units}
+            rows = [(*r[:6], paths.get(r[3], ""), labels.get(r[4], ""), r[6]) for r in rows]
+        return dict(items=[self._item_row(r) for r in rows], total_count=total,
+                    page=min(page,pages), page_size=page_size, total_pages=pages, **options)
 
     def list_items_paged(
         self,
@@ -936,6 +1006,7 @@ class MasterDataService:
                 for r in cur.fetchall()
             ]
 
+    @catalog_write
     def save_vehicle(self, data: Dict[str, Any], actor_id: int, vehicle_id: Optional[int] = None) -> Dict[str, Any]:
         unique_no = str(data.get("unique_no") or "").strip()
         if not unique_no:
@@ -969,7 +1040,7 @@ class MasterDataService:
                 "model": str(data.get("model") or "").strip(),
                 "color": str(data.get("color") or "").strip(),
                 "manufacture_year": data.get("manufacture_year"),
-                "is_active": True,
+                "is_active": bool(data.get("is_active", True)),
             }
             self.store.vehicles.append(rec)  # type: ignore
             self.store.write_audit_log("Vehicles", new_id, "ADD", f"إضافة مركبة: {unique_no}", actor_id)
@@ -983,15 +1054,18 @@ class MasterDataService:
                     "UPDATE dbo.Vehicles SET UniqueNo=?, PlateNo=?, VehicleType=?, Model=?, Color=?, ManufactureYear=?, IsActive=? WHERE VehicleId=?;",
                     (unique_no, data.get("plate_no") or None, data.get("vehicle_type"), data.get("model"), data.get("color"), data.get("manufacture_year"), 1 if data.get("is_active", True) else 0, vehicle_id),
                 )
-                conn.commit()
+                if cur.rowcount != 1:
+                    finish_sql_cursor(cur)
+                    raise KeyError("المركبة غير موجودة.")
+                finish_sql_cursor(cur)
                 self.store.write_audit_log("Vehicles", vehicle_id, "EDIT", f"تعديل مركبة: {unique_no}", actor_id)
                 return {"vehicle_id": vehicle_id, "unique_no": unique_no}
             cur.execute(
-                "INSERT INTO dbo.Vehicles (UniqueNo, PlateNo, VehicleType, Model, Color, ManufactureYear, IsActive) OUTPUT INSERTED.VehicleId VALUES (?, ?, ?, ?, ?, ?, 1);",
-                (unique_no, data.get("plate_no") or None, data.get("vehicle_type"), data.get("model"), data.get("color"), data.get("manufacture_year")),
+                "INSERT INTO dbo.Vehicles (UniqueNo, PlateNo, VehicleType, Model, Color, ManufactureYear, IsActive) OUTPUT INSERTED.VehicleId VALUES (?, ?, ?, ?, ?, ?, ?);",
+                (unique_no, data.get("plate_no") or None, data.get("vehicle_type"), data.get("model"), data.get("color"), data.get("manufacture_year"), int(bool(data.get("is_active", True)))),
             )
             new_id = int(cur.fetchone()[0])
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("Vehicles", new_id, "ADD", f"إضافة مركبة: {unique_no}", actor_id)
         return {"vehicle_id": new_id, "unique_no": unique_no}
 
@@ -1031,6 +1105,7 @@ class MasterDataService:
                 for r in cur.fetchall()
             ]
 
+    @catalog_write
     def save_user(self, username: str, full_name: str, is_active: bool, password: Optional[str], actor_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:
         username = validate_username(username)
         uname = username.strip()
@@ -1052,6 +1127,9 @@ class MasterDataService:
 
         if self.is_demo:
             if user_id:
+                if any(x["username"].casefold() == uname.casefold() and key != user_id
+                       for key,x in self.store.users.items()):
+                    raise ValueError("اسم المستخدم موجود مسبقاً.")
                 u = self.store.users.get(user_id)  # type: ignore
                 if not u:
                     raise KeyError("المستخدم غير موجود.")
@@ -1118,13 +1196,14 @@ class MasterDataService:
             })
         return matrix
 
+    @catalog_write
     def save_user_permissions_matrix(self, user_id: int, rows: List[Dict[str, Any]], actor_id: int) -> None:
         valid_names = {s.screen_name.lower(): s.screen_name for s in SCREEN_CATALOG}
         cleaned: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             sname = valid_names.get(str(r.get("screen_name", "")).lower())
-            if not sname:
-                continue
+            if not sname or sname in cleaned:
+                raise ValueError("مصفوفة الصلاحيات تتضمن شاشة غير معروفة أو مكررة.")
             cleaned[sname] = {
                 "screen_name": sname,
                 "can_view": bool(r.get("can_view", False)),

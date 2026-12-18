@@ -185,7 +185,10 @@ def run(server, evidence=None, *, comparison=False):
             for workers in (1,5,10,20):
                 before_wave=counts()
                 sync=Barrier(workers,timeout=30)
-                expected_writes=(workers+1)//2
+                # A single observation is not a tail measurement. Preserve the
+                # whole mixed sequence, including the first wave, on both builds.
+                waves = {1:20, 5:6, 10:4, 20:3}[workers] if comparison else 1
+                expected_writes=((workers+1)//2)*waves
                 def workload(i):
                     writer=i%2==0
                     c=clients[i] if writer else readers[i//2]
@@ -209,7 +212,9 @@ def run(server, evidence=None, *, comparison=False):
                     return invoice_id,samples
                 started=perf_counter()
                 with ThreadPoolExecutor(max_workers=workers) as pool:
-                    results=list(pool.map(workload,range(workers)))
+                    results=[]
+                    for _ in range(waves):
+                        results.extend(pool.map(workload,range(workers)))
                 elapsed=perf_counter()-started
                 ids=[inv for inv,_ in results if inv is not None]
                 require(len(ids)==len(set(ids))==expected_writes,'mixed unique invoices')
@@ -234,7 +239,7 @@ def run(server, evidence=None, *, comparison=False):
                     op_metrics[label]={'samples':len(v),'latency_ms':[1000*t for t in v],'p50_ms':round(1000*median(v),3),
                         'p95_ms':round(1000*v[math.ceil(len(v)*.95)-1],3),'max_ms':round(1000*v[-1],3)}
                 count=sum(len(v) for v in grouped.values())
-                row={'sessions':workers,'writers':expected_writes,'readers':workers-expected_writes,
+                row={'sessions':workers,'writers':(workers+1)//2,'readers':workers//2,'waves':waves,
                      'requests':count,'wall_seconds':round(elapsed,3),'throughput_rps':round(count/elapsed,3),
                      'operations':op_metrics,'invoice_count':after_wave[0],'status':'PASS'}
                 metrics.append(row)
@@ -254,7 +259,7 @@ def run(server, evidence=None, *, comparison=False):
         # Run last in each isolated comparison DB. Do not perturb the mixed
         # fixture or the regular backup/restore assertions.
         items=[store.create_item(f"مادة اختبار {i}",category,uid,1)["item_id"] for i in range(100)]
-        sizes=list(range(1,11))+list(range(10,0,-1))+[100]
+        sizes=list(range(1,11))+list(range(10,0,-1))+[100]*5
         timings=[]
         with TestClient(app) as c:
             require(c.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'size fixture login')
@@ -322,6 +327,11 @@ def run(server, evidence=None, *, comparison=False):
                     "page preserves all item fields and order")
             require((data["next_code"],data["categories"],data["units"])==options,"item option parity")
         require(store.list_items_paged(search="XYZ-missing-99")["total_count"]==0,"empty page")
+    for kwargs in [dict(include_inactive=False), dict(category_id=category), dict(search="مختبر"), dict(search="not-there-000")]:
+        page_data=store.list_items_paged(with_options=True,**kwargs)
+        reference_items=store.list_items(**kwargs)
+        require(page_data["items"]==reference_items[:25] and page_data["total_count"]==len(reference_items),"filtered page parity")
+        require((page_data["next_code"],page_data["categories"],page_data["units"])==options,"filtered option parity")
     print("PASS bounded page controls, scoping, SQL catalogue audit rollback",flush=True)
 
     # Phase 3 preliminary populated backup/restore (actual engine, generated lab DB only).
@@ -351,7 +361,64 @@ def run(server, evidence=None, *, comparison=False):
                 rows=[repr(tuple(bytes(v) if isinstance(v,bytearray) else v for v in row)) for row in cur.fetchall()]
                 result[table]={'row_hashes':sorted(hashlib.sha256(r.encode('utf8')).hexdigest() for r in rows),'rows':len(rows),'sha256':hashlib.sha256('\n'.join(sorted(rows)).encode('utf-8')).hexdigest()}
         return result
+    # Compare all 18 table digests plus the audit count after *each* write
+    # boundary in the actual posting service. No injected failure can commit.
+    from app.posting_transaction import BorrowedConnection, transaction, PostingConflict
+    import re
     before_restore=snapshot()
+    original_counts=counts()
+    try:
+        svc.create_purchase_invoice(purchase,rid)
+    except PostingConflict:
+        pass
+    else:
+        raise AssertionError("cross-user receipt accepted")
+    require(counts()==original_counts and snapshot()==before_restore,"cross-user post mutated data")
+    original_cursor=BorrowedConnection.cursor
+    class Injected(Exception):
+        pass
+    class Traced:
+        def __init__(self, real):
+            self.real=real
+        def __getattr__(self,attr):
+            return getattr(self.real,attr)
+        def execute(self, statement, *args):
+            self.real.execute(statement, *args)
+            found=re.search(r"(?i)\b(INSERT(?:\s+INTO)?|UPDATE|MERGE|DELETE(?:\s+FROM)?)\s+([.A-Za-z_0-9]+)",statement)
+            if found:
+                writes.append(found.group(0))
+                if len(writes)==point:
+                    self.real.close()
+                    raise Injected()
+            return self
+    fault_request=dict(purchase,request_id=str(uuid4()))
+    boundaries=[]
+    for point in range(0,128):
+        writes=[]
+        try:
+            with transaction(state.store):
+                with patch.object(BorrowedConnection,"cursor",lambda unit:Traced(original_cursor(unit))):
+                    svc.create_purchase_invoice(fault_request,1)
+                    require(point==0,"write boundary not reached")
+                    raise Injected()
+        except Injected:
+            pass
+        if point==0:
+            boundaries=writes
+            require(len(boundaries)>=5,"DML trace incomplete")
+        else:
+            require(writes==boundaries[:point],"different DML sequence")
+        require(counts()==original_counts and snapshot()==before_restore,"partial post at "+str(point))
+        if point==len(boundaries):
+            break
+    require(point==len(boundaries),"fault enumeration incomplete")
+    print("PASS actor conflict and rollback after each purchase DML",json.dumps(boundaries),flush=True)
+    if evidence:
+        audit_path=Path(evidence)
+        audit_data=json.loads(audit_path.read_text(encoding="utf-8"))
+        audit_data["purchase_rollback"]={"boundaries":boundaries,"full_row_tables":len(before_restore),
+            "audit_count":original_counts[-1],"precommit":"PASS","different_actor":"PASS"}
+        audit_path.write_text(json.dumps(audit_data,indent=2),encoding="utf-8")
     backup_service=BackupRestoreService(cfg,state.store)
     backup_start=perf_counter()
     backup=backup_service.create_backup(1)
@@ -813,6 +880,67 @@ def run(server, evidence=None, *, comparison=False):
         Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
     print("PASS G3 portfolio 100k",json.dumps(portfolio_evidence),flush=True)
 
+
+
+    # Capacity test only. Roll back the entire synthetic volume. The previous
+    # fixture is a posted one-line credit purchase of 1 x 120. Copy its account
+    # sides and currency, scaling them to ten stock lines on each new document.
+    before_volume=counts()
+    tag="CAP"+uuid4().hex[:8]+"-"
+    started=perf_counter()
+    with state.store._connect() as db:
+        try:
+            cur=db.cursor()
+            cur.execute(""";WITH N AS (SELECT TOP (100000) ROW_NUMBER() OVER(ORDER BY (SELECT NULL)) AS v
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b CROSS JOIN sys.all_objects c)
+                INSERT dbo.Transactions(TransNo,TransType,ToStoreId,TransDate,CreatedBy)
+                SELECT ?+CONVERT(nvarchar(10),v),N'IN',?,?,1 FROM N""",tag,sid,today)
+            pattern=tag+"%"
+            digits=" CROSS JOIN (VALUES (1),(2),(3),(4),(5),(6),(7),(8),(9),(10)) AS D(n) "
+            cur.execute("""INSERT dbo.TransactionLines(TransId,ItemId,Quantity,UnitId,ConversionFactor,BaseQuantity)
+                SELECT T.TransId,?,1,?,1,1 FROM dbo.Transactions T """+digits+"WHERE T.TransNo LIKE ?",iid,uid,pattern)
+            cur.execute("""INSERT dbo.JournalHeaders(JournalNo,JournalDate,FiscalYearId,PeriodId,BranchId,
+                SourceModule,TotalDebitBase,TotalCreditBase,CreatedBy)
+                SELECT T.TransNo,J.JournalDate,J.FiscalYearId,J.PeriodId,J.BranchId,J.SourceModule,1200,1200,1
+                FROM dbo.Transactions T CROSS JOIN dbo.PurchaseInvoices P
+                JOIN dbo.JournalHeaders J ON J.JournalId=P.JournalId WHERE P.InvoiceId=? AND T.TransNo LIKE ?""",ids[0],pattern)
+            cur.execute("""INSERT dbo.JournalLines(JournalId,[LineNo],AccountId,CurrencyId,ExchangeRate,DebitForeign,
+                CreditForeign,DebitBase,CreditBase)
+                SELECT H.JournalId,L.[LineNo],L.AccountId,L.CurrencyId,L.ExchangeRate,L.DebitForeign*10,
+                L.CreditForeign*10,L.DebitBase*10,L.CreditBase*10 FROM dbo.JournalHeaders H
+                CROSS JOIN dbo.PurchaseInvoices P JOIN dbo.JournalLines L ON P.JournalId=L.JournalId
+                WHERE P.InvoiceId=? AND H.JournalNo LIKE ?""",ids[0],pattern)
+            cur.execute("""INSERT dbo.PurchaseInvoices(InvoiceNo,InvoiceDate,SupplierId,BranchId,StoreId,CurrencyId,
+                ExchangeRate,PaymentType,SubtotalForeign,NetTotalForeign,NetTotalBase,StockTransId,JournalId,CreatedBy)
+                SELECT T.TransNo,P.InvoiceDate,P.SupplierId,P.BranchId,P.StoreId,P.CurrencyId,P.ExchangeRate,
+                P.PaymentType,1200,1200,1200,T.TransId,H.JournalId,1 FROM dbo.Transactions T
+                JOIN dbo.JournalHeaders H ON H.JournalNo=T.TransNo CROSS JOIN dbo.PurchaseInvoices P
+                WHERE P.InvoiceId=? AND T.TransNo LIKE ?""",ids[0],pattern)
+            cur.execute("""INSERT dbo.PurchaseInvoiceLines(InvoiceId,[LineNo],ItemId,UnitId,Quantity,BaseQuantity,
+                UnitPriceForeign,LineTotalForeign,LineTotalBase,EffectiveUnitCostBase)
+                SELECT P.InvoiceId,D.n,?,?,1,1,120,120,120,120 FROM dbo.PurchaseInvoices P """
+                +digits+"WHERE P.InvoiceNo LIKE ?",iid,uid,pattern)
+            checks={}
+            for label,query,expected_value in (
+                ("invoices","SELECT COUNT(*) FROM dbo.PurchaseInvoices WHERE InvoiceNo LIKE ?",100000),
+                ("invoice_lines","SELECT COUNT(*) FROM dbo.PurchaseInvoices P JOIN dbo.PurchaseInvoiceLines L ON L.InvoiceId=P.InvoiceId WHERE InvoiceNo LIKE ?",1000000),
+                ("movements","SELECT COUNT(*) FROM dbo.Transactions T JOIN dbo.TransactionLines L ON T.TransId=L.TransId WHERE T.TransNo LIKE ?",1000000),
+                ("balanced","""SELECT COUNT(*) FROM (SELECT H.JournalId FROM dbo.JournalHeaders H JOIN dbo.JournalLines L
+                    ON H.JournalId=L.JournalId WHERE H.JournalNo LIKE ? GROUP BY H.JournalId
+                    HAVING SUM(L.DebitBase)=1200 AND SUM(L.CreditBase)=1200) A""",100000),
+                ("total","SELECT SUM(NetTotalBase) FROM dbo.PurchaseInvoices WHERE InvoiceNo LIKE ?",120000000)):
+                value=cur.execute(query,pattern).fetchone()[0]
+                require(value==expected_value,"volume "+label+" "+str(value))
+                checks[label]=int(value)
+        finally:
+            db.rollback()
+    require(counts()==before_volume,"volume rollback")
+    checks.update(seconds=round(perf_counter()-started,3),rollback="PASS",scope="capacity only, set-based SQL, not service throughput")
+    print("PASS C06",json.dumps(checks),flush=True)
+    if evidence:
+        saved=json.loads(Path(evidence).read_text(encoding='utf-8'))
+        saved["capacity"]=checks
+        Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
 
 
 if __name__=="__main__":
