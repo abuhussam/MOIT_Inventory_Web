@@ -16,7 +16,7 @@ Enforces strict accounting & inventory invariants in both SQL Server & Demo Mode
 """
 from __future__ import annotations
 from .record_scope import invoice_allowed, invoice_predicate
-from .posting_transaction import financial_operation, finish_sql_cursor
+from .posting_transaction import atomic_write, financial_operation, finish_sql_cursor
 from . import pos_mixed_store
 from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value, invoice_unit_price, add_amount, legacy_exact_number, nonnegative_amount, positive_amount, legacy_input_number
 
@@ -216,6 +216,7 @@ class SalesService:
             r["price_tier_code"] = grp.get("price_tier_code", "STANDARD") if grp else "STANDARD"
         return rows
 
+    @atomic_write
     def create_customer(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
         code = nvarchar(str(data.get("customer_code") or "").upper(), 30)
         name = nvarchar(data.get("customer_name"), 200)
@@ -249,7 +250,11 @@ class SalesService:
         if self.is_demo:
             s: DemoDataStore = self.store  # type: ignore
             if not code:
-                code = f"CUS-{len(s.customers) + 1:03d}"  # type: ignore
+                serial = len(s.customers) + 1
+                used = {row["customer_code"].upper() for row in s.customers}
+                while f"CUS-{serial:03d}" in used:
+                    serial += 1
+                code = f"CUS-{serial:03d}"  # type: ignore
             if any(x["customer_code"].upper() == code for x in s.customers):  # type: ignore
                 raise ValueError(f"كود العميل ({code}) مستخدم مسبقاً.")
             new_id = max((int(x["customer_id"]) for x in s.customers), default=0) + 1  # type: ignore
@@ -268,7 +273,13 @@ class SalesService:
             cur = conn.cursor()
             if not code:
                 cur.execute("SELECT ISNULL(MAX(CustomerId), 0) + 1 FROM dbo.Customers WITH (UPDLOCK, HOLDLOCK);")
-                code = f"CUS-{int(cur.fetchone()[0]):03d}"
+                serial = int(cur.fetchone()[0])
+                while True:
+                    code = f"CUS-{serial:03d}"
+                    cur.execute("SELECT 1 FROM dbo.Customers WITH (UPDLOCK,HOLDLOCK) WHERE UPPER(CustomerCode)=?", (code,))
+                    if not cur.fetchone():
+                        break
+                    serial += 1
             cur.execute("SELECT 1 FROM dbo.Customers WHERE UPPER(CustomerCode) = ?;", (code,))
             if cur.fetchone():
                 raise ValueError(f"كود العميل ({code}) مستخدم مسبقاً.")
@@ -297,6 +308,7 @@ class SalesService:
         self.store.write_audit_log("Customers", new_id, "ADD", f"إضافة عميل {code} — {name}", actor_id)
         return next(x for x in self.list_customers(include_inactive=True) if x["customer_id"] == new_id)
 
+    @atomic_write
     def update_customer(self, customer_id: int, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
         # Only supplied fields participate in the update. Empty strings intentionally
         # clear optional text; absence must never overwrite a stored value.
@@ -579,7 +591,11 @@ class SalesService:
             raise ValueError("تخصيصات الدفع تتطلب نوع الدفع المختلط.")
 
         branches = self.acct.list_branches()
+        if not branches:
+            raise ValueError("لا يوجد فرع معرّف.")
         br_id = int(data.get("branch_id") or next((b["branch_id"] for b in branches if b.get("is_main")), branches[0]["branch_id"]))
+        if not any(b["branch_id"] == br_id and b.get("is_active", True) for b in branches):
+            raise ValueError("الفرع المحدد غير موجود أو موقوف.")
 
         # Cost Center (auto-resolve if SALES_REVENUE or COGS requires cost center)
         ccs = self.acct.list_cost_centers(include_inactive=False)
@@ -592,7 +608,7 @@ class SalesService:
             raise ValueError("لم يتم تعيين عملة أساسية للنظام.")
         cur_id = int(data.get("currency_id") or base_cur["currency_id"])
         cur_obj = curs.get(cur_id)
-        if not cur_obj:
+        if not cur_obj or not cur_obj.get("is_active", True):
             raise ValueError("العملة المحددة غير موجودة.")
         if cur_obj["is_base"]:
             rate = 1.0
@@ -1019,13 +1035,13 @@ class SalesService:
         return {"items": items, "total_count": total, "page": page, "page_size": page_size, "total_pages": max(1, (total + page_size - 1) // page_size)}
 
     def get_sales_invoice(self, invoice_id: int, allowed_branches=None, allowed_stores=None) -> Dict[str, Any]:
-        cuss = {c["customer_id"]: c for c in self.list_customers(include_inactive=True)}
-        stores = {s["store_id"]: s for s in self.master.list_stores()}
-        curs = {c["currency_id"]: c for c in self.acct.list_currencies()}
-        items_map = {int(x["item_id"]): x for x in self.master.list_items()}
-        units_map = {int(u["unit_id"]): u["unit_name"] for u in self.master.list_units()}
-
         if self.is_demo:
+            cuss = {v["customer_id"]: v for v in self.store.customers}
+            stores = {v["store_id"]: v for v in self.store.stores}
+            curs = {v["currency_id"]: v for v in self.store.currencies}
+            items_map = {v["item_id"]: v for v in self.store.items}
+            units_map = {v["unit_id"]: v["unit_name"] for v in self.store.units}
+
             inv = next((x for x in self.store.sales_invoices if int(x["invoice_id"]) == int(invoice_id)), None)  # type: ignore
             if not inv or not invoice_allowed(allowed_branches,allowed_stores,inv["branch_id"],inv["store_id"]):
                 raise KeyError("فاتورة المبيعات غير موجودة.")
@@ -1057,8 +1073,12 @@ class SalesService:
                        CustomerId, BranchId, StoreId, CostCenterId, CurrencyId, ExchangeRate, PaymentType,
                        CashBoxId, BankAccountId, SubtotalForeign, DiscountForeign, TaxForeign,
                        NetTotalForeign, NetTotalBase, PaidAmountBase, TotalCogsBase, GrossProfitBase,
-                       Status, StockTransId, JournalId, ReversalJournalId, Notes, VatMode, VatTreatment, VatRate, TaxableBase, VatAmountBase, InitialPaidBase
-                FROM dbo.SalesInvoices{hint} WHERE InvoiceId = ?{predicate};
+                       Status, StockTransId, JournalId, ReversalJournalId, Notes, VatMode, VatTreatment, VatRate, TaxableBase, VatAmountBase, InitialPaidBase,
+                       (SELECT p.CustomerCode FROM dbo.Customers p WHERE p.CustomerId=h.CustomerId),
+                       (SELECT p.CustomerName FROM dbo.Customers p WHERE p.CustomerId=h.CustomerId),
+                       (SELECT st.StoreName FROM dbo.Stores st WHERE st.StoreId=h.StoreId),
+                       (SELECT c.CurrencyCode FROM dbo.Currencies c WHERE c.CurrencyId=h.CurrencyId)
+                FROM dbo.SalesInvoices AS h{hint} WHERE InvoiceId = ?{predicate};
                 """,
                 (int(invoice_id),*scope_args),
             )
@@ -1086,17 +1106,20 @@ class SalesService:
                 """
                 SELECT LineId, [LineNo], ItemId, UnitId, Quantity, ConversionFactor, BaseQuantity,
                        UnitPriceForeign, LineTotalForeign, LineTotalBase, UnitWacBase, LineCogsBase,
-                       VatSnapshotRecorded, VatTreatment, VatRate, VatMode, LineDiscountForeign, LineTaxableForeign, LineVatForeign, LineTaxableBase, LineVatBase
-                FROM dbo.SalesInvoiceLines WHERE InvoiceId = ? ORDER BY [LineNo];
+                       VatSnapshotRecorded, VatTreatment, VatRate, VatMode, LineDiscountForeign, LineTaxableForeign, LineVatForeign, LineTaxableBase, LineVatBase,
+                       (SELECT i.ItemCode FROM dbo.Items i WHERE i.ItemId=l.ItemId),
+                       (SELECT i.ItemName FROM dbo.Items i WHERE i.ItemId=l.ItemId),
+                       (SELECT u.UnitName FROM dbo.Units u WHERE u.UnitId=l.UnitId)
+                FROM dbo.SalesInvoiceLines AS l WHERE InvoiceId = ? ORDER BY [LineNo];
                 """,
                 (int(invoice_id),),
             )
             lines = [
                 {
                     "line_id": int(lr[0]), "line_no": int(lr[1]), "item_id": int(lr[2]),
-                    "item_code": items_map.get(int(lr[2]), {}).get("item_code", ""),
-                    "item_name": items_map.get(int(lr[2]), {}).get("item_name", ""),
-                    "unit_id": int(lr[3]), "unit_name": units_map.get(int(lr[3]), ""),
+                    "item_code": str(lr[-3] or ""),
+                    "item_name": str(lr[-2] or ""),
+                    "unit_id": int(lr[3]), "unit_name": str(lr[-1] or ""),
                     "quantity": float(lr[4]), "conversion_factor": float(lr[5]), "base_quantity": float(lr[6]),
                     "unit_price_foreign": float(lr[7]), "line_total_foreign": float(lr[8]),
                     "line_total_base": legacy_exact_number(lr[9]), "unit_wac_base": legacy_exact_number(lr[10], 6), "line_cogs_base": legacy_exact_number(lr[11]),
@@ -1104,6 +1127,9 @@ class SalesService:
                 }
                 for lr in cur.fetchall()
             ]
+            cuss = {raw["customer_id"]: {"customer_code":str(r[-4] or ""), "customer_name":str(r[-3] or "")}}
+            stores = {raw["store_id"]: {"store_name":str(r[-2] or "")}}
+            curs = {raw["currency_id"]: {"currency_code":str(r[-1] or "")}}
             out = self._enrich_invoice(raw, cuss, stores, curs)
             out["lines"] = lines
             if out["payment_type"]=="MIXED":

@@ -14,7 +14,7 @@ Enforces strict accounting & inventory invariants in both SQL Server & Demo Mode
 """
 from __future__ import annotations
 from .record_scope import invoice_allowed, invoice_predicate
-from .posting_transaction import financial_operation, finish_sql_cursor
+from .posting_transaction import atomic_write, financial_operation, finish_sql_cursor
 from .amounts import allocate_amount, quant, product, stock_quantity, decimal_value, invoice_unit_price, add_amount, legacy_exact_number, nonnegative_amount, positive_amount, legacy_input_number
 
 import datetime as dt
@@ -203,6 +203,7 @@ class PurchasingService:
             r["payment_terms_days"] = int(grp.get("payment_terms_days", 30)) if grp else 30
         return rows
 
+    @atomic_write
     def create_supplier(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
         code = nvarchar(str(data.get("supplier_code") or "").upper(), 30)
         name = nvarchar(data.get("supplier_name"), 200)
@@ -228,7 +229,11 @@ class PurchasingService:
         if self.is_demo:
             s: DemoDataStore = self.store  # type: ignore
             if not code:
-                code = f"SUP-{len(s.suppliers) + 1:03d}"  # type: ignore
+                serial = len(s.suppliers) + 1
+                used = {row["supplier_code"].upper() for row in s.suppliers}
+                while f"SUP-{serial:03d}" in used:
+                    serial += 1
+                code = f"SUP-{serial:03d}"  # type: ignore
             if any(x["supplier_code"].upper() == code for x in s.suppliers):  # type: ignore
                 raise ValueError(f"كود المورد ({code}) مستخدم مسبقاً.")
             new_id = max((int(x["supplier_id"]) for x in s.suppliers), default=0) + 1  # type: ignore
@@ -246,7 +251,13 @@ class PurchasingService:
             cur = conn.cursor()
             if not code:
                 cur.execute("SELECT ISNULL(MAX(SupplierId), 0) + 1 FROM dbo.Suppliers WITH (UPDLOCK, HOLDLOCK);")
-                code = f"SUP-{int(cur.fetchone()[0]):03d}"
+                serial = int(cur.fetchone()[0])
+                while True:
+                    code = f"SUP-{serial:03d}"
+                    cur.execute("SELECT 1 FROM dbo.Suppliers WITH (UPDLOCK,HOLDLOCK) WHERE UPPER(SupplierCode)=?", (code,))
+                    if not cur.fetchone():
+                        break
+                    serial += 1
             cur.execute("SELECT 1 FROM dbo.Suppliers WHERE UPPER(SupplierCode) = ?;", (code,))
             if cur.fetchone():
                 raise ValueError(f"كود المورد ({code}) مستخدم مسبقاً.")
@@ -275,6 +286,7 @@ class PurchasingService:
         self.store.write_audit_log("Suppliers", new_id, "ADD", f"إضافة مورد {code} — {name}", actor_id)
         return next(x for x in self.list_suppliers(include_inactive=True) if x["supplier_id"] == new_id)
 
+    @atomic_write
     def update_supplier(self, supplier_id: int, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
         # Only supplied fields participate in the update. Empty strings intentionally
         # clear optional text; absence must never overwrite a stored value.
@@ -479,8 +491,17 @@ class PurchasingService:
         inv_date = validate_iso_date(data.get("invoice_date"), "تاريخ الفاتورة")
         due_date = validate_iso_date(data.get("due_date"), "تاريخ الاستحقاق") if data.get("due_date") else inv_date
         sup_id = int(data.get("supplier_id") or 0)
-        sups = {s["supplier_id"]: s for s in self.list_suppliers(include_inactive=False)}
-        sup = sups.get(sup_id)
+        # Posting requires only the current active supplier and control
+        # account. Never compute the entire open AP report under this lock.
+        if self.is_demo:
+            sup = next((x for x in self.store.suppliers if x["supplier_id"] == sup_id and x["is_active"]), None)
+        else:
+            with self.store._connect() as connection:
+                cursor = connection.cursor()
+                cursor.execute("SELECT SupplierName, AccountId FROM dbo.Suppliers WHERE SupplierId=? AND IsActive=1", (sup_id,))
+                row = cursor.fetchone()
+                finish_sql_cursor(cursor)
+                sup = {"supplier_name":row[0], "account_id":row[1]} if row else None
         if not sup:
             raise ValueError("يجب اختيار مورد نشط.")
 
@@ -493,7 +514,11 @@ class PurchasingService:
             raise ValueError("طريقة السداد يجب أن تكون CREDIT أو CASH أو BANK.")
 
         branches = self.acct.list_branches()
+        if not branches:
+            raise ValueError("لا يوجد فرع معرّف.")
         br_id = int(data.get("branch_id") or next((b["branch_id"] for b in branches if b.get("is_main")), branches[0]["branch_id"]))
+        if not any(b["branch_id"] == br_id and b.get("is_active", True) for b in branches):
+            raise ValueError("الفرع المحدد غير موجود أو موقوف.")
 
         # Currency & FX rate
         curs = {c["currency_id"]: c for c in self.acct.list_currencies()}
@@ -502,7 +527,7 @@ class PurchasingService:
             raise ValueError("لم يتم تعيين عملة أساسية للنظام.")
         cur_id = int(data.get("currency_id") or base_cur["currency_id"])
         cur_obj = curs.get(cur_id)
-        if not cur_obj:
+        if not cur_obj or not cur_obj.get("is_active", True):
             raise ValueError("العملة المحددة غير موجودة.")
         if cur_obj["is_base"]:
             rate = 1.0
@@ -866,15 +891,13 @@ class PurchasingService:
         return {"items": items, "total_count": total, "page": page, "page_size": page_size, "total_pages": max(1, (total + page_size - 1) // page_size)}
 
     def get_purchase_invoice(self, invoice_id: int, allowed_branches=None, allowed_stores=None) -> Dict[str, Any]:
-        sups = {s["supplier_id"]: s for s in self.list_suppliers(include_inactive=True)}
-        stores = {s["store_id"]: s for s in self.master.list_stores()}
-        curs = {c["currency_id"]: c for c in self.acct.list_currencies()}
-        items_res = self.master.list_items()
-        items_map = {int(x["item_id"]): x for x in (items_res.get("items", []) if isinstance(items_res, dict) else items_res)}
-        units_map = {int(u["unit_id"]): u["unit_name"] for u in self.master.list_units()}
-        accts = {a["account_id"]: a for a in self.acct.list_accounts(include_inactive=True)}
-
         if self.is_demo:
+            sups = {v["supplier_id"]: v for v in self.store.suppliers}
+            stores = {v["store_id"]: v for v in self.store.stores}
+            curs = {v["currency_id"]: v for v in self.store.currencies}
+            items_map = {v["item_id"]: v for v in self.store.items}
+            units_map = {v["unit_id"]: v["unit_name"] for v in self.store.units}
+            accts = {a["account_id"]: a for a in self.acct.list_accounts(include_inactive=True)}
             inv = next((x for x in self.store.purchase_invoices if int(x["invoice_id"]) == int(invoice_id)), None)  # type: ignore
             if not inv or not invoice_allowed(allowed_branches,allowed_stores,inv["branch_id"],inv["store_id"]):
                 raise KeyError("فاتورة المشتريات غير موجودة.")
@@ -910,8 +933,12 @@ class PurchasingService:
                 SELECT InvoiceId, InvoiceNo, SupplierInvoiceNo, CONVERT(NVARCHAR(10), InvoiceDate, 23),
                        CONVERT(NVARCHAR(10), DueDate, 23), SupplierId, BranchId, StoreId, CurrencyId, ExchangeRate,
                        PaymentType, CashBoxId, BankAccountId, SubtotalForeign, DiscountForeign, TaxForeign,
-                       LandedCostBase, NetTotalForeign, NetTotalBase, PaidAmountBase, Status, StockTransId, JournalId, ReversalJournalId, Notes, VatMode, VatTreatment, VatRate, TaxableBase, VatAmountBase
-                FROM dbo.PurchaseInvoices{hint} WHERE InvoiceId = ?{predicate};
+                       LandedCostBase, NetTotalForeign, NetTotalBase, PaidAmountBase, Status, StockTransId, JournalId, ReversalJournalId, Notes, VatMode, VatTreatment, VatRate, TaxableBase, VatAmountBase,
+                       (SELECT p.SupplierCode FROM dbo.Suppliers p WHERE p.SupplierId=h.SupplierId),
+                       (SELECT p.SupplierName FROM dbo.Suppliers p WHERE p.SupplierId=h.SupplierId),
+                       (SELECT st.StoreName FROM dbo.Stores st WHERE st.StoreId=h.StoreId),
+                       (SELECT c.CurrencyCode FROM dbo.Currencies c WHERE c.CurrencyId=h.CurrencyId)
+                FROM dbo.PurchaseInvoices AS h{hint} WHERE InvoiceId = ?{predicate};
                 """,
                 (int(invoice_id),*scope_args),
             )
@@ -938,17 +965,20 @@ class PurchasingService:
                 """
                 SELECT LineId, [LineNo], ItemId, UnitId, Quantity, ConversionFactor, BaseQuantity,
                        UnitPriceForeign, LineTotalForeign, LineTotalBase, AllocatedLandedCostBase, EffectiveUnitCostBase,
-                       VatSnapshotRecorded, VatTreatment, VatRate, VatMode, LineDiscountForeign, LineTaxableForeign, LineVatForeign, LineTaxableBase, LineVatBase, IsVatRecoverable
-                FROM dbo.PurchaseInvoiceLines WHERE InvoiceId = ? ORDER BY [LineNo];
+                       VatSnapshotRecorded, VatTreatment, VatRate, VatMode, LineDiscountForeign, LineTaxableForeign, LineVatForeign, LineTaxableBase, LineVatBase, IsVatRecoverable,
+                       (SELECT i.ItemCode FROM dbo.Items i WHERE i.ItemId=l.ItemId),
+                       (SELECT i.ItemName FROM dbo.Items i WHERE i.ItemId=l.ItemId),
+                       (SELECT u.UnitName FROM dbo.Units u WHERE u.UnitId=l.UnitId)
+                FROM dbo.PurchaseInvoiceLines AS l WHERE InvoiceId = ? ORDER BY [LineNo];
                 """,
                 (int(invoice_id),),
             )
             lines = [
                 {
                     "line_id": int(lr[0]), "line_no": int(lr[1]), "item_id": int(lr[2]),
-                    "item_code": items_map.get(int(lr[2]), {}).get("item_code", ""),
-                    "item_name": items_map.get(int(lr[2]), {}).get("item_name", ""),
-                    "unit_id": int(lr[3]), "unit_name": units_map.get(int(lr[3]), ""),
+                    "item_code": str(lr[-3] or ""),
+                    "item_name": str(lr[-2] or ""),
+                    "unit_id": int(lr[3]), "unit_name": str(lr[-1] or ""),
                     "quantity": float(lr[4]), "conversion_factor": float(lr[5]), "base_quantity": float(lr[6]),
                     "unit_price_foreign": float(lr[7]), "line_total_foreign": float(lr[8]),
                     "line_total_base": legacy_exact_number(lr[9]), "allocated_landed_cost_base": legacy_exact_number(lr[10]),
@@ -958,19 +988,22 @@ class PurchasingService:
                 for lr in cur.fetchall()
             ]
             cur.execute(
-                "SELECT LandedCostId, CostType, AmountBase, CreditAccountId, Notes FROM dbo.PurchaseLandedCosts WHERE InvoiceId = ?;",
+                "SELECT lc.LandedCostId, lc.CostType, lc.AmountBase, lc.CreditAccountId, lc.Notes, a.AccountCode, a.AccountName FROM dbo.PurchaseLandedCosts lc LEFT JOIN dbo.ChartOfAccounts a ON a.AccountId=lc.CreditAccountId WHERE lc.InvoiceId = ?;",
                 (int(invoice_id),),
             )
             lcs = [
                 {
                     "landed_cost_id": int(cr[0]), "cost_type": str(cr[1]), "amount_base": float(cr[2]),
                     "credit_account_id": int(cr[3]),
-                    "credit_account_code": accts.get(int(cr[3]), {}).get("account_code", ""),
-                    "credit_account_name": accts.get(int(cr[3]), {}).get("account_name", ""),
+                    "credit_account_code": str(cr[5] or ""),
+                    "credit_account_name": str(cr[6] or ""),
                     "notes": str(cr[4] or ""),
                 }
                 for cr in cur.fetchall()
             ]
+            sups = {raw["supplier_id"]: {"supplier_code":str(r[-4] or ""), "supplier_name":str(r[-3] or "")}}
+            stores = {raw["store_id"]: {"store_name":str(r[-2] or "")}}
+            curs = {raw["currency_id"]: {"currency_code":str(r[-1] or "")}}
             out = self._enrich_invoice(raw, sups, stores, curs)
             out["lines"] = lines
             out["landed_costs"] = lcs

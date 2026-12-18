@@ -65,3 +65,21 @@ for cycle in 1 2; do
 done
 python acceptance/sql_vat_report_lab.py --server tcp:127.0.0.1,14333 2>&1 | tee "$evidence_root/vat-report.log"
 python acceptance/sql_browser_operations.py --server tcp:127.0.0.1,14333 --output "$evidence_root/browser-operations.json" 2>&1 | tee "$evidence_root/browser-operations.log"
+
+# Four matched workloads on the same engine, alternating order, fresh databases.
+# The comparison runner is identical. Only the app and schema under test vary.
+reference="$GITHUB_WORKSPACE/comparison-source"
+test "$(git -C "$reference" rev-parse HEAD)" = 1573cba53859cfe45ae1fe72a325e727a69908cb
+cp "$package_root/acceptance/sql_financial_lab.py" "$reference/acceptance/matched_runner.py"
+for sample in base1 candidate1 candidate2 base2; do
+  (
+    if [[ "$sample" == base* ]]; then
+      cd "$reference"
+      runner=acceptance.matched_runner
+    else
+      cd "$package_root"
+      runner=acceptance.sql_financial_lab
+    fi
+    python -c 'import importlib,sys; importlib.import_module(sys.argv[1]).run("tcp:127.0.0.1,14333",sys.argv[2],comparison=True)' "$runner" "$evidence_root/$sample.json"
+  ) 2>&1 | tee "$evidence_root/$sample.log"
+done

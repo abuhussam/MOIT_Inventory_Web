@@ -5,6 +5,8 @@ choose the existing storage scale; legacy response and idempotency contracts
 are unchanged. This does not reconstruct precision already lost in browsers.
 """
 import json
+from functools import lru_cache
+from math import isfinite
 from decimal import Decimal
 from typing import get_args, get_origin
 
@@ -27,22 +29,34 @@ def _invalid_constant(value):
     raise ValueError("قيمة رقمية غير صالحة.")
 
 
+@lru_cache(maxsize=1024)
+def _numeric_kind(cls, field_name):
+    annotation = cls.model_fields[field_name].annotation
+    types = (annotation, *get_args(annotation))
+    if get_origin(annotation) is list:
+        return "ids" if int in types else None
+    return next((kind for kind in (float, Decimal, int) if kind in types), None)
+
+
 class FinancialInput(BaseModel):
     @field_validator("*", mode="before")
     @classmethod
     def check_numeric_type(cls, value, info):
         if value is None:
             return value
-        annotation = cls.model_fields[info.field_name].annotation
-        types = (annotation, *get_args(annotation))
-        if float in types:
+        kind = _numeric_kind(cls, info.field_name)
+        if kind is float:
+            # Finite Python floats have already passed conversion, including
+            # more specific field validators. JSON decimals still reach the guard.
+            if type(value) is float and isfinite(value):
+                return value
             return legacy_input_number(value)
-        if Decimal in types:
+        if kind is Decimal:
             return decimal_value(value)
-        if int in types and isinstance(value, bool):
+        if kind is int and isinstance(value, bool):
             raise ValueError("المعرّف يجب أن يكون عدداً صحيحاً.")
-        if get_origin(annotation) is list and int in types:
-            if isinstance(value,list) and any(isinstance(v,bool) for v in value):
+        if kind == "ids":
+            if isinstance(value,(list,tuple)) and any(isinstance(v,bool) for v in value):
                 raise ValueError("معرّف غير صالح.")
         return value
 

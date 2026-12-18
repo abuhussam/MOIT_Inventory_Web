@@ -654,7 +654,7 @@ class OperationsService:
     def _validate_lines_referential_integrity(self, lines: List[Dict[str, Any]]) -> None:
         if self.is_demo:
             items_by_id = {int(i["item_id"]): i for i in self.store.items}  # type: ignore
-            units_ids = {int(u["unit_id"]) for u in self.store.units}  # type: ignore
+            units_ids = {int(u["unit_id"]) for u in self.store.units if u.get("is_active", True)}  # type: ignore
             for ln in lines:
                 iid = int(ln["item_id"])
                 uid = int(ln["unit_id"])
@@ -683,7 +683,7 @@ class OperationsService:
                 for start in range(0, len(unit_ids), 500):
                     ids = unit_ids[start:start + 500]
                     marks = ",".join("?" for _ in ids)
-                    cur.execute(f"SELECT UnitId FROM dbo.Units WHERE UnitId IN ({marks});", tuple(ids))
+                    cur.execute(f"SELECT UnitId FROM dbo.Units WHERE IsActive=1 AND UnitId IN ({marks});", tuple(ids))
                     units.update(int(row[0]) for row in cur.fetchall())
             finally:
                 cur.close()

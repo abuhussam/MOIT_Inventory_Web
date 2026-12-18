@@ -29,13 +29,43 @@ class PostingConflict(ValueError):
 _current = ContextVar("posting_transaction", default=None)
 _demo_lock = RLock()
 FINANCIAL_FIELDS = frozenset("""
-currencies item_prices item_units audit_logs transactions stock_balances journal_headers journal_lines purchase_invoices purchase_invoice_lines
+currencies customers suppliers item_prices item_units audit_logs transactions stock_balances journal_headers journal_lines purchase_invoices purchase_invoice_lines
 purchase_landed_costs sales_invoices sales_invoice_lines item_costs treasury_vouchers cheques
 invoice_settlement_allocations fiscal_periods fiscal_years fx_reval_runs fiscal_closing_runs
 posting_requests pos_drafts pos_shifts pos_shift_invoices pos_invoice_payments annual_sessions annual_inventory_sessions
 sales_returns sales_return_lines purchase_returns purchase_return_lines
 fixed_assets fixed_asset_depr_runs approval_requests system_policies system_policy_state
 """.split())
+
+
+# Fast snapshots for the many flat rows in the demo ledger. Mutable values
+# still need independent copies and repeated references must stay shared.
+def _snapshot(value, memo):
+    t = type(value)
+    if t in (str, int, float, bool, bytes, type(None)):
+        return value
+    key = id(value)
+    if key in memo:
+        return memo[key]
+    if t is dict:
+        result = memo[key] = {}
+        for k, v in value.items():
+            result[k] = _snapshot(v, memo)
+        return result
+    if t is list:
+        result = memo[key] = []
+        result.extend(_snapshot(v, memo) for v in value)
+        return result
+    return deepcopy(value, memo)
+
+
+def atomic_write(method):
+    """Use the existing transaction without interpreting master data as a receipt."""
+    @wraps(method)
+    def execute(self, *args, **kwargs):
+        with transaction(self.store):
+            return method(self, *args, **kwargs)
+    return execute
 
 
 class BorrowedConnection:
@@ -87,7 +117,8 @@ def transaction(store):
     if isinstance(store, DemoDataStore):
         with _demo_lock:
             data = vars(store)
-            shadow = {name: deepcopy(data[name]) for name in FINANCIAL_FIELDS if name in data}
+            memo = {}
+            shadow = {name: _snapshot(data[name], memo) for name in FINANCIAL_FIELDS if name in data}
             shadow.setdefault("posting_requests", {})
             shadow["audit_pending"] = []
             marker = _current.set((store, shadow))

@@ -1,0 +1,97 @@
+"""Field candidate regression. All data is synthetic."""
+import unittest
+from unittest.mock import patch
+from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+from decimal import Decimal
+import test_phase23_acceptance as fixture
+from app.posting_transaction import transaction
+from app.routes_purchasing import PurchaseInvoicePayload
+
+
+class Closure(unittest.TestCase):
+    def setUp(self):
+        c=self.case=fixture.IntegratedFinancialAcceptance()
+        c.setUp()
+        self.f=c.f
+        self.store=c.store
+
+    def test_purchase_does_not_materialize_unrelated_catalog(self):
+        with patch.object(self.f.master,'list_items',side_effect=AssertionError('full catalogue')), \
+             patch.object(self.f.purchasing,'list_suppliers',side_effect=AssertionError('all supplier balances')):
+            inv=self.case.buy()
+        self.assertEqual(inv['net_total_base'],1200)
+        self.assertEqual(inv['lines'][0]['item_code'],self.case.item['item_code'])
+        self.assertEqual(inv['supplier_name'],self.f.supplier['supplier_name'])
+
+    def test_inactive_invoice_branch(self):
+        self.store.branches[0]['is_active']=False
+        before=self.case.snapshot()
+        with self.assertRaises(ValueError):
+            self.case.buy(dict(self.case.data,branch_id=self.store.branches[0]['branch_id']))
+        self.assertEqual(before,self.case.snapshot())
+
+    def test_inactive_invoice_currency(self):
+        cur=next(c for c in self.store.currencies if c['is_base'])
+        cur['is_active']=False
+        before=self.case.snapshot()
+        with self.assertRaises(ValueError):
+            self.case.buy(dict(self.case.data,currency_id=cur['currency_id']))
+        self.assertEqual(before,self.case.snapshot())
+
+    def test_inactive_unit(self):
+        unit=next(u for u in self.store.units if u['unit_id']==self.case.item['unit_id'])
+        unit['is_active']=False
+        before=self.case.snapshot()
+        with self.assertRaises(ValueError):
+            self.case.buy()
+        self.assertEqual(before,self.case.snapshot())
+
+    def test_party_audit_failure(self):
+        for party,svc in [('supplier',self.f.purchasing),('customer',self.f.sales)]:
+            collection=party+'s'
+            for action in ('create','update'):
+                with self.subTest(party=party,action=action):
+                    original=deepcopy(getattr(self.store,collection))
+                    args=({party+'_name':'تجربة'},1) if action=='create' else (original[0][party+'_id'],{'phone':'00023'},1)
+                    with patch.object(self.store,'write_audit_log',side_effect=RuntimeError('fault')):
+                        with self.assertRaisesRegex(RuntimeError,'fault'):
+                            getattr(svc,action+'_'+party)(*args)
+                    self.assertEqual(original,getattr(self.store,collection))
+
+    def test_manual_code_does_not_block_auto_number(self):
+        for party,prefix,svc in [('supplier','SUP',self.f.purchasing),('customer','CUS',self.f.sales)]:
+            with self.subTest(party=party):
+                create=getattr(svc,'create_'+party)
+                n=len(getattr(self.store,party+'s'))
+                explicit=f'{prefix}-{n+2:03d}'
+                create({party+'_code':explicit,party+'_name':'اسم'},1)
+                saved=create({party+'_name':'اسم ثان'},1)
+                self.assertNotEqual(saved[party+'_code'],explicit)
+
+    def test_alias_and_nested_rollback(self):
+        entry={'items':[{'amount':Decimal('1.0001')}], 'text':'نص'}
+        self.store.pos_drafts=[entry,entry]
+        with self.assertRaisesRegex(RuntimeError,'cancel'):
+            with transaction(self.store):
+                self.assertIs(self.store.pos_drafts[0],self.store.pos_drafts[1])
+                self.store.pos_drafts[0]['items'][0]['amount']=0
+                raise RuntimeError('cancel')
+        self.assertEqual(entry['items'][0]['amount'],Decimal('1.0001'))
+
+    def test_lost_answer_replay(self):
+        request=dict(self.case.data,request_id=str(uuid4()))
+        before=len(self.store.journal_headers)
+        self.case.buy(request)
+        with ThreadPoolExecutor(10) as workers:
+            invoices=list(workers.map(lambda _:self.case.buy(request),range(20)))
+        self.assertEqual(len({x['invoice_id'] for x in invoices}),1)
+        self.assertEqual(len(self.store.journal_headers),before+1)
+
+    def test_boolean_ids_in_nested_contract(self):
+        for field in ('item_id','unit_id','quantity','unit_price_foreign'):
+            data=deepcopy(self.case.data)
+            data['lines'][0][field]=True
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                PurchaseInvoicePayload.model_validate(data)

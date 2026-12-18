@@ -29,7 +29,7 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def run(server, evidence=None):
+def run(server, evidence=None, *, comparison=False):
     name = "ERP_P23_LAB_" + uuid4().hex[:12]
     cfg = lab_config(server,name)
     import pyodbc
@@ -238,12 +238,37 @@ def run(server, evidence=None):
                 print('PASS mixed workload',json.dumps(row,ensure_ascii=False),flush=True)
             if evidence:
                 Path(evidence).write_text(json.dumps({'scope':'small synthetic populated SQL lab; not production scale or soak',
-                    'engine_kind':__import__('os').environ.get('MOIT_SQL_LAB_KIND'),'mixed_workloads':metrics},indent=2),encoding='utf-8')
+                    'engine_kind':__import__('os').environ.get('MOIT_SQL_LAB_KIND'),'mixed_workloads':metrics,
+                    'post20':{'latency_ms':[v*1000 for v in times], 'p95_ms':times[18]*1000, 'rps':20/wall, 'session_count':20},
+                    'database':name},indent=2),encoding='utf-8')
         finally:
             for rc in readers: rc.close()
     finally:
         for client in clients:
             client.close()
+
+    if comparison:
+        return
+
+    # Independent SQL rollback and late-audit tests. Only the generated lab
+    # database is reachable, and the normal workload has already finished.
+    with state.store._connect() as connection:
+        prior = connection.cursor().execute("SELECT COUNT(*) FROM dbo.Suppliers").fetchone()[0]
+    with patch.object(state.store, "write_audit_log", side_effect=RuntimeError("audit-injected")):
+        try:
+            svc.create_supplier(dict(supplier_name="محاولة مرفوضة"),1)
+        except RuntimeError as exc:
+            require(str(exc)=="audit-injected","unexpected supplier failure")
+        else:
+            raise AssertionError("missing audit failure")
+    with state.store._connect() as connection:
+        require(connection.cursor().execute("SELECT COUNT(*) FROM dbo.Suppliers").fetchone()[0]==prior,"supplier rollback")
+    with patch.object(store,"list_items",side_effect=AssertionError("catalogue scan")), \
+         patch.object(svc,"list_suppliers",side_effect=AssertionError("all supplier balances")):
+        detail=svc.get_purchase_invoice(ids[0])
+    require(detail['supplier_name']=="مورد مختبر" and detail['lines'][0]['item_name']=="صنف مختبر"
+            and detail['lines'][0]['unit_name']=="وحدة مختبر","targeted invoice labels")
+    print("PASS SQL atomic party audit and targeted invoice labels",flush=True)
 
     # Phase 3 preliminary populated backup/restore (actual engine, generated lab DB only).
     from app.backup_store import BackupRestoreService
