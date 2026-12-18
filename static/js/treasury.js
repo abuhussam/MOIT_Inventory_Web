@@ -229,6 +229,7 @@
     let statusFilter = '';
     let search = '';
     let page = 1;
+    let pageSize = window.PagerPro?.getSavedSize('erp_pager_vouchers', 20) || 20;
 
     async function openCreateVoucherModal(defaultType) {
       const requestId = window.newPostingId();
@@ -522,7 +523,7 @@
 
     async function load() {
       const qs = new URLSearchParams({
-        voucher_type: vtype, payment_method: method, status_filter: statusFilter, search, page: String(page), page_size: '20',
+        voucher_type: vtype, payment_method: method, status_filter: statusFilter, search, page: String(page), page_size: String(pageSize),
       });
       const data = await apiFetch(`/api/treasury/vouchers?${qs.toString()}`);
       const rows = data.items || [];
@@ -589,9 +590,9 @@
 
       if (window.PagerPro) {
         window.PagerPro.render(document.getElementById('vchPagerMount'), {
-          page: data.page || 1, pageSize: 20, totalPages: data.total_pages || 1, totalCount: data.total_count || 0,
+          page: data.page || 1, pageSize, totalPages: data.total_pages || 1, totalCount: data.total_count || 0,
           storageKey: 'erp_pager_vouchers',
-          onChange: (p) => { page = p; load(); },
+          onChange: (p, size) => { page = p; pageSize = size; load(); },
         });
       }
 

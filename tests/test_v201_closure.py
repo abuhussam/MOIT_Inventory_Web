@@ -117,7 +117,12 @@ class Closure(unittest.TestCase):
         missing = 2147483647
         self.store.units[-1]["is_active"] = False
         before = deepcopy([self.store.items, self.store.item_units, self.store.audit_logs])
+        item = self.store.items[0]
+        with self.assertRaises(ValueError):
+            m.update_item(item["item_id"], "معدل", missing, 1, True, 1)
         for unit in (missing, self.store.units[-1]["unit_id"]):
+            with self.assertRaises(ValueError):
+                m.update_item(item["item_id"], "معدل", 1, unit, True, 1)
             with self.assertRaises(ValueError):
                 m.create_item("جديد", 1, unit, 1)
         with self.assertRaises(ValueError):

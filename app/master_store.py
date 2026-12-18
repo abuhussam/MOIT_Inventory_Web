@@ -585,6 +585,21 @@ class MasterDataService:
         name = item_name.strip()
         if not name:
             raise ValueError("اسم الصنف مطلوب.")
+        # Preserve existing historical references on a rename/deactivation.
+        # A reassignment must target valid master data, like creation.
+        if self.is_demo:
+            prior = next(((r["category_id"], r["unit_id"]) for r in self.store.items
+                          if r["item_id"] == item_id), None)
+        else:
+            with self.store._connect() as conn:
+                cur = conn.cursor()
+                cur.execute("SELECT CategoryId,UnitId FROM dbo.Items WHERE ItemId=?", (item_id,))
+                prior = cur.fetchone()
+                finish_sql_cursor(cur)
+        if prior is None:
+            raise KeyError("الصنف غير موجود.")
+        if prior[0] != category_id or prior[1] != unit_id:
+            self._check_item_links(unit_id, category_id=category_id)
         if self.is_demo:
             for it in self.store.items:  # type: ignore
                 if it["item_id"] == item_id:

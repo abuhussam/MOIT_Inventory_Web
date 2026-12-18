@@ -37,6 +37,9 @@
     let activeSubTab = 'list';
     let search = '';
     let groupFilter = '';
+    let listPage = 1;
+    let listSize = window.PagerPro?.getSavedSize('erp_pager_suppliers', 20) || 20;
+    let listRevision = 0;
     let cachedGroups = [];
     let cachedAccounts = [];
 
@@ -50,7 +53,9 @@
     }
 
     async function load() {
+      const revision = ++listRevision;
       await fetchGroupsAndAccounts();
+      if (revision !== listRevision) return;
       const accMap = new Map(cachedAccounts.map((a) => [Number(a.account_id), a]));
       const _snap = window.captureInputFocus ? window.captureInputFocus() : null;
 
@@ -173,7 +178,11 @@
       const qs = new URLSearchParams({ include_inactive: 'true', search });
       if (groupFilter) qs.set('group_id', groupFilter);
       const data = await apiFetch(`/api/purchasing/suppliers?${qs.toString()}`);
-      const rows = data.items || [];
+      if (revision !== listRevision) return;
+      const allRows = data.items || [];
+      const listPages = Math.max(1, Math.ceil(allRows.length / listSize));
+      listPage = Math.min(listPage, listPages);
+      const rows = window.PagerPro ? allRows.slice((listPage - 1) * listSize, listPage * listSize) : allRows;
 
       container.innerHTML = `
         ${subTabsHtml}
@@ -227,16 +236,16 @@
       });
       if (window.PagerPro) {
         window.PagerPro.render(document.getElementById('supPagerMount'), {
-          page: 1, pageSize: 20, totalPages: Math.max(1, Math.ceil(rows.length / 20)), totalCount: rows.length,
-          storageKey: 'erp_pager_suppliers', onChange: () => {},
+          page: listPage, pageSize: listSize, totalPages: listPages, totalCount: allRows.length,
+          storageKey: 'erp_pager_suppliers', onChange: (p, size) => { listPage = p; listSize = size; load(); },
         });
       }
 
       const sEl = document.getElementById('supSearch');
-      const runS = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; load(); }, 280) : ((v) => { search = v; load(); });
+      const runS = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; listPage = 1; load(); }, 280) : ((v) => { search = v; listPage = 1; load(); });
       sEl.addEventListener('input', (e) => runS(e.target.value));
       const gEl = document.getElementById('supGroupFilter');
-      if (gEl) gEl.addEventListener('change', (e) => { groupFilter = e.target.value; load(); });
+      if (gEl) gEl.addEventListener('change', (e) => { groupFilter = e.target.value; listPage = 1; load(); });
       if (_snap && window.restoreInputFocus) window.restoreInputFocus(_snap);
 
       const showForm = (existing = null) => {
@@ -313,6 +322,7 @@
     let search = '';
     let statusFilter = '';
     let page = 1;
+    let pageSize = window.PagerPro?.getSavedSize('erp_pager_pi', 20) || 20;
 
     async function openInvoiceDetailModal(invoiceId) {
       const inv = await apiFetch(`/api/purchasing/invoices/${invoiceId}`);
@@ -717,7 +727,7 @@
             </div>
           </div>`;
       } else {
-        const qs = new URLSearchParams({ status_filter: statusFilter, search, page: String(page), page_size: '20' });
+        const qs = new URLSearchParams({ status_filter: statusFilter, search, page: String(page), page_size: String(pageSize) });
         const data = await apiFetch(`/api/purchasing/invoices?${qs.toString()}`);
         const rows = data.items || [];
         container.innerHTML = `
@@ -763,11 +773,11 @@
         if (window.PagerPro) {
           window.PagerPro.render(document.getElementById('piPagerMount'), {
             page: data.page || 1,
-            pageSize: 20,
-            totalPages: data.total_pages || Math.max(1, Math.ceil((data.total_count || rows.length) / 20)),
+            pageSize,
+            totalPages: data.total_pages || Math.max(1, Math.ceil((data.total_count || rows.length) / pageSize)),
             totalCount: data.total_count || rows.length,
             storageKey: 'erp_pager_pi',
-            onChange: (p) => { page = p; load(); },
+            onChange: (p, size) => { page = p; pageSize = size; load(); },
           });
         }
       }

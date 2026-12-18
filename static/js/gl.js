@@ -185,7 +185,7 @@
     let statusFilter = '';
     let search = '';
     let page = 1;
-    const pageSize = 20;
+    let pageSize = window.PagerPro?.getSavedSize('erp_pager_gl', 20) || 20;
     const FREQ_AR = { MONTHLY: 'شهري', QUARTERLY: 'ربع سنوي', YEARLY: 'سنوي', ON_DEMAND: 'عند الطلب' };
 
     async function openCreateJournalModal() {
@@ -668,7 +668,7 @@
           totalPages: data.total_pages || 1,
           totalCount: data.total_count || 0,
           storageKey: 'erp_pager_gl',
-          onChange: (p) => { page = p; load(); },
+          onChange: (p, size) => { page = p; pageSize = size; load(); },
         });
       }
 
