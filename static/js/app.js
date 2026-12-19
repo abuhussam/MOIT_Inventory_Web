@@ -498,12 +498,13 @@
       return result;
     };
     const runRender = fn => {
-      const status = document.createElement('p');
+      const status = document.createElement('div');
       status.className = 'enterprise-load-status';
       status.setAttribute('role','status');
       status.textContent = 'جارٍ تحميل الشاشة...';
       masterView.replaceChildren(status);
       masterView.setAttribute('aria-busy','true');
+      const cancelSkeleton = window.moitDeferSkeleton?.(masterView, status, viewController.signal);
       Promise.resolve().then(() => { if (isCurrentView()) return fn(); }).catch(err => {
         if (!isCurrentView() || err.name === 'AbortError') return;
         // A retry reloads only the screen, never replays a financial mutation.
@@ -524,6 +525,7 @@
         }
         if (window.showToast) window.showToast(err.message || 'تعذر تحميل الشاشة.', 'error');
       }).finally(()=>{
+        cancelSkeleton?.();
         if(isCurrentView()) {
           masterView.removeAttribute('aria-busy');
           if(status.getAttribute('role')==='status')status.remove();

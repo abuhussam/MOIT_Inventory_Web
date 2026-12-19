@@ -138,6 +138,22 @@ with sync_playwright() as p:
         price.press('Tab')
         assert price.input_value() == '0'
         assert qty.input_value() == '2.125'
+        # A delayed answer to the sidebar discard prompt must never replace the basket.
+        page.add_script_tag(content=source('fx-polish-p2.js'))
+        page.evaluate("""() => {
+          const nav = document.createElement('div');
+          nav.className = 'sidebar';
+          nav.innerHTML = '<button class="nav-item" data-screen="Items">Items</button>';
+          nav.onclick = () => window.openGlassConfirmModal('Discard?', 'Yes');
+          document.body.append(nav);
+          nav.firstElementChild.click();
+          nav.remove();
+        }""")
+        page.locator('#gcNo').wait_for()
+        page.wait_for_timeout(350)
+        assert page.locator('.fx-skeleton-wrap').count() == 0
+        page.locator('#gcNo').click()
+        assert qty.input_value() == '2.125' and page.evaluate('window.postCalls') == 0
         page.locator('#posClear').click()
         page.locator('#gcNo').click()
         assert qty.input_value() == '2.125'

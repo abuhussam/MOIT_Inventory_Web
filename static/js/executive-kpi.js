@@ -26,7 +26,7 @@
 
   function fmtNum(v, decimals = 2) {
     const n = metricNumber(v);
-    return n === null ? 'غير متاح' : n.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    return n === null ? 'غير متاح' : (Object.is(n, -0) ? 0 : n).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
   }
   function escSvg(v) {
     return String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));

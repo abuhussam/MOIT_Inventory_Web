@@ -82,11 +82,11 @@
 
             <div class="prism-prog-area">
               <div class="prism-prog-head">
-                <span id="sovProgLabel">جاري إطلاق المحرك الفائق والواجهات...</span>
-                <strong id="sovProgPct" class="mono prism-pct">0%</strong>
+                <span id="sovProgLabel">المنظومة الموحدة للحسابات والمخازن والأرشفة</span>
+                <strong class="mono prism-pct">ERP</strong>
               </div>
-              <div class="prism-prog-track">
-                <div id="sovProgFill" class="prism-prog-fill"><span class="prism-comet"></span></div>
+              <div class="prism-prog-track" aria-hidden="true">
+                <div id="sovProgFill" class="prism-prog-fill" style="width:100%"><span class="prism-comet"></span></div>
               </div>
             </div>
           </div>
@@ -159,23 +159,10 @@
     };
     document.getElementById('sovSkipBtn').addEventListener('click', dismiss);
 
-    const steps = [
-      { pct: 26, step: 1, msg: 'تنشيط فهارس البحث الفوري وقاعدة البيانات...' },
-      { pct: 54, step: 2, msg: 'تجهيز محرك الحركات والترقيم الذكي...' },
-      { pct: 81, step: 3, msg: 'تشغيل خزنة الأرشفة والشجرة التفاعلية...' },
-      { pct: 100, step: 4, msg: 'اكتملت التهيئة — أهلاً بك في المنظومة' },
-    ];
-    steps.forEach((s, i) => {
+    // The optional brand animation has no knowledge of database progress.
+    el.querySelectorAll('.prism-chip').forEach((chip, i) => {
       setTimeout(() => {
-        if (closed) return;
-        const fill = document.getElementById('sovProgFill');
-        const pctEl = document.getElementById('sovProgPct');
-        const lbl = document.getElementById('sovProgLabel');
-        const chk = el.querySelector(`.prism-chip[data-step="${s.step}"]`);
-        if (fill) fill.style.width = `${s.pct}%`;
-        if (pctEl) pctEl.textContent = `${s.pct}%`;
-        if (lbl) lbl.textContent = s.msg;
-        if (chk) chk.classList.add('is-lit');
+        if (!closed && el.isConnected) chip.classList.add('is-lit');
       }, 240 + i * 440);
     });
     setTimeout(dismiss, 2400);
