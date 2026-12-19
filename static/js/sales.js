@@ -1134,9 +1134,16 @@
         <p id="posExpectedCash" role="status"></p></div>`;
     }
     let unbindPosShortcuts = null;
-    function renderPos() {
-      container.dataset.posDirty = (cart.length || scanQueue.pending()) ? '1' : '0';
+    // Navigation replaces the whole view. Release its document listener even
+    // when the operator only uses the mouse and never presses another key.
+    const releasePosShortcuts = () => {
       if (unbindPosShortcuts) { unbindPosShortcuts(); unbindPosShortcuts = null; }
+    };
+    ctx.signal?.addEventListener('abort', releasePosShortcuts, { once: true });
+    function renderPos() {
+      if (ctx.signal?.aborted) return;
+      container.dataset.posDirty = (cart.length || scanQueue.pending()) ? '1' : '0';
+      releasePosShortcuts();
       const prevStore = container.querySelector('#posStore')?.value;
       const prevCustomer = container.querySelector('#posCus')?.value;
       renderVersion++;

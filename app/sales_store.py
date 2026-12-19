@@ -899,6 +899,7 @@ class SalesService:
             for i, pl in enumerate(prepared_lines):
                 s.sales_invoice_lines.append({"line_id": next_lid + i, "invoice_id": new_id, **pl})  # type: ignore
             pos_mixed_store.persist(self.store,new_id,mixed)
+            self.gl._link_new_invoice(jv_id, "SALES_INV", new_id)
             self.store.write_audit_log("SalesInvoices", new_id, "ADD", f"{inv_no} بمبلغ {net_b:,.2f} (ربح {gross_profit_b:,.2f})", actor_id)
             return self.get_sales_invoice(new_id)
 
@@ -947,6 +948,7 @@ class SalesService:
                 )
             conn.commit()
         pos_mixed_store.persist(self.store,new_id,mixed)
+        self.gl._link_new_invoice(jv_id, "SALES_INV", new_id)
         self.store.write_audit_log("SalesInvoices", new_id, "ADD", f"{inv_no} بمبلغ {net_b:,.2f}", actor_id)
         return self.get_sales_invoice(new_id)
 

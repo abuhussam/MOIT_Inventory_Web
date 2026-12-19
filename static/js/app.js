@@ -615,7 +615,7 @@
     document.getElementById('dashboardView').style.display = 'none';
     document.getElementById('moduleStageView').style.display = 'none';
     masterView.style.display = 'block';
-    runRender(() => window.SalesUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, actorId: state.user && state.user.user_id }));
+    runRender(() => window.SalesUI.render(item, masterView, { apiFetch: viewFetch, escapeHtml, signal: viewController.signal, actorId: state.user && state.user.user_id }));
     return;
   }
   if (window.FinReportsUI && window.FinReportsUI.canHandle(item.screen_name)) {

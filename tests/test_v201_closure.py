@@ -25,6 +25,26 @@ class Closure(unittest.TestCase):
         self.assertEqual(inv['lines'][0]['item_code'],self.case.item['item_code'])
         self.assertEqual(inv['supplier_name'],self.f.supplier['supplier_name'])
 
+    def test_bidirectional_invoice_link_is_atomic_and_cannot_be_reassigned(self):
+        gl = self.f.purchasing.gl
+        original = gl._link_new_invoice
+        before = self.case.snapshot()
+        def fail_after_link(*args):
+            original(*args)
+            raise RuntimeError("after reverse link")
+        with patch.object(gl, "_link_new_invoice", side_effect=fail_after_link):
+            with self.assertRaisesRegex(RuntimeError, "after reverse link"):
+                self.case.buy()
+        self.assertEqual(before, self.case.snapshot())
+        invoice = self.case.buy()
+        key = invoice["journal_id"]
+        row = next(h for h in self.store.journal_headers if h["journal_id"] == key)
+        self.assertEqual((row["source_module"],row["source_ref_id"]), ("PURCHASE_INV", invoice["invoice_id"]))
+        with self.assertRaises(ValueError):
+            with transaction(self.store):
+                original(key, "PURCHASE_INV", invoice["invoice_id"] + 1)
+        self.assertEqual(row["source_ref_id"], invoice["invoice_id"])
+
     def test_inactive_invoice_branch(self):
         self.store.branches[0]['is_active']=False
         before=self.case.snapshot()

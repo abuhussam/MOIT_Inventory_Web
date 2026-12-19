@@ -227,10 +227,12 @@ class BusinessCycle:
         self.check(name,entries)
         if self.sql:
             table='PurchaseInvoices' if kind=='purchasing' else 'SalesInvoices'
-            rows=self.query(f'SELECT I.NetTotalBase, I.JournalId, I.StockTransId, J.JournalId, T.TransId FROM dbo.{table} I LEFT JOIN dbo.JournalHeaders J ON J.JournalId=I.JournalId LEFT JOIN dbo.Transactions T ON T.TransId=I.StockTransId WHERE I.InvoiceId=?',out['invoice_id'])
+            rows=self.query(f'SELECT I.NetTotalBase, I.JournalId, I.StockTransId, J.JournalId, T.TransId, J.SourceRefId, J.SourceModule FROM dbo.{table} I LEFT JOIN dbo.JournalHeaders J ON J.JournalId=I.JournalId LEFT JOIN dbo.Transactions T ON T.TransId=I.StockTransId WHERE I.InvoiceId=?',out['invoice_id'])
             self.ev.equal(name+' persistent links',len(rows),1)
             self.ev.amount(name+' SQL total',rows[0][0],total)
-            self.ev.equal(name+' journal and movement present',bool(rows[0][1] and rows[0][2] and rows[0][1]==rows[0][3] and rows[0][2]==rows[0][4]),True)
+            self.ev.equal(name+' journal and movement present',bool(rows[0][1] and rows[0][2] and rows[0][1]==rows[0][3] and rows[0][2]==rows[0][4]
+                          and rows[0][5]==out['invoice_id']
+                          and rows[0][6]==('PURCHASE_INV' if kind=='purchasing' else 'SALES_INV')),True)
             vat_account=self.codes['1107' if kind=='purchasing' else '210401']
             expected_vat=abs(sum(dec(v) for a,v in entries if a==vat_account))
             vat_expr='CASE WHEN IsVatRecoverable=1 THEN LineVatBase ELSE 0 END' if kind=='purchasing' else 'LineVatBase'

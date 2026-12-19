@@ -754,6 +754,7 @@ class PurchasingService:
             next_lcid = max((int(x["landed_cost_id"]) for x in s.purchase_landed_costs), default=0) + 1  # type: ignore
             for i, lc in enumerate(prepared_lcs):
                 s.purchase_landed_costs.append({"landed_cost_id": next_lcid + i, "invoice_id": new_id, **lc})  # type: ignore
+            self.gl._link_new_invoice(jv_id, "PURCHASE_INV", new_id)
             self.store.write_audit_log("PurchaseInvoices", new_id, "ADD", f"{inv_no} بمبلغ {net_b:,.2f} + توريد {total_lc_b:,.2f}", actor_id)
             return self.get_purchase_invoice(new_id)
 
@@ -810,6 +811,7 @@ class PurchasingService:
                     (new_id, lc["cost_type"], lc["amount_base"], lc["credit_account_id"], lc["notes"]),
                 )
             conn.commit()
+        self.gl._link_new_invoice(jv_id, "PURCHASE_INV", new_id)
         self.store.write_audit_log("PurchaseInvoices", new_id, "ADD", f"{inv_no} بمبلغ {net_b:,.2f}", actor_id)
         return self.get_purchase_invoice(new_id)
 

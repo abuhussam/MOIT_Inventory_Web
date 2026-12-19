@@ -9,7 +9,7 @@ Enforces strict accounting invariants in both SQL Server & Demo Mode:
   - Account Ledger with exact Opening Balance, Running Balance, Closing Balance & RTL Excel export
 """
 from __future__ import annotations
-from .posting_transaction import financial_operation, finish_sql_cursor
+from .posting_transaction import active, financial_operation, finish_sql_cursor
 from .amounts import quant, product, stock_quantity, decimal_value, legacy_exact_number, add_amount, subtract_amount
 
 import datetime as dt
@@ -355,6 +355,31 @@ class GeneralLedgerService:
                 "status": st_val, "total_debit_base": tot_dr, "total_credit_base": tot_cr,
             }
         return self.get_journal_detail(new_id)
+
+    def _link_new_invoice(self, journal_id: int, module: str, invoice_id: int) -> None:
+        """Complete the reverse link only inside the creating document transaction."""
+        tables = {"SALES_INV": "SalesInvoices", "PURCHASE_INV": "PurchaseInvoices"}
+        unit = active(self.store)
+        if unit is None or module not in tables:
+            raise RuntimeError("Invoice transaction required")
+        if self.is_demo:
+            invoices = self.store.sales_invoices if module == "SALES_INV" else self.store.purchase_invoices
+            header = next((h for h in reversed(self.store.journal_headers) if h["journal_id"] == journal_id), None)
+            if (not header or header["source_module"] != module or header["source_ref_id"] is not None
+                    or not any(i["invoice_id"] == invoice_id and i["journal_id"] == journal_id
+                               for i in reversed(invoices))):
+                raise ValueError("تعذّر مطابقة الفاتورة بقيدها.")
+            header["source_ref_id"] = invoice_id
+            return
+        cur = unit.cursor()
+        cur.execute(f"""UPDATE J SET SourceRefId=I.InvoiceId OUTPUT INSERTED.SourceRefId
+                         FROM dbo.JournalHeaders J JOIN dbo.{tables[module]} I ON I.JournalId=J.JournalId
+                         WHERE J.JournalId=? AND J.SourceModule=? AND J.SourceRefId IS NULL AND I.InvoiceId=?""",
+                    (journal_id, module, invoice_id))
+        row = cur.fetchone()
+        finish_sql_cursor(cur)
+        if not row or row[0] != invoice_id:
+            raise ValueError("تعذّر مطابقة الفاتورة بقيدها.")
 
     # ---------------- LIST & DETAIL ----------------
     def list_journals(
