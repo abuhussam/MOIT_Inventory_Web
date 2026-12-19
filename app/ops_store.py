@@ -4,7 +4,7 @@ Supports both live SQL Server Stored Procedures (via pyodbc + T-SQL TVP batch)
 and full transactional DemoDataStore for instant preview and automated testing.
 """
 from __future__ import annotations
-from .posting_transaction import financial_operation, finish_sql_cursor
+from .posting_transaction import financial_operation, catalog_write, finish_sql_cursor, atomic_write
 from .record_scope import movement_allowed, movement_predicate
 from . import inventory_lot_live as lots
 from .amounts import decimal_value, quant, legacy_exact_number, exact_stock_input, stock_quantity, add_amount, subtract_amount, product
@@ -1147,6 +1147,7 @@ class OperationsService:
             conn.commit()
         self.store.write_audit_log("Transactions", trans_id, "CANCEL", f"إلغاء حركة رقم {trans_id}: {clean_reason}", actor_id)
 
+    @catalog_write
     def add_attachment(self, trans_id: int, file_name: str, file_bytes: bytes, actor_id: int) -> Dict[str, Any]:
         if not file_bytes:
             raise ValueError("الملف فارغ.")
@@ -1188,7 +1189,7 @@ class OperationsService:
                 (trans_id, file_name, ext, file_bytes, actor_id),
             )
             new_id = int(cur.fetchone()[0])
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("TransactionAttachments", new_id, "ADD", f"إرفاق ملف {file_name} للسند {trans_id}", actor_id)
         return {"attachment_id": new_id, "file_name": file_name, "file_extension": ext, "size_bytes": len(file_bytes)}
 
@@ -1260,6 +1261,7 @@ class OperationsService:
                 for r in cur.fetchall()
             ]
 
+    @atomic_write
     def create_annual_session(self, inventory_year: int, store_id: int, inventory_date: str, notes: str, actor_id: int) -> Dict[str, Any]:
         inventory_date = validate_iso_date(inventory_date, "تاريخ الجرد", required=True) or ""
         self._validate_operational_store(int(store_id), "مخزن الجرد")
@@ -1312,7 +1314,7 @@ class OperationsService:
                 (inventory_year, store_id, inventory_date, notes or None, actor_id),
             )
             new_id = int(cur.fetchone()[0])
-            conn.commit()
+            finish_sql_cursor(cur)
         return self.get_annual_session_detail(new_id)
 
     def get_annual_session_detail(self, inventory_id: int) -> Dict[str, Any]:
@@ -1415,12 +1417,16 @@ class OperationsService:
                 })
         return {**ses, "summary": {"total_lines": len(lines), "matched": matched, "surplus": surplus, "shortage": shortage}, "lines": lines}
 
+    @atomic_write
     def save_annual_line(self, inventory_line_id: int, counted_quantity: float, notes: str, actor_id: int) -> None:
         counted_quantity = exact_stock_input(counted_quantity, nonnegative=True)
         if self.is_demo:
             ln = next((x for x in self.store.annual_lines if x["inventory_line_id"] == inventory_line_id), None)  # type: ignore
             if not ln:
                 raise KeyError("سطر الجرد غير موجود.")
+            session = next((s for s in self.store.annual_sessions if s["inventory_id"] == ln["inventory_id"]), None)
+            if not session or session["status"] in ("APPROVED", "CLOSED", "CANCELLED"):
+                raise ValueError("لا يمكن تعديل جرد مغلق أو ملغى.")
             ln["counted_quantity"] = float(counted_quantity)
             ln["notes"] = notes.strip()
             return
@@ -1428,7 +1434,7 @@ class OperationsService:
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute("EXEC dbo.usp_AnnualInventory_SaveLine @InventoryLineId=?, @CountedQuantity=?, @Notes=?, @UserId=?;", (inventory_line_id, counted_quantity, notes or None, actor_id))
-            conn.commit()
+            finish_sql_cursor(cur)
 
     @financial_operation
     def transition_annual_session(self, inventory_id: int, action: str, notes: str, actor_id: int, *, lot_counts=None, lot_evidence=None) -> Dict[str, Any]:
@@ -1607,6 +1613,7 @@ class OperationsService:
                 "balance": bal,
             }
 
+    @atomic_write
     def scan_increment_annual_line(
         self,
         inventory_id: int,
@@ -1634,7 +1641,7 @@ class OperationsService:
             ses = next((x for x in self.store.annual_sessions if x["inventory_id"] == inventory_id), None)  # type: ignore
             if not ses:
                 raise KeyError("جلسة الجرد غير موجودة.")
-            if ses["status"] in ("APPROVED", "CANCELLED"):
+            if ses["status"] in ("APPROVED", "CLOSED", "CANCELLED"):
                 raise ValueError("لا يمكن الجرد أو التعديل على جلسة جرد معتمدة أو ملغاة.")
             ln = next((x for x in self.store.annual_lines if x["inventory_id"] == inventory_id and x["item_id"] == item_id), None)  # type: ignore
             if not ln:
@@ -1669,7 +1676,7 @@ class OperationsService:
             srow = cur.fetchone()
             if not srow:
                 raise KeyError("جلسة الجرد غير موجودة.")
-            if str(srow[0] or "").upper() in ("APPROVED", "CANCELLED"):
+            if str(srow[0] or "").upper() in ("APPROVED", "CLOSED", "CANCELLED"):
                 raise ValueError("لا يمكن الجرد أو التعديل على جلسة جرد معتمدة أو ملغاة.")
 
             if new_set is not None:
@@ -1709,7 +1716,7 @@ class OperationsService:
             urow = cur.fetchone()
             if not urow:
                 raise KeyError(f"الصنف ({item['item_name']}) غير مدرج في جلسة الجرد الحالية.")
-            conn.commit()
+            finish_sql_cursor(cur)
             line_id = int(urow[0])
             sys_q = float(urow[1] or 0.0)
             final_q = float(urow[2] or 0.0)

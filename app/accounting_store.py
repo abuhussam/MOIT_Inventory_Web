@@ -9,7 +9,7 @@ Manages:
 """
 from __future__ import annotations
 from .amounts import positive_amount, legacy_exact_number
-from .posting_transaction import financial_operation
+from .posting_transaction import financial_operation, catalog_write, finish_sql_cursor
 
 import calendar
 import datetime as dt
@@ -232,6 +232,7 @@ class AccountingCoreService:
                     b["stores_count"] = len(b["store_ids"])
             return branches
 
+    @catalog_write
     def save_branch(self, data: Dict[str, Any], actor_id: int, branch_id: Optional[int] = None) -> Dict[str, Any]:
         code = str(data.get("branch_code") or "").strip().upper()
         name = str(data.get("branch_name") or "").strip()
@@ -296,7 +297,7 @@ class AccountingCoreService:
                 new_id = int(cur.fetchone()[0])
                 for sid in set(store_ids):
                     cur.execute("INSERT INTO dbo.BranchStores (BranchId, StoreId) VALUES (?, ?);", (new_id, sid))
-                conn.commit()
+                finish_sql_cursor(cur)
                 self.store.write_audit_log("Branches", new_id, "ADD", f"إضافة فرع: {name} ({code})", actor_id)
                 return {"branch_id": new_id, "branch_code": code, "branch_name": name, "store_ids": list(set(store_ids))}
             if is_main:
@@ -305,11 +306,13 @@ class AccountingCoreService:
                 "UPDATE dbo.Branches SET BranchCode = CASE WHEN ? <> N'' THEN ? ELSE BranchCode END, BranchName=?, Address=?, Phone=?, IsMain=?, IsActive=? WHERE BranchId=?;",
                 (code, code, name, address, phone, 1 if is_main else 0, 1 if is_active else 0, int(branch_id)),
             )
+            if cur.rowcount == 0:
+                raise KeyError("الفرع غير موجود.")
             if "store_ids" in data:
                 cur.execute("DELETE FROM dbo.BranchStores WHERE BranchId = ?;", (int(branch_id),))
                 for sid in set(store_ids):
                     cur.execute("INSERT INTO dbo.BranchStores (BranchId, StoreId) VALUES (?, ?);", (int(branch_id), sid))
-            conn.commit()
+            finish_sql_cursor(cur)
             self.store.write_audit_log("Branches", int(branch_id), "EDIT", f"تعديل فرع: {name}", actor_id)
             return {"branch_id": int(branch_id), "branch_name": name, "store_ids": list(set(store_ids))}
 
@@ -1138,6 +1141,7 @@ class AccountingCoreService:
         out.sort(key=lambda x: x["account_code"])
         return out
 
+    @catalog_write
     def create_account(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
         code = str(data.get("account_code") or "").strip()
         name = str(data.get("account_name") or "").strip()
@@ -1207,10 +1211,11 @@ class AccountingCoreService:
                 (code, name, parent_id, root_type, nature, 1 if is_posting else 0, currency_id, 1 if req_cc else 0, int(monetary)),
             )
             new_id = int(cur.fetchone()[0])
-            conn.commit()
+            finish_sql_cursor(cur)
             self.store.write_audit_log("ChartOfAccounts", new_id, "ADD", f"إضافة حساب: {code} - {name}", actor_id)
             return {"account_id": new_id, "account_code": code, "account_name": name}
 
+    @catalog_write
     def update_account(self, account_id: int, data: Dict[str, Any], actor_id: int) -> None:
         all_accts = self.list_accounts(include_inactive=True)
         existing = next((a for a in all_accts if int(a["account_id"]) == int(account_id)), None)
@@ -1259,9 +1264,10 @@ class AccountingCoreService:
                 "UPDATE dbo.ChartOfAccounts SET AccountName=?, ParentAccountId=?, IsPosting=?, RequireCostCenter=?, IsActive=?, IsMonetary=? WHERE AccountId=?;",
                 (name, parent_id, 1 if is_posting else 0, 1 if req_cc else 0, 1 if is_active else 0, int(monetary), int(account_id)),
             )
-            conn.commit()
+            finish_sql_cursor(cur)
             self.store.write_audit_log("ChartOfAccounts", int(account_id), "EDIT", f"تعديل حساب: {existing['account_code']} - {name}", actor_id)
 
+    @catalog_write
     def delete_account(self, account_id: int, actor_id: int) -> None:
         all_accts = self.list_accounts(include_inactive=True)
         existing = next((a for a in all_accts if int(a["account_id"]) == int(account_id)), None)
@@ -1282,7 +1288,7 @@ class AccountingCoreService:
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute("DELETE FROM dbo.ChartOfAccounts WHERE AccountId = ?;", (int(account_id),))
-            conn.commit()
+            finish_sql_cursor(cur)
             self.store.write_audit_log("ChartOfAccounts", int(account_id), "DELETE", f"حذف حساب: {existing['account_code']}", actor_id)
 
     # ==========================================================
@@ -1324,6 +1330,7 @@ class AccountingCoreService:
             })
         return out
 
+    @catalog_write
     def save_cost_center(self, data: Dict[str, Any], actor_id: int, cost_center_id: Optional[int] = None) -> Dict[str, Any]:
         code = str(data.get("center_code") or "").strip().upper()
         name = str(data.get("center_name") or "").strip()
@@ -1375,17 +1382,20 @@ class AccountingCoreService:
                     (code, name, parent_id, branch_id, 1 if is_active else 0),
                 )
                 new_id = int(cur.fetchone()[0])
-                conn.commit()
+                finish_sql_cursor(cur)
                 self.store.write_audit_log("CostCenters", new_id, "ADD", f"إضافة مركز تكلفة: {code} - {name}", actor_id)
                 return {"cost_center_id": new_id, "center_code": code, "center_name": name}
             cur.execute(
                 "UPDATE dbo.CostCenters SET CenterCode = CASE WHEN ? <> N'' THEN ? ELSE CenterCode END, CenterName=?, ParentCenterId=?, BranchId=?, IsActive=? WHERE CostCenterId=?;",
                 (code, code, name, parent_id, branch_id, 1 if is_active else 0, int(cost_center_id)),
             )
-            conn.commit()
+            if cur.rowcount == 0:
+                raise KeyError("مركز التكلفة غير موجود.")
+            finish_sql_cursor(cur)
             self.store.write_audit_log("CostCenters", int(cost_center_id), "EDIT", f"تعديل مركز تكلفة: {name}", actor_id)
             return {"cost_center_id": int(cost_center_id), "center_name": name}
 
+    @catalog_write
     def delete_cost_center(self, cost_center_id: int, actor_id: int) -> None:
         all_cc = self.list_cost_centers(include_inactive=True)
         existing = next((c for c in all_cc if int(c["cost_center_id"]) == int(cost_center_id)), None)
@@ -1402,5 +1412,5 @@ class AccountingCoreService:
         with sql_store._connect() as conn:
             cur = conn.cursor()
             cur.execute("DELETE FROM dbo.CostCenters WHERE CostCenterId = ?;", (int(cost_center_id),))
-            conn.commit()
+            finish_sql_cursor(cur)
             self.store.write_audit_log("CostCenters", int(cost_center_id), "DELETE", f"حذف مركز تكلفة: {existing['center_code']}", actor_id)

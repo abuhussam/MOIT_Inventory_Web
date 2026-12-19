@@ -9,7 +9,7 @@ Enforces strict accounting invariants in both SQL Server & Demo Mode:
   - Live Cash Box & Bank Account balances are computed directly from posted JournalLines
 """
 from __future__ import annotations
-from .posting_transaction import financial_operation
+from .posting_transaction import financial_operation, catalog_write, finish_sql_cursor
 from .amounts import quant, product, stock_quantity, decimal_value, positive_amount, legacy_exact_number, legacy_input_number, add_amount, subtract_amount
 
 import datetime as dt
@@ -216,6 +216,7 @@ class TreasuryService:
             r["balance_base"] = bal_map.get(r["account_id"], 0.0)
         return rows
 
+    @catalog_write
     def create_cash_box(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
         code = nvarchar(str(data.get("box_code") or "").upper(), 30)
         name = nvarchar(data.get("box_name") or "", 150)
@@ -225,6 +226,10 @@ class TreasuryService:
         br_id = int(data.get("branch_id") or next((b["branch_id"] for b in branches if b.get("is_main")), branches[0]["branch_id"]))
         curs = self.acct.list_currencies()
         cur_id = int(data.get("currency_id") or next((c["currency_id"] for c in curs if c.get("is_base")), curs[0]["currency_id"]))
+        if not any(b["branch_id"] == br_id and b["is_active"] for b in branches):
+            raise ValueError("الفرع غير موجود أو موقوف.")
+        if not any(c["currency_id"] == cur_id and c["is_active"] for c in curs):
+            raise ValueError("العملة غير موجودة أو موقوفة.")
         acc_id = self._resolve_or_create_treasury_account(data.get("account_id"), "1101", name, actor_id)
 
         if self.is_demo:
@@ -261,10 +266,11 @@ class TreasuryService:
                 (code, name, br_id, acc_id, cur_id),
             )
             new_id = int(cur.fetchone()[0])
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("CashBoxes", new_id, "ADD", f"إضافة صندوق {code} — {name}", actor_id)
         return next(x for x in self.list_cash_boxes(True) if x["cash_box_id"] == new_id)
 
+    @catalog_write
     def update_cash_box(self, cash_box_id: int, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
         name = nvarchar(data.get("box_name") or "", 150)
         if not name:
@@ -290,7 +296,7 @@ class TreasuryService:
             )
             if cur.rowcount == 0:
                 raise KeyError("الصندوق غير موجود.")
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("CashBoxes", int(cash_box_id), "EDIT", f"تعديل صندوق #{cash_box_id}", actor_id)
         return next(x for x in self.list_cash_boxes(True) if x["cash_box_id"] == int(cash_box_id))
 
@@ -335,6 +341,7 @@ class TreasuryService:
             r["balance_base"] = bal_map.get(r["account_id"], 0.0)
         return rows
 
+    @catalog_write
     def create_bank_account(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
         code = nvarchar(str(data.get("bank_code") or "").upper(), 30)
         name = nvarchar(data.get("bank_name") or "", 150)
@@ -346,6 +353,10 @@ class TreasuryService:
         br_id = int(data.get("branch_id") or next((b["branch_id"] for b in branches if b.get("is_main")), branches[0]["branch_id"]))
         curs = self.acct.list_currencies()
         cur_id = int(data.get("currency_id") or next((c["currency_id"] for c in curs if c.get("is_base")), curs[0]["currency_id"]))
+        if not any(b["branch_id"] == br_id and b["is_active"] for b in branches):
+            raise ValueError("الفرع غير موجود أو موقوف.")
+        if not any(c["currency_id"] == cur_id and c["is_active"] for c in curs):
+            raise ValueError("العملة غير موجودة أو موقوفة.")
         acc_id = self._resolve_or_create_treasury_account(data.get("account_id"), "1102", name, actor_id)
 
         if self.is_demo:
@@ -383,10 +394,11 @@ class TreasuryService:
                 (code, name, acc_num, iban, br_id, acc_id, cur_id),
             )
             new_id = int(cur.fetchone()[0])
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("BankAccounts", new_id, "ADD", f"إضافة حساب بنكي {code} — {name}", actor_id)
         return next(x for x in self.list_bank_accounts(True) if x["bank_account_id"] == new_id)
 
+    @catalog_write
     def update_bank_account(self, bank_account_id: int, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
         name = nvarchar(data.get("bank_name") or "", 150)
         if not name:
@@ -414,7 +426,7 @@ class TreasuryService:
             )
             if cur.rowcount == 0:
                 raise KeyError("الحساب البنكي غير موجود.")
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("BankAccounts", int(bank_account_id), "EDIT", f"تعديل حساب بنكي #{bank_account_id}", actor_id)
         return next(x for x in self.list_bank_accounts(True) if x["bank_account_id"] == int(bank_account_id))
 

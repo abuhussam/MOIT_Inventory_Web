@@ -429,7 +429,7 @@ def run(server, evidence=None, *, comparison=False):
         require(upload.status_code==200,'restore attachment fixture')
         attachment_id=upload.json()['attachment']['attachment_id']
         require(c.get(f'/api/ops/attachments/{attachment_id}').content==attachment_bytes,'fixture bytes before backup')
-    def snapshot(source=None):
+    def snapshot(source=None, extra=()):
         # Compare ordered complete rows of the critical tables for this small fixture.
         # Do not include audit rows: backup/restore intentionally append audit events.
         tables=('ItemPrices','PurchaseInvoices','PurchaseInvoiceLines','Transactions','TransactionLines',
@@ -438,7 +438,7 @@ def run(server, evidence=None, *, comparison=False):
         result={}
         with (source or state.store)._connect() as db:
             cur=db.cursor()
-            for table in tables:
+            for table in tables + extra:
                 cur.execute('SELECT * FROM dbo.'+table)
                 rows=[repr(tuple(bytes(v) if isinstance(v,bytearray) else v for v in row)) for row in cur.fetchall()]
                 result[table]={'row_hashes':sorted(hashlib.sha256(r.encode('utf8')).hexdigest() for r in rows),'rows':len(rows),'sha256':hashlib.sha256('\n'.join(sorted(rows)).encode('utf-8')).hexdigest()}
@@ -495,9 +495,41 @@ def run(server, evidence=None, *, comparison=False):
             break
     require(point==len(boundaries),"fault enumeration incomplete")
     print("PASS actor conflict and rollback after each purchase DML",json.dumps(boundaries),flush=True)
+    # Exercise the real service boundary without an enclosing test transaction.
+    # A failure AFTER the audit procedure must undo the linked GL account,
+    # branch assignments, binary content, and audit row together.
+    extra=('Branches','BranchStores','CostCenters','ChartOfAccounts','CashBoxes',
+           'BankAccounts','AuditLog','AnnualInventorySessions','AnnualInventoryLines')
+    related_before=snapshot(extra=extra)
+    real_audit=state.store.write_audit_log
+    recovered={}
+    for entity,operation in (
+        ('Branches',lambda:state.acct_svc.save_branch(dict(branch_name='Rollback branch',branch_code='RB11',store_ids=[sid]),1)),
+        ('CostCenters',lambda:state.acct_svc.save_cost_center(dict(center_name='Rollback center',center_code='RB11'),1)),
+        ('CashBoxes',lambda:state.treasury_svc.create_cash_box(dict(box_name='Rollback cash',box_code='RB11'),1)),
+        ('BankAccounts',lambda:state.treasury_svc.create_bank_account(dict(bank_name='Rollback bank',bank_code='RB11'),1)),
+        ('TransactionAttachments',lambda:state.ops_svc.add_attachment(trans_id,'rollback.txt',b'rollback',1)),
+    ):
+        observed=[]
+        def abort_audit(name,*args,**kwargs):
+            real_audit(name,*args,**kwargs)
+            observed.append(name)
+            if name==entity:
+                raise Injected()
+        with patch.object(state.store,'write_audit_log',side_effect=abort_audit):
+            try:
+                operation()
+            except Injected:
+                pass
+            else:
+                raise AssertionError('audit boundary missed '+entity)
+        require(observed[-1]==entity and snapshot(extra=extra)==related_before,'partial related write '+entity)
+        recovered[entity]=dict(status='PASS',audited=observed,full_row_tables=len(related_before))
+    print('PASS SQL related writes after audit',json.dumps(recovered),flush=True)
     if evidence:
         audit_path=Path(evidence)
         audit_data=json.loads(audit_path.read_text(encoding="utf-8"))
+        audit_data["related_rollback"]=recovered
         audit_data["purchase_rollback"]={"boundaries":boundaries,"full_row_tables":len(before_restore),
             "audit_count":original_counts[-1],"precommit":"PASS","different_actor":"PASS"}
         audit_path.write_text(json.dumps(audit_data,indent=2),encoding="utf-8")

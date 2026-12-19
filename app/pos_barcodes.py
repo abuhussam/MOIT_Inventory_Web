@@ -2,6 +2,7 @@
 import re
 from threading import RLock
 from .db import DemoDataStore
+from .posting_transaction import transaction
 
 
 _lock = RLock()
@@ -70,7 +71,7 @@ def add_unit_barcode(store, item_unit_id, code, actor_id):
     key=normalized(code)
     uid=int(item_unit_id)
     if isinstance(store,DemoDataStore):
-        with _lock:
+        with transaction(store), _lock:
             aliases=_demo_aliases(store)
             unit=next((u for u in store.item_units if u["item_unit_id"]==uid and u.get("is_active",True)),None)
             if not unit or not any(i["item_id"]==unit["item_id"] and i.get("is_active",True) for i in store.items):
@@ -123,7 +124,7 @@ def list_unit_barcodes(store, item_unit_id):
 def delete_unit_barcode(store, item_unit_id, code, actor_id):
     uid,key=int(item_unit_id),normalized(code)
     if isinstance(store,DemoDataStore):
-        with _lock:
+        with transaction(store), _lock:
             aliases=_demo_aliases(store)
             if aliases.get(key)!=uid:
                 raise KeyError("الباركود غير موجود لهذه الوحدة.")

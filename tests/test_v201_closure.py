@@ -288,3 +288,87 @@ class SessionAndPurchaseReads(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'غير مرتبطة'):
             c.buy(dict(c.data, lines=[line, dict(line, unit_id=999999)]))
         self.assertEqual(c.snapshot(), before)
+
+
+class RelatedRecordRollback(unittest.TestCase):
+    def setUp(self):
+        self.case = fixture.IntegratedFinancialAcceptance()
+        self.case.setUp()
+        self.f, self.db = self.case.f, self.case.store
+
+    def snapshot(self):
+        return deepcopy({k: v for k, v in vars(self.db).items() if isinstance(v, (dict, list, set))})
+
+    def assert_unchanged(self, before):
+        after = self.snapshot()
+        self.assertEqual(sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k)), [])
+
+    def test_duplicate_box_and_bank_cannot_leave_orphan_account(self):
+        for create, data in [
+            (self.f.treasury.create_cash_box, dict(box_code='TSTBOX', box_name='صندوق')),
+            (self.f.treasury.create_bank_account, dict(bank_code='TSTBANK', bank_name='بنك')),
+        ]:
+            with self.subTest(create=create.__name__):
+                create(data, 1)
+                before = self.snapshot()
+                with self.assertRaises(ValueError):
+                    create(data, 1)
+                self.assert_unchanged(before)
+
+    def test_related_records_on_late_audit_error(self):
+        tid = self.case.buy()['stock_trans_id']
+        sid = self.case.data['store_id']
+        operations = [
+            lambda: self.f.acct.save_branch(dict(branch_name='اختبار', is_main=True, store_ids=[sid]), 1),
+            lambda: self.f.acct.save_cost_center(dict(center_name='اختبار'), 1),
+            lambda: self.f.treasury.create_cash_box(dict(box_name='صندوق'), 1),
+            lambda: self.f.treasury.create_bank_account(dict(bank_name='بنك'), 1),
+            lambda: self.f.ops.add_attachment(tid, 'a.pdf', b'test', 1),
+            lambda: self.f.ops.create_annual_session(2026, sid, '2026-01-11', '', 1),
+        ]
+        for i, run in enumerate(operations):
+            with self.subTest(case=i):
+                before = self.snapshot()
+                with patch.object(self.db, '_append_audit', side_effect=RuntimeError('audit failed')):
+                    with self.assertRaisesRegex(RuntimeError, 'audit failed'):
+                        run()
+                self.assert_unchanged(before)
+
+    def test_barcode_and_count_in_parent_rollback(self):
+        from app.pos_barcodes import add_unit_barcode, delete_unit_barcode
+        self.case.buy()
+        self.f.ops.create_annual_session(2026, self.case.data['store_id'], '2026-01-11', '', 1)
+        line = self.db.annual_lines[-1]['inventory_line_id']
+        uid = self.db.item_units[0]['item_unit_id']
+        add_unit_barcode(self.db, uid, 'TEST92', 1)
+        before = self.snapshot()
+        with self.assertRaisesRegex(RuntimeError, 'abort'):
+            with transaction(self.db):
+                delete_unit_barcode(self.db, uid, 'TEST92', 1)
+                add_unit_barcode(self.db, uid, 'TEST93', 1)
+                self.f.ops.save_annual_line(line, 27, 'اختبار', 1)
+                raise RuntimeError('abort')
+        self.assert_unchanged(before)
+
+    def test_invalid_treasury_reference_before_creating_account(self):
+        for key in ('branch_id', 'currency_id'):
+            for create, data in [(self.f.treasury.create_bank_account, dict(bank_name='بنك')),
+                                 (self.f.treasury.create_cash_box, dict(box_name='صندوق'))]:
+                before = self.snapshot()
+                with self.assertRaises(ValueError):
+                    create(dict(data, **{key: 999999}), 1)
+                self.assert_unchanged(before)
+
+    def test_closed_count_cannot_be_overwritten(self):
+        self.case.buy()
+        self.f.ops.create_annual_session(2026, self.case.data['store_id'], '2026-01-11', '', 1)
+        line = self.db.annual_lines[-1]
+        item = next(i for i in self.db.items if i['item_id'] == line['item_id'])
+        for status in ('APPROVED', 'CLOSED', 'CANCELLED'):
+            self.db.annual_sessions[-1]['status'] = status
+            before = self.snapshot()
+            with self.assertRaises(ValueError):
+                self.f.ops.save_annual_line(line['inventory_line_id'], 11, '', 1)
+            with self.assertRaises(ValueError):
+                self.f.ops.scan_increment_annual_line(line['inventory_id'], item['item_code'], actor_id=1)
+            self.assert_unchanged(before)
