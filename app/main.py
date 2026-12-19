@@ -252,6 +252,13 @@ def create_app(
         return response
 
     def get_current_session(request: Request) -> SessionContext:
+        return _read_session(request, items_only=False)
+
+    def get_current_session_items(request: Request) -> SessionContext:
+        # Separate dependency, never a client-controlled FastAPI parameter.
+        return _read_session(request, items_only=True)
+
+    def _read_session(request: Request, *, items_only: bool) -> SessionContext:
         token = request.cookies.get(cfg.cookie_name)
         if not token:
             auth_header = request.headers.get("Authorization", "")
@@ -268,12 +275,17 @@ def create_app(
         if int(payload.get("ver", -1)) != expected_ver:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="تم إبطال الجلسة بعد تحديث بيانات الأمان.")
 
-        user = data_store.get_active_user_by_id(user_id)
+        if isinstance(data_store, SqlServerDataStore):
+            user, perms = data_store.read_session_permissions(user_id, items_only=items_only)
+        else:
+            user = data_store.get_active_user_by_id(user_id)
+            perms = None
         if not user:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="الحساب غير نشط أو غير موجود.")
 
         enforce_record_scope(record_grants, user, request)
-        perms = data_store.get_user_permissions(user_id)
+        if perms is None:
+            perms = data_store.get_user_permissions(user_id)
         return SessionContext(
             user_id=user["user_id"],
             username=user["username"],
@@ -493,7 +505,7 @@ def create_app(
     master_svc = MasterDataService(data_store)
     app.state.master_svc = master_svc
     policies_svc = SystemPoliciesService(data_store)
-    app.include_router(build_master_router(master_svc, state, get_current_session))
+    app.include_router(build_master_router(master_svc, state, get_current_session, get_current_session_items))
     ops_svc = OperationsService(data_store, master_svc)
     app.state.ops_svc = ops_svc
     app.include_router(build_ops_router(ops_svc, get_current_session))

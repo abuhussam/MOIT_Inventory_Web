@@ -187,7 +187,7 @@ def run(server, evidence=None, *, comparison=False):
                 sync=Barrier(workers,timeout=30)
                 # A single observation is not a tail measurement. Preserve the
                 # whole mixed sequence, including the first wave, on both builds.
-                waves = {1:20, 5:6, 10:4, 20:3}[workers] if comparison else 1
+                waves = {1:60, 5:16, 10:9, 20:5}[workers] if comparison else 1
                 expected_writes=((workers+1)//2)*waves
                 def workload(i):
                     writer=i%2==0
@@ -236,7 +236,8 @@ def run(server, evidence=None, *, comparison=False):
                 op_metrics={}
                 for label,values in grouped.items():
                     v=sorted(values)
-                    op_metrics[label]={'samples':len(v),'latency_ms':[1000*t for t in v],'p50_ms':round(1000*median(v),3),
+                    op_metrics[label]={'samples':len(v),
+                        'wave_order_ms':[1000*t for t in values],'latency_ms':[1000*t for t in v],'p50_ms':round(1000*median(v),3),
                         'p95_ms':round(1000*v[math.ceil(len(v)*.95)-1],3),'max_ms':round(1000*v[-1],3)}
                 count=sum(len(v) for v in grouped.values())
                 row={'sessions':workers,'writers':(workers+1)//2,'readers':workers//2,'waves':waves,
@@ -249,6 +250,22 @@ def run(server, evidence=None, *, comparison=False):
                     'engine_kind':__import__('os').environ.get('MOIT_SQL_LAB_KIND'),'mixed_workloads':metrics,
                     'post20':{'latency_ms':[v*1000 for v in times], 'p95_ms':times[18]*1000, 'rps':20/wall, 'session_count':20},
                     'database':name},indent=2),encoding='utf-8')
+            if comparison:
+                # Use the same existing token. A removed permission must take
+                # effect on the next request, including on a warmed list route.
+                path='/api/master/items?page=1&page_size=25'
+                require(readers[0].get(path).status_code==200,'items before revoke')
+                with state.store._connect() as conn:
+                    cur=conn.cursor()
+                    cur.execute("UPDATE dbo.UserPermissions SET CanView=0 WHERE UserId=? AND ScreenName=N'Items'", (rid,))
+                    conn.commit()
+                require(readers[0].get(path).status_code==403,'live SQL grant revocation')
+                with state.store._connect() as conn:
+                    cur=conn.cursor()
+                    cur.execute("UPDATE dbo.Users SET IsActive=0 WHERE UserId=?", (rid,))
+                    conn.commit()
+                require(readers[0].get(path).status_code==401,'live SQL user deactivation')
+                print('PASS existing reader token: HTTP 200, 403 after revoke, 401 after deactivate',flush=True)
         finally:
             for rc in readers: rc.close()
     finally:
@@ -259,7 +276,7 @@ def run(server, evidence=None, *, comparison=False):
         # Run last in each isolated comparison DB. Do not perturb the mixed
         # fixture or the regular backup/restore assertions.
         items=[store.create_item(f"مادة اختبار {i}",category,uid,1)["item_id"] for i in range(100)]
-        sizes=list(range(1,11))+list(range(10,0,-1))+[100]*5
+        sizes=(list(range(1,11))+list(range(10,0,-1)))*4+[100]*8
         timings=[]
         with TestClient(app) as c:
             require(c.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'size fixture login')
@@ -273,11 +290,58 @@ def run(server, evidence=None, *, comparison=False):
                 posted=res.json()['invoice']
                 require(len(posted['lines'])==size and posted['net_total_base']==120*size,'size fixture line and amount parity')
                 timings.append(dict(lines=size,ms=duration))
+            # Diagnostics after all timed samples: separate ODBC checkouts from
+            # statement counts. No SQL text, parameters or tokens in the log.
+            from app.db import _AutoCloseConn
+            original_connect,original_cursor=pyodbc.connect,_AutoCloseConn.cursor
+            profiles={}
+            def measured_connect(*args,**kwargs):
+                stats["connect"]+=1
+                start=perf_counter()
+                conn=original_connect(*args,**kwargs)
+                stats["connect_ms"]+=1000*(perf_counter()-start)
+                return conn
+            class MeasuredCursor:
+                def __init__(self,conn):
+                    self.inner=original_cursor(conn)
+                def __getattr__(self,key):
+                    return getattr(self.inner,key)
+                def __iter__(self):
+                    return iter(self.inner)
+                def fetchone(self):
+                    return self._read(self.inner.fetchone)
+                def fetchall(self):
+                    return self._read(self.inner.fetchall)
+                def _read(self,method):
+                    start=perf_counter()
+                    rows=method()
+                    stats["fetch_ms"]+=1000*(perf_counter()-start)
+                    return rows
+                def execute(self,*args,**kwargs):
+                    stats["execute"]+=1
+                    start=perf_counter()
+                    self.inner.execute(*args,**kwargs)
+                    stats["execute_ms"]+=1000*(perf_counter()-start)
+                    return self
+            with patch.object(pyodbc,'connect',measured_connect), patch.object(_AutoCloseConn,'cursor',lambda conn:MeasuredCursor(conn)):
+                for size in (0,1,5,10,100):
+                    stats=dict(connect=0,execute=0,connect_ms=0.,execute_ms=0.,fetch_ms=0.)
+                    if size:
+                        body=dict(purchase,request_id=str(uuid4()),lines=[
+                            dict(item_id=key,unit_id=uid,quantity=1,unit_price_foreign=120) for key in items[:size]])
+                        res=c.post('/api/purchasing/invoices',json=body)
+                    else:
+                        res=c.get('/api/master/items?page=1&page_size=25')
+                    require(res.status_code==200 and stats['execute']>0,'ODBC profile '+str(size)+' '+res.text[:180])
+                    if size:
+                        require(res.json()['invoice']['net_total_base']==120*size,'profile totals')
+                    profiles['posting'+str(size) if size else 'items']=stats
         with state.store._connect() as conn:
             require(not conn.cursor().execute('SELECT JournalId FROM dbo.JournalLines GROUP BY JournalId HAVING SUM(DebitBase)<>SUM(CreditBase)').fetchall(),'size journal balance')
         if evidence:
             saved=json.loads(Path(evidence).read_text(encoding='utf-8'))
             saved["invoice_sizes"]=timings
+            saved["odbc_diagnostics"]=profiles
             Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
         return
 

@@ -467,8 +467,10 @@ class PurchasingService:
         return out
 
     # ---------------- PURCHASE INVOICES ----------------
-    def _resolve_conversion_factor(self, item_id: int, unit_id: int) -> float:
-        for unit in self.master.list_item_units(item_id):
+    def _resolve_conversion_factor(self, item_id: int, unit_id: int, units=None) -> float:
+        if units is None:
+            units = self.master.list_item_units(item_id)
+        for unit in units:
             if unit["unit_id"] == unit_id and unit.get("is_active", True):
                 factor = float(quant(unit["conversion_factor"], 6))
                 if factor > 0:
@@ -565,6 +567,11 @@ class PurchasingService:
 
         prepared_lines: List[Dict[str, Any]] = []
         subtotal_f = 0.0
+        # Request-local only, inside the posting transaction. Preserve line
+        # order, legacy base units, per-line rounding and sequential WAC.
+        units_by_item = self.master.list_item_units_bulk(
+            [int(line.get("item_id") or 0) for line in raw_lines]
+        ) if len(raw_lines) > 1 else {}
         for idx, ln in enumerate(raw_lines, start=1):
             iid = int(ln.get("item_id") or 0)
             uid = int(ln.get("unit_id") or 0)
@@ -572,7 +579,7 @@ class PurchasingService:
             price_f = invoice_unit_price(ln.get("unit_price_foreign"))
             if iid <= 0 or uid <= 0:
                 raise ValueError(f"السطر {idx}: يجب تحديد الصنف والوحدة.")
-            cf = self._resolve_conversion_factor(iid, uid)
+            cf = self._resolve_conversion_factor(iid, uid, units_by_item.get(iid))
             base_qty = stock_quantity(decimal_value(qty) * decimal_value(cf))
             line_tot_f = product(qty, price_f)
             subtotal_f = add_amount(subtotal_f, line_tot_f)

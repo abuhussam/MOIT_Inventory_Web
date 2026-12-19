@@ -229,28 +229,52 @@ class SqlServerDataStore(DataStore):
             self.invalidate_user_cache(user_id)
             return affected > 0
 
+    @staticmethod
+    def _permissions(rows):
+        perms = {}
+        for row in rows:
+            name = str(row[0])
+            perms[name] = {
+                "screen_name": name, "can_view": bool(row[1]),
+                "can_add": bool(row[2]), "can_edit": bool(row[3]),
+                "can_delete": bool(row[4]), "can_print": bool(row[5]),
+            }
+        return perms
+
+    def read_session_permissions(self, user_id: int, *, items_only: bool = False):
+        """One live read per authenticated request. Never reuse a prior grant."""
+        # Keep the filter in ON: active accounts without grants must still
+        # authenticate and fail authorization. Recheck names in has_permission.
+        screen = " AND P.ScreenName COLLATE Latin1_General_100_CI_AS = N'Items'" if items_only else ""
+        sql = f"""
+            SELECT U.UserId,U.Username,U.FullName,P.ScreenName,
+                   P.CanView,P.CanAdd,P.CanEdit,P.CanDelete,P.CanPrint
+            FROM dbo.Users U LEFT JOIN dbo.UserPermissions P ON U.UserId=P.UserId{screen}
+            WHERE U.UserId=? AND U.IsActive=1;
+        """
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute(sql, (int(user_id),))
+            rows = cur.fetchall()
+            finish_sql_cursor(cur)
+        if not rows:
+            return None, {}
+        uid, username, name = rows[0][:3]
+        user = {"user_id": int(uid), "username": str(username), "full_name": str(name)}
+        return user, self._permissions(row[3:] for row in rows if row[3] is not None)
+
     def get_user_permissions(self, user_id: int) -> Dict[str, Dict[str, bool]]:
         sql = """
         SELECT ScreenName, CanView, CanAdd, CanEdit, CanDelete, CanPrint
         FROM dbo.UserPermissions
         WHERE UserId = ?;
         """
-        perms: Dict[str, Dict[str, bool]] = {}
         with self._connect() as conn:
             cur = conn.cursor()
             cur.execute(sql, (int(user_id),))
-            for row in cur.fetchall():
-                sname = str(row[0])
-                perms[sname] = {
-                    "screen_name": sname,
-                    "can_view": bool(row[1]),
-                    "can_add": bool(row[2]),
-                    "can_edit": bool(row[3]),
-                    "can_delete": bool(row[4]),
-                    "can_print": bool(row[5]),
-                }
+            rows = cur.fetchall()
             finish_sql_cursor(cur)
-        return dict(perms)
+        return self._permissions(rows)
 
     def write_audit_log(
         self,

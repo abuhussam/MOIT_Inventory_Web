@@ -216,3 +216,75 @@ class LiveSessionSnapshot(unittest.TestCase):
             b.rotate_signing_secret()
             self.assertEqual(a.read_verified_session(fresh), (None, None))
             self.assertEqual(a.read_verified_session("bad"), (None, None))
+
+
+class SessionAndPurchaseReads(unittest.TestCase):
+    def test_live_session_no_hash_no_grant_and_inactive(self):
+        from app.db import SqlServerDataStore
+        from app.permissions import has_permission
+        from unittest.mock import MagicMock
+        store = object.__new__(SqlServerDataStore)
+        connection = MagicMock()
+        cursor = connection.__enter__.return_value.cursor.return_value
+        store._connect = MagicMock(return_value=connection)
+        user = (7, 'reader', 'قارئ')
+        cursor.fetchall.side_effect = [
+            [user + ('ITEMS', 1, 0, 0, 0, 0), user + ('Stores', 0, 1, 0, 0, 0)],
+            [user + ('Items', 0, 0, 0, 0, 0)],
+            [user + (None,) * 6], [],
+        ]
+        identity, grants = store.read_session_permissions(7)
+        self.assertEqual(identity, dict(user_id=7, username='reader', full_name='قارئ'))
+        self.assertTrue(has_permission(grants, 'Items'))
+        self.assertFalse(has_permission(grants, 'Items', 'add'))
+        self.assertTrue(has_permission(grants, 'Stores', 'add'))
+        self.assertNotIn("N'Items'", cursor.execute.call_args.args[0])
+        _, fresh = store.read_session_permissions(7, items_only=True)
+        self.assertFalse(has_permission(fresh, 'Items'))
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("N'Items'", sql)
+        self.assertIn("U.IsActive=1", sql)
+        self.assertNotIn('Password', sql)
+        self.assertEqual(params, (7,))
+        self.assertEqual(store.read_session_permissions(7, items_only=True), (identity, {}))
+        self.assertEqual(store.read_session_permissions(7), (None, {}))
+        for call in (store._connect, cursor.execute, cursor.close):
+            self.assertEqual(call.call_count, 4)
+
+    def test_session_deferred_error_cannot_grant(self):
+        from app.db import SqlServerDataStore
+        from unittest.mock import MagicMock
+        store = object.__new__(SqlServerDataStore)
+        store._connect = MagicMock()
+        cursor = store._connect.return_value.__enter__.return_value.cursor.return_value
+        cursor.fetchall.return_value = [(1, 'u', 'u', 'Items', True, False, False, False, False)]
+        cursor.nextset.side_effect = RuntimeError('late SQL error')
+        with self.assertRaisesRegex(RuntimeError, 'late SQL error'):
+            store.read_session_permissions(1, items_only=True)
+        cursor.close.assert_called_once()
+
+    def test_bulk_purchase_preserves_repeats_cost_and_order(self):
+        c = fixture.IntegratedFinancialAcceptance()
+        c.setUp()
+        line = c.data['lines'][0]
+        lines = [dict(line, quantity=i, unit_price_foreign=100+i) for i in range(1, 11)]
+        master = c.f.purchasing.master
+        before = c.f.purchasing.get_item_cost(line['item_id'])
+        with patch.object(master, 'list_item_units_bulk', wraps=master.list_item_units_bulk) as bulk, \
+             patch.object(master, 'list_item_units', side_effect=AssertionError('per-line read')):
+            invoice = c.buy(dict(c.data, lines=lines))
+            bulk.assert_called_once()
+        self.assertEqual([x['quantity'] for x in invoice['lines']], list(range(1, 11)))
+        self.assertEqual(invoice['net_total_base'], 5885)
+        after = c.f.purchasing.get_item_cost(line['item_id'])
+        self.assertEqual(after['carrying_value_base'] - before['carrying_value_base'], 5885)
+        self.assertEqual(after['total_qty_on_hand'] - before['total_qty_on_hand'], 55)
+
+    def test_bulk_purchase_rejects_unlinked_last_unit_without_writes(self):
+        c = fixture.IntegratedFinancialAcceptance()
+        c.setUp()
+        line = c.data['lines'][0]
+        before = c.snapshot()
+        with self.assertRaisesRegex(ValueError, 'غير مرتبطة'):
+            c.buy(dict(c.data, lines=[line, dict(line, unit_id=999999)]))
+        self.assertEqual(c.snapshot(), before)

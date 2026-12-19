@@ -104,6 +104,7 @@ def build_master_router(
     master_svc: MasterDataService,
     security_state: SecurityStateStore,
     get_current_session: Callable,
+    get_current_session_items: Optional[Callable] = None,
 ) -> APIRouter:
     router = APIRouter(route_class=DecimalJSONRoute, prefix="/api/master", tags=["MasterData"])
 
@@ -226,7 +227,7 @@ def build_master_router(
         include_inactive: bool = True,
         page: Optional[int] = Query(default=None, ge=1),
         page_size: int = Query(default=25, ge=1, le=500),
-        session=Depends(get_current_session),
+        session=Depends(get_current_session_items or get_current_session),
     ):
         enforce_permission(session.permissions, "Items", "view")
         if page is not None:
