@@ -60,8 +60,71 @@ class BusinessCycle:
         self.expected = defaultdict(lambda: ZERO)
         self.roots = {}
 
+    def business_digest(self):
+        import hashlib
+        # Synthetic small cycle only. Compare multisets, including binary columns,
+        # while permitting normal gaps in SQL identity values after rollback.
+        result = {}
+        with self.store._connect() as conn:
+            cur = conn.cursor()
+            tables = [r[0] for r in cur.execute(
+                "SELECT QUOTENAME(name) FROM sys.tables WHERE schema_id=SCHEMA_ID('dbo') AND is_ms_shipped=0 ORDER BY name"
+            ).fetchall()]
+            cur.execute(";".join("SELECT * FROM dbo."+t for t in tables))
+            for i, name in enumerate(tables):
+                if i and not cur.nextset():
+                    raise AssertionError("incomplete precommit snapshot")
+                rows = sorted(repr(tuple(bytes(x) if isinstance(x,bytearray) else x for x in row))
+                              for row in cur.fetchall())
+                result[name] = hashlib.sha256(repr(rows).encode()).hexdigest()
+            cur.close()
+        return result
+
+    def precommit_probe(self, method, url, kwargs):
+        import hashlib
+        from unittest.mock import patch
+        from app.db import _AutoCloseConn
+        from app.posting_transaction import active
+        before = self.business_digest()
+        commit = _AutoCloseConn.commit
+        aborted = []
+        def stop(conn):
+            unit = active(self.store)
+            if getattr(unit, "connection", None) is conn:
+                aborted.append(True)
+                raise RuntimeError("lab failure before outer commit")
+            return commit(conn)
+        with patch.object(_AutoCloseConn, "commit", stop):
+            try:
+                response = self.client.request(method,url,**kwargs)
+            except Exception:
+                if not aborted:
+                    raise
+                response = None
+        if not aborted:
+            return response  # already executed, e.g. replay without a write
+        after = self.business_digest()
+        changed = sorted(k for k in before.keys()|after.keys() if before.get(k)!=after.get(k))
+        def seal(data):
+            return hashlib.sha256(repr(sorted(data.items())).encode()).hexdigest()
+        http = response.status_code if response is not None else "exception"
+        self.ev.data.setdefault("sql_precommit",[]).append(dict(
+            method=method, url=url, http=http, tables=len(before),
+            before=seal(before), after=seal(after), changed=changed))
+        if changed or (response is not None and response.is_success):
+            raise AssertionError(f"SQL partial commit {method} {url} {changed} {http}")
+        return None
+
     def call(self, method, url, status=200, client=None, **kwargs):
-        r = (client or self.client).request(method, url, **kwargs)
+        import threading
+        r = None
+        if (self.sql and self.ev.path.name.endswith("-2.json") and method in ("POST","PUT")
+                and status == 200 and client is None and threading.current_thread() is threading.main_thread()
+                and url.startswith(("/api/purchasing/","/api/sales/","/api/returns/","/api/gl/",
+                                    "/api/treasury/","/api/assets","/api/closing/","/api/ops/annual-inventory"))):
+            r = self.precommit_probe(method, url, kwargs)
+        if r is None:
+            r = (client or self.client).request(method, url, **kwargs)
         if r.status_code != status: print(method,url,r.status_code,r.text[:1000],flush=True)
         self.ev.equal(f'{method} {url} HTTP', r.status_code, status)
         if r.status_code != 200:

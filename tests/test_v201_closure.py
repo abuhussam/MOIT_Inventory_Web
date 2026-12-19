@@ -372,3 +372,78 @@ class RelatedRecordRollback(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.f.ops.scan_increment_annual_line(line['inventory_id'], item['item_code'], actor_id=1)
             self.assert_unchanged(before)
+
+
+class AccountingWriteIntegrity(unittest.TestCase):
+    def setUp(self):
+        from app.db import DemoDataStore
+        from app.accounting_store import AccountingCoreService
+        self.store = DemoDataStore()
+        self.service = AccountingCoreService(self.store)
+
+    def snapshot(self):
+        return deepcopy({k:v for k,v in vars(self.store).items() if isinstance(v, (list,dict))})
+
+    def test_audit_abort_rolls_back_calendar_currency_rates_and_window(self):
+        svc = self.service
+        unit = next(c for c in self.store.currencies if not c["is_base"])
+        for name, op in [
+            ('year', lambda: svc.create_fiscal_year("Z2088", "سنة", "2088-01-01", "2088-12-31", 1)),
+            ('currency', lambda: svc.save_currency(dict(currency_code="T99",currency_name="عملة"),1)),
+            ('rate', lambda: svc.add_exchange_rate(unit["currency_id"], "2026-03-03", 2, "", 1, force_override=True)),
+            ('window', lambda: svc.save_posting_window(14, 5, 1)),
+        ]:
+            with self.subTest(case=name):
+                before = self.snapshot()
+                with patch.object(self.store, '_append_audit', side_effect=RuntimeError("audit")):
+                    with self.assertRaisesRegex(RuntimeError, "audit"):
+                        op()
+                after = self.snapshot()
+                self.assertEqual([k for k in before.keys() | after.keys() if before.get(k)!=after.get(k)], [])
+
+    def test_bad_periods_and_missing_dates_rejected_atomically(self):
+        for start,end in [("2088-04-01","2088-05-01"),("","2088-12-31"),("2088-01-01","")]:
+            with self.subTest(start=start, end=end):
+                before = self.snapshot()
+                with self.assertRaises(ValueError):
+                    self.service.create_fiscal_year("Y", "سنة", start, end, 1)
+                self.assertEqual(before, self.snapshot())
+
+    def test_non_calendar_year_leap_day_and_contiguity(self):
+        from datetime import date, timedelta
+        fy = self.service.create_fiscal_year("FY88", "سنة", "2087-07-01", "2088-06-30", 1)
+        self.assertEqual(len(fy["periods"]),12)
+        self.assertEqual(fy["periods"][7]["end_date"], "2088-02-29")
+        day=date.fromisoformat(fy["start_date"])
+        for p in fy['periods']:
+            self.assertEqual(day.isoformat(),p["start_date"])
+            day=date.fromisoformat(p["end_date"])+timedelta(days=1)
+        self.assertEqual(day.isoformat(),"2088-07-01")
+
+    def test_sql_utf16_capacity_and_reference_integrity(self):
+        svc = self.service
+        for k,op in [
+            ('branch',lambda:svc.save_branch(dict(branch_name='ع'*149+'😀'),1)),
+            ('currency',lambda:svc.save_currency(dict(currency_name='ع'*99+'😀',currency_code='X11'),1)),
+            ('account',lambda:svc.create_account(dict(account_name='ع'*199+'😀',root_type='ASSET'),1)),
+            ('center',lambda:svc.save_cost_center(dict(center_name='ع'*149+'😀'),1)),
+            ('currency_ref',lambda:svc.create_account(dict(account_name='أصل',root_type='ASSET',currency_id=999999),1)),
+            ('center_ref',lambda:svc.save_cost_center(dict(center_name='أ',parent_center_id=999999),1)),
+            ('branch_ref',lambda:svc.save_cost_center(dict(center_name='ب',branch_id=999999),1)),
+        ]:
+            with self.subTest(case=k):
+                before=self.snapshot()
+                with self.assertRaises(ValueError):
+                    op()
+                self.assertEqual(before,self.snapshot())
+
+    def test_duplicate_center_on_edit_and_create(self):
+        one=self.service.save_cost_center(dict(center_name='أ',center_code='C81'),1)
+        two=self.service.save_cost_center(dict(center_name='ب',center_code='C82'),1)
+        self.assertNotEqual(one['cost_center_id'],two['cost_center_id'])
+        for key in (None,two['cost_center_id']):
+            with self.subTest(key=key):
+                before=self.snapshot()
+                with self.assertRaises(ValueError):
+                    self.service.save_cost_center(dict(center_name='ج',center_code='c81'),1,key)
+                self.assertEqual(before,self.snapshot())

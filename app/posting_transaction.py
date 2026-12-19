@@ -71,7 +71,7 @@ def atomic_write(method):
 CATALOG_FIELDS = frozenset((
     "items", "stores", "categories", "units", "vehicles", "lookups", "users", "permissions",
     "branches", "branch_stores", "cost_centers", "chart_of_accounts", "cash_boxes",
-    "bank_accounts", "transaction_attachments",
+    "bank_accounts", "transaction_attachments", "exchange_rates", "posting_window",
 ))
 
 

@@ -16,7 +16,7 @@ import mimetypes
 from typing import Any, Dict, List, Optional, Tuple
 
 from .db import DataStore, DemoDataStore, SqlServerDataStore
-from .validators import validate_finite_number, validate_iso_date
+from .validators import nvarchar, validate_finite_number, validate_iso_date
 from .unit_utils import format_unit_breakdown
 from .master_store import MasterDataService
 
@@ -1154,7 +1154,9 @@ class OperationsService:
         if len(file_bytes) > 25 * 1024 * 1024:
             raise ValueError("حجم الملف يتجاوز الحد الأقصى المسموح به (25 ميجابايت).")
         file_name = file_name.replace("\\", "/").rsplit("/", 1)[-1].strip() or "attachment.bin"
+        file_name = nvarchar(file_name, 260)
         ext = ("." + file_name.rsplit(".", 1)[-1].lower()) if "." in file_name else ".bin"
+        ext = nvarchar(ext, 20)
         if self.is_demo:
             tx = next((t for t in self.store.transactions if t["trans_id"] == trans_id), None)  # type: ignore
             if not tx:
@@ -1419,6 +1421,7 @@ class OperationsService:
 
     @atomic_write
     def save_annual_line(self, inventory_line_id: int, counted_quantity: float, notes: str, actor_id: int) -> None:
+        notes = nvarchar(notes, 500)
         counted_quantity = exact_stock_input(counted_quantity, nonnegative=True)
         if self.is_demo:
             ln = next((x for x in self.store.annual_lines if x["inventory_line_id"] == inventory_line_id), None)  # type: ignore

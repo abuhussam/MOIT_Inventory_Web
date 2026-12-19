@@ -234,12 +234,12 @@ class AccountingCoreService:
 
     @catalog_write
     def save_branch(self, data: Dict[str, Any], actor_id: int, branch_id: Optional[int] = None) -> Dict[str, Any]:
-        code = str(data.get("branch_code") or "").strip().upper()
-        name = str(data.get("branch_name") or "").strip()
+        code = nvarchar(str(data.get("branch_code") or "").strip().upper(), 30)
+        name = nvarchar(str(data.get("branch_name") or "").strip(), 150)
         if not name:
             raise ValueError("اسم الفرع إلزامي.")
-        address = str(data.get("address") or "").strip()
-        phone = str(data.get("phone") or "").strip()
+        address = nvarchar(str(data.get("address") or "").strip(), 250)
+        phone = nvarchar(str(data.get("phone") or "").strip(), 50)
         is_main = bool(data.get("is_main", False))
         is_active = bool(data.get("is_active", True))
         store_ids = [int(x) for x in (data.get("store_ids") or [])]
@@ -461,10 +461,11 @@ class AccountingCoreService:
                 for r in cur.fetchall()
             ]
 
+    @catalog_write
     def save_currency(self, data: Dict[str, Any], actor_id: int, currency_id: Optional[int] = None) -> Dict[str, Any]:
-        code = str(data.get("currency_code") or "").strip().upper()
-        name = str(data.get("currency_name") or "").strip()
-        symbol = str(data.get("symbol") or "").strip()
+        code = nvarchar(str(data.get("currency_code") or "").strip().upper(), 12)
+        name = nvarchar(str(data.get("currency_name") or "").strip(), 100)
+        symbol = nvarchar(str(data.get("symbol") or "").strip(), 16)
         dec = int(data.get("decimal_places", 2))
         is_active = bool(data.get("is_active", True))
         if not code or len(code) > 12:
@@ -526,7 +527,7 @@ class AccountingCoreService:
                     (code, name, symbol, dec, 1 if is_active else 0, bounds["min_rate"], bounds["max_rate"], bounds["max_deviation_pct"]),
                 )
                 new_id = int(cur.fetchone()[0])
-                conn.commit()
+                finish_sql_cursor(cur)
                 self.store.write_audit_log("Currencies", new_id, "ADD", f"إضافة عملة: {name} ({code})", actor_id)
                 return {"currency_id": new_id, "currency_code": code, "currency_name": name, **bounds}
             cur.execute("SELECT IsBase FROM dbo.Currencies WHERE CurrencyId = ?;", (int(currency_id),))
@@ -544,7 +545,7 @@ class AccountingCoreService:
                 """,
                 (code, name, symbol, dec, 1 if is_active else 0, bounds["min_rate"], bounds["max_rate"], bounds["max_deviation_pct"], int(currency_id)),
             )
-            conn.commit()
+            finish_sql_cursor(cur)
             self.store.write_audit_log("Currencies", int(currency_id), "EDIT", f"تعديل عملة: {name} ({code})", actor_id)
             return {"currency_id": int(currency_id), "currency_code": code, "currency_name": name, **bounds}
 
@@ -640,6 +641,7 @@ class AccountingCoreService:
                 for r in cur.fetchall()
             ]
 
+    @catalog_write
     def add_exchange_rate(
         self,
         currency_id: int,
@@ -654,7 +656,7 @@ class AccountingCoreService:
         force_override: bool = False,
     ) -> Dict[str, Any]:
         """Append-only intraday exchange rate entry with Min/Max/Deviation safety guard."""
-        rdate = validate_iso_date(rate_date, "تاريخ سعر الصرف")
+        rdate = validate_iso_date(rate_date, "تاريخ سعر الصرف", required=True)
         rate_val = positive_amount(exchange_rate, 6)
         buy_val = (
             positive_amount(buy_rate, 6)
@@ -751,7 +753,7 @@ class AccountingCoreService:
                 (int(currency_id), rdate, eff_ts, rate_val, buy_val, sell_val, src_clean, clean_notes, actor_id),
             )
             new_id = int(cur.fetchone()[0])
-            conn.commit()
+            finish_sql_cursor(cur)
             self.store.write_audit_log(
                 "ExchangeRates",
                 new_id,
@@ -907,11 +909,12 @@ class AccountingCoreService:
                     })
             return years
 
+    @catalog_write
     def create_fiscal_year(self, year_code: str, year_name: str, start_date: str, end_date: str, actor_id: int) -> Dict[str, Any]:
-        ycode = str(year_code or "").strip().upper()
-        yname = str(year_name or "").strip()
-        sdate = validate_iso_date(start_date, "تاريخ البداية")
-        edate = validate_iso_date(end_date, "تاريخ النهاية")
+        ycode = nvarchar(str(year_code or "").strip().upper(), 20)
+        yname = nvarchar(year_name, 100)
+        sdate = validate_iso_date(start_date, "تاريخ البداية", required=True)
+        edate = validate_iso_date(end_date, "تاريخ النهاية", required=True)
         if not ycode or not yname:
             raise ValueError("كود واسم السنة المالية إلزاميان.")
         if edate < sdate:
@@ -935,6 +938,8 @@ class AccountingCoreService:
             p_end = dt.date(cur_y, cur_m, last_day)
             if pno == 12 or p_end > ed:
                 p_end = ed
+            if p_end < p_start:
+                raise ValueError("المدى المحدد لا يغطي الفترات المالية الاثنتي عشرة.")
             periods_spec.append({
                 "period_no": pno,
                 "period_name": f"{MONTH_NAMES_AR[cur_m - 1]} {cur_y}",
@@ -973,7 +978,7 @@ class AccountingCoreService:
                     "INSERT INTO dbo.FiscalPeriods (FiscalYearId, PeriodNo, PeriodName, StartDate, EndDate, IsClosed) VALUES (?, ?, ?, ?, ?, 0);",
                     (new_id, ps["period_no"], ps["period_name"], ps["start_date"], ps["end_date"]),
                 )
-            conn.commit()
+            finish_sql_cursor(cur)
             self.store.write_audit_log("FiscalYears", new_id, "ADD", f"إنشاء سنة مالية: {yname} ({ycode}) مع 12 فترة", actor_id)
             return next(y for y in self.list_fiscal_years() if y["fiscal_year_id"] == new_id)
 
@@ -1051,6 +1056,7 @@ class AccountingCoreService:
                 "allowed_future_days": int(row[1]) if row[1] is not None else None,
             }
 
+    @catalog_write
     def save_posting_window(
         self,
         allowed_backdate_days: Optional[int],
@@ -1085,7 +1091,7 @@ class AccountingCoreService:
                 """,
                 (bd, fd, actor_id, bd, fd, actor_id),
             )
-            conn.commit()
+            finish_sql_cursor(cur)
         self.store.write_audit_log("PostingWindowSettings", 1, "EDIT", f"تحديث نافذة الترحيل: للخلف={bd} / للأمام={fd}", actor_id)
         return {"allowed_backdate_days": bd, "allowed_future_days": fd}
 
@@ -1144,7 +1150,7 @@ class AccountingCoreService:
     @catalog_write
     def create_account(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
         code = str(data.get("account_code") or "").strip()
-        name = str(data.get("account_name") or "").strip()
+        name = nvarchar(str(data.get("account_name") or "").strip(), 200)
         parent_id = data.get("parent_account_id")
         parent_id = int(parent_id) if parent_id not in (None, "", 0) else None
         is_posting = bool(data.get("is_posting", True))
@@ -1157,7 +1163,9 @@ class AccountingCoreService:
 
         all_accts = self.list_accounts(include_inactive=True)
         parent = next((a for a in all_accts if int(a["account_id"]) == parent_id), None) if parent_id else None
-        if parent_id and not parent:
+        if currency_id and not any(int(c["currency_id"]) == currency_id and c["is_active"] for c in self.list_currencies()):
+            raise ValueError("عملة الحساب غير موجودة أو موقوفة.")
+        if parent_id and (not parent or not parent["is_active"]):
             raise ValueError("الحساب الأب غير موجود.")
 
         root_type = str(data.get("root_type") or (parent["root_type"] if parent else "")).strip().upper()
@@ -1174,6 +1182,7 @@ class AccountingCoreService:
             else:
                 code = str(len(all_accts) + 1)
 
+        code = nvarchar(code, 40)
         monetary = data.get("is_monetary")
         if monetary is None:
             monetary = root_type in ("ASSET","LIABILITY") and not code.startswith(("1105","12","13"))
@@ -1222,11 +1231,14 @@ class AccountingCoreService:
         if not existing:
             raise KeyError("الحساب غير موجود.")
 
-        name = str(data.get("account_name") or existing["account_name"]).strip()
+        name = nvarchar(str(data.get("account_name") or existing["account_name"]).strip(), 200)
         if not name:
             raise ValueError("اسم الحساب إلزامي.")
         parent_id = data.get("parent_account_id", existing["parent_account_id"])
         parent_id = int(parent_id) if parent_id not in (None, "", 0) else None
+        if parent_id and parent_id != existing["parent_account_id"] and not any(
+                int(a["account_id"]) == parent_id and a["is_active"] for a in all_accts):
+            raise ValueError("الحساب الأب غير موجود أو موقوف.")
         if self._would_cycle(all_accts, "account_id", "parent_account_id", int(account_id), parent_id):
             raise ValueError("لا يمكن ربط الحساب بنفسه أو بأحد أبنائه (دورة شجرية ممنوعة).")
 
@@ -1332,8 +1344,8 @@ class AccountingCoreService:
 
     @catalog_write
     def save_cost_center(self, data: Dict[str, Any], actor_id: int, cost_center_id: Optional[int] = None) -> Dict[str, Any]:
-        code = str(data.get("center_code") or "").strip().upper()
-        name = str(data.get("center_name") or "").strip()
+        code = nvarchar(str(data.get("center_code") or "").strip().upper(), 40)
+        name = nvarchar(str(data.get("center_name") or "").strip(), 150)
         if not name:
             raise ValueError("اسم مركز التكلفة إلزامي.")
         parent_id = data.get("parent_center_id")
@@ -1343,6 +1355,16 @@ class AccountingCoreService:
         is_active = bool(data.get("is_active", True))
 
         all_cc = self.list_cost_centers(include_inactive=True)
+        current = next((c for c in all_cc if c["cost_center_id"] == cost_center_id), {})
+        if code and any(c["center_code"].casefold() == code.casefold()
+                        and c["cost_center_id"] != cost_center_id for c in all_cc):
+            raise ValueError("كود مركز التكلفة مستخدم مسبقاً.")
+        if parent_id and parent_id != current.get("parent_center_id") and not any(
+                c["cost_center_id"] == parent_id and c["is_active"] for c in all_cc):
+            raise ValueError("المركز الأب غير موجود أو موقوف.")
+        if branch_id and branch_id != current.get("branch_id") and not any(
+                b["branch_id"] == branch_id and b["is_active"] for b in self.list_branches()):
+            raise ValueError("الفرع غير موجود أو موقوف.")
         if cost_center_id is not None and self._would_cycle(all_cc, "cost_center_id", "parent_center_id", int(cost_center_id), parent_id):
             raise ValueError("لا يمكن ربط مركز التكلفة بنفسه أو بأحد فروعه (دورة شجرية ممنوعة).")
 

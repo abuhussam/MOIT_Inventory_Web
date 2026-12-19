@@ -32,11 +32,22 @@ def run(server):
     def connection(cfg, database):
         return closing(pyodbc.connect(replace(cfg.sql, database=database).build_connection_string(), autocommit=True))
 
+    def module_hashes(cfg):
+        with connection(cfg, cfg.sql.database) as db:
+            rows = db.cursor().execute("""
+                SELECT SCHEMA_NAME(o.schema_id), o.name, o.type, m.definition,
+                       m.uses_ansi_nulls, m.uses_quoted_identifier
+                FROM sys.objects o JOIN sys.sql_modules m ON o.object_id=m.object_id
+                WHERE o.is_ms_shipped=0 ORDER BY 1,2,3""").fetchall()
+        require(rows and all(r[3] for r in rows), "missing SQL definitions")
+        return {tuple(r[:3]):hashlib.sha256(repr(tuple(r[3:])).encode()).hexdigest() for r in rows}
+
     fresh = config("Fresh")
     with connection(fresh, "master") as db:
         verify_engine(db)
     result = ensure_database_initialized(fresh, install=True)
     require(result["status"] == "initialized_fresh", "fresh install")
+    reference_modules = module_hashes(fresh)
     verified = ensure_database_initialized(fresh)
     require(verified["verified_migrations"] == sorted(MIGRATIONS) and not verified["legacy_unverified"], "fresh migration digest status")
     with connection(fresh, fresh.sql.database) as db:
@@ -88,6 +99,7 @@ def run(server):
         row = db.cursor().execute("SELECT state_desc, user_access_desc FROM sys.databases WHERE name=?", (fresh.sql.database,)).fetchone()
         require(tuple(row) == ("ONLINE", "MULTI_USER"), "restored database online and multi-user")
     ensure_database_initialized(fresh)
+    require(module_hashes(fresh) == reference_modules, "restored module drift")
     marker(11, "restored bytes after bootstrap")
     print("PASS backup / restore / marker / MULTI_USER", flush=True)
 
@@ -97,6 +109,7 @@ def run(server):
     target="ERP_AUDIT_"+uuid4().hex[:12]
     audit_cfg=replace(fresh,sql=replace(fresh.sql,database=target))
     ensure_database_initialized(audit_cfg,install=True)
+    require(module_hashes(audit_cfg) == reference_modules, "independent install drift")
     with connection(audit_cfg,"master") as db:
         db.cursor().execute(f"ALTER DATABASE [{target}] SET READ_ONLY WITH ROLLBACK IMMEDIATE")
     identity=audit_clone(server,target,config=audit_cfg.sql,identity_only=True)
@@ -109,6 +122,7 @@ def run(server):
         require(evidence["id"]==jid and evidence["state"]=="DONE","real read-only queue completed")
         require(evidence["result"]["status"]=="CHECKS_PASSED","real read-only clone checks")
         require(AuditJobs(queue,binding=target).get(jid)==evidence,"durable completed evidence")
+    require(module_hashes(audit_cfg) == reference_modules, "independent install drift")
     with connection(audit_cfg,"master") as db:
         db.cursor().execute(f"DROP DATABASE [{target}]")
     print("PASS persistent queue restart and exact SQL read-only clone audit",flush=True)
@@ -150,7 +164,11 @@ def run(server):
     require(upgraded["verified_migrations"] == sorted(MIGRATIONS[9:]), "only executed migrations receive digests")
     with connection(old, old.sql.database) as db:
         db.cursor().execute("UPDATE dbo.PostingWindowSettings SET AllowedBackdateDays=19 WHERE SettingId=1")
+    require(module_hashes(old) == reference_modules, "upgraded module drift")
     second = ensure_database_initialized(old, auto_migrate=True)
+    require(module_hashes(old) == reference_modules, "repeat upgrade drift")
+    print("PASS SQL module definitions fresh/restore/second install/upgrade/repeat",
+          len(reference_modules),hashlib.sha256(repr(sorted(reference_modules.items())).encode()).hexdigest(),flush=True)
     require(second["applied_migrations"] == [], "unexpected duplicate migration")
     require(ensure_database_initialized(old)["legacy_unverified"] == sorted(MIGRATIONS[:9]), "read-only check preserves unverified history")
     with connection(old, old.sql.database) as db:

@@ -499,11 +499,17 @@ def run(server, evidence=None, *, comparison=False):
     # A failure AFTER the audit procedure must undo the linked GL account,
     # branch assignments, binary content, and audit row together.
     extra=('Branches','BranchStores','CostCenters','ChartOfAccounts','CashBoxes',
-           'BankAccounts','AuditLog','AnnualInventorySessions','AnnualInventoryLines')
+           'BankAccounts','AuditLog','AnnualInventorySessions','AnnualInventoryLines',
+           'Currencies','ExchangeRates','FiscalYears','FiscalPeriods','PostingWindowSettings')
+    foreign=next(c for c in state.acct_svc.list_currencies() if c["currency_code"]=="USD")
     related_before=snapshot(extra=extra)
     real_audit=state.store.write_audit_log
     recovered={}
     for entity,operation in (
+        ('Currencies',lambda:state.acct_svc.save_currency(dict(currency_code='XRB',currency_name='Rollback'),1)),
+        ('ExchangeRates',lambda:state.acct_svc.add_exchange_rate(foreign['currency_id'],'2097-01-01',1500,'Rollback',1,force_override=True)),
+        ('FiscalYears',lambda:state.acct_svc.create_fiscal_year('RB2097','Rollback','2097-01-01','2097-12-31',1)),
+        ('PostingWindowSettings',lambda:state.acct_svc.save_posting_window(17,3,1)),
         ('Branches',lambda:state.acct_svc.save_branch(dict(branch_name='Rollback branch',branch_code='RB11',store_ids=[sid]),1)),
         ('CostCenters',lambda:state.acct_svc.save_cost_center(dict(center_name='Rollback center',center_code='RB11'),1)),
         ('CashBoxes',lambda:state.treasury_svc.create_cash_box(dict(box_name='Rollback cash',box_code='RB11'),1)),
@@ -623,6 +629,24 @@ def run(server, evidence=None, *, comparison=False):
         imported=cur.execute("SELECT TotalDebitBase,TotalCreditBase FROM dbo.JournalHeaders WHERE SourceModule=N'IMPORT' AND Status=N'POSTED'").fetchall()
         require(len(imported)==2 and all(tuple(r)==(Decimal('15.0001'),)*2 for r in imported),"exact imported amounts and count")
         print("PASS restored SQL: 2nd journal fault, full rollback, 5 identical concurrent imports, exactly 2 balanced journals",flush=True)
+        keys=cur.execute("""
+            SELECT QUOTENAME(SCHEMA_NAME(t.schema_id))+'.'+QUOTENAME(t.name),
+                   i.name, i.filter_definition, QUOTENAME(c.name)
+            FROM sys.tables t JOIN sys.indexes i ON i.object_id=t.object_id
+            JOIN sys.index_columns k ON k.object_id=i.object_id AND k.index_id=i.index_id
+            JOIN sys.columns c ON c.object_id=k.object_id AND c.column_id=k.column_id
+            WHERE t.is_ms_shipped=0 AND i.is_unique=1 AND k.key_ordinal>0
+            ORDER BY 1,2,k.key_ordinal""").fetchall()
+        groups={}
+        for tbl,idx,predicate,col in keys:
+            groups.setdefault((tbl,idx,predicate),[]).append(col)
+        require(groups,"unique key inventory empty")
+        # Metadata comes only from the generated fixture. Retain filtered uniqueness.
+        for (tbl,idx,predicate),cols in groups.items():
+            where=" WHERE "+predicate if predicate else ""
+            query="SELECT TOP (1) 1 FROM "+tbl+where+" GROUP BY "+",".join(cols)+" HAVING COUNT_BIG(*)>1"
+            require(cur.execute(query).fetchone() is None,"duplicate "+tbl+" "+idx)
+        print("PASS duplicate group scan",len(groups),"unique keys",flush=True)
         catalog={}
         for key,sql in {
               "columns":"SELECT SCHEMA_NAME(t.schema_id),t.name,c.name,TYPE_NAME(c.user_type_id),c.max_length,c.precision,c.scale,c.is_nullable,c.is_identity,c.is_computed,d.definition FROM sys.tables t JOIN sys.columns c ON t.object_id=c.object_id LEFT JOIN sys.default_constraints d ON d.object_id=c.default_object_id WHERE t.is_ms_shipped=0 ORDER BY t.name,c.column_id",
