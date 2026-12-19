@@ -1103,6 +1103,21 @@ def run(server, evidence=None, *, comparison=False):
             send('/api/'+kind+'/invoices',data)
         def itemline(p,price):
             return dict(item_id=p,unit_id=uid,quantity=1,unit_price_foreign=price)
+        # The lookup-only catalog deliberately lacks ItemUnits. Confirm the
+        # service rejects the missing link before supplying proper test data.
+        before_missing = counts()
+        bad = dense.post('/api/purchasing/invoices',json=dict(request_id=str(uuid4()),
+            store_id=group,invoice_date=today,payment_type="CREDIT",supplier_id=supplier,
+            lines=[itemline(products[0],10)]))
+        require(bad.status_code==400 and 'رابط نشط' in bad.text and counts()==before_missing,
+                'missing sale unit link must reject before posting')
+        with state.store._connect() as db:
+            cur=db.cursor()
+            cur.execute("""INSERT INTO dbo.ItemUnits(ItemId,UnitId,ConversionFactor,IsDefault,IsActive)
+                SELECT TOP (206) ItemId,UnitId,1,1,1 FROM dbo.Items
+                WHERE ItemCode LIKE ? ORDER BY ItemId""",(prefix+'%',))
+            require(cur.rowcount==206,'explicit portfolio unit links')
+            db.commit()
         for n in range(0,len(products),50):
             doc('purchasing',[dict(itemline(i,10),quantity=5) for i in products[n:n+50]])
         active_products=products[:103]
@@ -1111,7 +1126,7 @@ def run(server, evidence=None, *, comparison=False):
             doc('sales',[itemline(i,10+expected_profit[i]) for i in active_products[n:n+50]])
         orders={'profit':sorted(active_products,key=lambda p:(-expected_profit[p],p)),
                 'fast':sorted(active_products),'idle':sorted(products[103:])}
-        dense_evidence={}
+        dense_evidence={'missing_link_rejected_without_writes':True,'linked_items':206}
         for mode,ids in orders.items():
             for limit in (1,50,100):
                 res=dense.get('/api/kpi/inventory-insight/portfolio',params=dict(store_id=group,date_from=today,date_to=today,mode=mode,limit=limit))

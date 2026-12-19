@@ -650,6 +650,9 @@ class SalesService:
         subtotal_f = 0.0
         total_cogs_b = 0.0
         issued = {}
+        units_by_item = self.purchasing.master.list_item_units_bulk(
+            [int(line.get("item_id") or 0) for line in raw_lines]
+        ) if len(raw_lines) > 1 else {}
         for idx, ln in enumerate(raw_lines, start=1):
             iid = int(ln.get("item_id") or 0)
             uid = int(ln.get("unit_id") or 0)
@@ -657,7 +660,7 @@ class SalesService:
             price_f = invoice_unit_price(ln.get("unit_price_foreign"))
             if iid <= 0 or uid <= 0:
                 raise ValueError(f"السطر {idx}: يجب تحديد الصنف والوحدة.")
-            cf = self.purchasing._resolve_conversion_factor(iid, uid)
+            cf = self.purchasing._resolve_conversion_factor(iid, uid, units_by_item.get(iid), posting=True)
             base_qty = stock_quantity(decimal_value(qty) * decimal_value(cf))
             line_tot_f = product(qty, price_f)
             subtotal_f = add_amount(subtotal_f, line_tot_f)

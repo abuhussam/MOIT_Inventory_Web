@@ -270,14 +270,14 @@
           </div>
         </form>`;
 
+      const scaled = (n, p) => { const [a,b=''] = String(n).split('.'); return BigInt(a + b.padEnd(p,'0')); };
+      const baseAmount = (amount, rate) => (scaled(amount,4) * scaled(rate,6) + 500000n) / 1000000n;
       const { bd } = openModal('إنشاء قيد يومية جديد (قيد مزدوج)', body, async (form, close) => {
         const fd = new FormData(form);
         const rows = Array.from(form.querySelectorAll('#glLinesTbody tr'));
         const lines = [];
         let totDrBase = 0n;
         let totCrBase = 0n;
-        const scaled = (n, p) => { const [a,b=''] = String(n).split('.'); return BigInt(a + b.padEnd(p,'0')); };
-        const baseAmount = (amount, rate) => (scaled(amount,4) * scaled(rate,6) + 500000n) / 1000000n;
         for (let idx = 0; idx < rows.length; idx += 1) {
           const tr = rows[idx];
           const accSel = tr.querySelector('.gl-ln-acc');
@@ -335,34 +335,55 @@
             lines,
           }),
         });
-        toast(`تم حفظ القيد ${resp.journal ? resp.journal.journal_no : ''} بنجاح.`, 'success');
+        if (resp.pending_approval) {
+          toast(`حُفظ القيد ${resp.journal.journal_no} كمسودة وأُرسل للاعتماد.`, 'info');
+        } else {
+          toast(`تم حفظ القيد ${resp.journal ? resp.journal.journal_no : ''} بنجاح.`, 'success');
+        }
         close();
         load();
       }, 980);
 
       const tbody = bd.querySelector('#glLinesTbody');
       const recalc = () => {
-        let dr = 0;
-        let cr = 0;
+        let dr = 0n, cr = 0n, valid = true;
+        const read = (input, scale) => {
+          if (input.validity.badInput) return null;
+          return input.value === '' ? (scale === 4 ? 0 : 1)
+            : window.ErpInputPro.parseFinancialDecimal(input.value, scale, scale === 4 ? 0 : 0.000001);
+        };
         tbody.querySelectorAll('tr').forEach((tr) => {
-          const rate = Number(tr.querySelector('.gl-ln-rate').value || 1);
-          dr += Number(tr.querySelector('.gl-ln-dr').value || 0) * rate;
-          cr += Number(tr.querySelector('.gl-ln-cr').value || 0) * rate;
+          const rate = read(tr.querySelector('.gl-ln-rate'), 6);
+          const debit = read(tr.querySelector('.gl-ln-dr'), 4);
+          const credit = read(tr.querySelector('.gl-ln-cr'), 4);
+          if (rate === null || debit === null || credit === null) { valid = false; return; }
+          const cid = Number(tr.querySelector('.gl-ln-cur').value || baseCur.currency_id);
+          const effective = cid === baseCur.currency_id ? 1 : rate;
+          dr += baseAmount(debit, effective);
+          cr += baseAmount(credit, effective);
         });
-        const diff = Math.abs(dr - cr);
-        bd.querySelector('#glTotDr').textContent = fmtNum(dr);
-        bd.querySelector('#glTotCr').textContent = fmtNum(cr);
-        bd.querySelector('#glTotDiff').textContent = fmtNum(diff);
+        const diff = dr >= cr ? dr - cr : cr - dr;
+        const display = (amount) => {
+          if (!valid) return '—';
+          const digits = amount.toString().padStart(5, '0');
+          return BigInt(digits.slice(0, -4)).toLocaleString('en-US') + '.' + digits.slice(-4);
+        };
+        bd.querySelector('#glTotDr').textContent = display(dr);
+        bd.querySelector('#glTotCr').textContent = display(cr);
+        bd.querySelector('#glTotDiff').textContent = display(diff);
         const pill = bd.querySelector('#glBalPill');
-        if (dr > 0 && diff <= 0.0001) {
+        if (!valid) {
+          pill.className = 'pill pill-out';
+          pill.textContent = 'تحقق من المبالغ وسعر الصرف';
+        } else if (dr > 0n && diff === 0n) {
           pill.className = 'pill pill-ok';
           pill.textContent = 'متوازن ✓';
-        } else if (dr === 0 && cr === 0) {
+        } else if (dr === 0n && cr === 0n) {
           pill.className = 'pill pill-phase';
           pill.textContent = 'بانتظار الإدخال';
         } else {
           pill.className = 'pill pill-out';
-          pill.textContent = `غير متوازن (فرق ${fmtNum(diff)})`;
+          pill.textContent = `غير متوازن (فرق ${display(diff)})`;
         }
       };
 
@@ -373,8 +394,8 @@
           <td><select class="select gl-ln-cc" style="min-width:125px;">${ccOpts}</select></td>
           <td><select class="select gl-ln-cur" style="min-width:80px;">${curOpts}</select></td>
           <td><input type="number" step="0.000001" min="0.000001" class="input mono gl-ln-rate" value="1" style="width:82px;"></td>
-          <td><input type="number" step="0.01" min="0" class="input mono gl-ln-dr" value="0" style="width:95px;"></td>
-          <td><input type="number" step="0.01" min="0" class="input mono gl-ln-cr" value="0" style="width:95px;"></td>
+          <td><input type="number" step="0.0001" min="0" class="input mono gl-ln-dr" value="0" style="width:95px;"></td>
+          <td><input type="number" step="0.0001" min="0" class="input mono gl-ln-cr" value="0" style="width:95px;"></td>
           <td><input type="text" class="input gl-ln-notes" placeholder="بيان السطر..." style="min-width:120px;"></td>
           <td><button type="button" class="btn btn-sm btn-danger gl-rm-ln" title="حذف السطر">✕</button></td>`;
         const accSel = tr.querySelector('.gl-ln-acc');
@@ -574,7 +595,9 @@
                   description: String(fd.get('description') || '').trim() || null,
                 }),
               });
-              toast(`تم توليد وترحيل القيد ${resp.journal ? resp.journal.journal_no : ''} بنجاح.`, 'success');
+              toast(resp.journal?.status === 'POSTED'
+                ? `تم توليد وترحيل القيد ${resp.journal.journal_no} بنجاح.`
+                : `حُفظ القيد ${resp.journal?.journal_no || ''} كمسودة.`, 'success');
               if (window.ErpFxPro) window.ErpFxPro.stampSeal('تم توليد القيد المتكرر ✓');
               close();
               activeSubTab = 'journals';

@@ -371,7 +371,13 @@
         const fxMsg = Math.abs(fxDiff) > 0.0001
           ? ` — فرق صرف محقق: ${fxDiff > 0 ? '+' : ''}${fxDiff.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
           : '';
-        toast(`تم حفظ وترحيل السند ${resp.voucher ? resp.voucher.voucher_no : ''} بقيد محاسبي متوازن${fxMsg}.`, 'success');
+        if (resp.pending_approval || resp.voucher?.status === 'PENDING_APPROVAL') {
+          toast(`أُرسل السند ${resp.voucher?.voucher_no || ''} للاعتماد. راجع حالته في قائمة السندات.`, 'info');
+        } else if (resp.voucher?.status === 'POSTED' && resp.voucher.journal_id) {
+          toast(`تم حفظ وترحيل السند ${resp.voucher.voucher_no} بقيد محاسبي متوازن${fxMsg}.`, 'success');
+        } else {
+          toast('راجع حالة السند في القائمة قبل إعادة الإرسال.', 'warning');
+        }
         close();
         load();
       }, 820);

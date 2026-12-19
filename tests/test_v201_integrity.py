@@ -198,6 +198,16 @@ class AdditionalBoundaries(unittest.TestCase):
         for name in imports:
             self.assertTrue(hasattr(db,name),name)
 
+class StockUnitIntegrity(unittest.TestCase):
+    def test_missing_link_cannot_post_as_base_unit(self):
+        from app.purchasing_store import PurchasingService
+        service = SimpleNamespace(is_demo=False)
+        for links in ([], [dict(unit_id=2,conversion_factor=1,is_active=False)]):
+            with self.assertRaisesRegex(ValueError, "رابط نشط"):
+                PurchasingService._resolve_conversion_factor(service, 1, 2, links, posting=True)
+        self.assertEqual(PurchasingService._resolve_conversion_factor(service, 1, 2,
+            [dict(unit_id=2,conversion_factor=12,is_active=True)], posting=True),12)
+
 class ApprovalIntegrity(unittest.TestCase):
     def setUp(self):
         from app.approvals_store import ApprovalsAndGuideService
@@ -233,6 +243,10 @@ class ApprovalIntegrity(unittest.TestCase):
         self.assertEqual(self.service.get_request(rid)['decision_note'],note)
 
     def test_sql_int_and_unicode_bounds(self):
+        from app.routes_kpi import ActivateLotBody
+        self.assertEqual(ActivateLotBody(item_code="X", store_id=1, count_id=2147483648).count_id, 2147483648)
+        with self.assertRaises(ValueError):
+            ActivateLotBody(item_code="X", store_id=1, count_id=2**63)
         from app.routes_master import ItemPayload, UnitPayload
         from pydantic import ValidationError
         for v in [True,2147483648,-2147483649,"2147483648"]:

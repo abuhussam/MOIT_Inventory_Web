@@ -655,6 +655,8 @@ class OperationsService:
         if self.is_demo:
             items_by_id = {int(i["item_id"]): i for i in self.store.items}  # type: ignore
             units_ids = {int(u["unit_id"]) for u in self.store.units if u.get("is_active", True)}  # type: ignore
+            links = {(int(x["item_id"]),int(x["unit_id"])): x.get("is_active",True)
+                     for x in self.store.item_units}
             for ln in lines:
                 iid = int(ln["item_id"])
                 uid = int(ln["unit_id"])
@@ -663,6 +665,8 @@ class OperationsService:
                     raise ValueError(f"الصنف رقم {iid} غير موجود في دليل الأصناف.")
                 if not it.get("is_active", True):
                     raise ValueError(f"الصنف ({it['item_name']}) موقوف ولا يمكن استخدامه في حركات جديدة.")
+                if not links.get((iid,uid),it.get("unit_id")==uid):
+                    raise ValueError("الوحدة غير مرتبطة بالصنف برابط نشط.")
                 if uid not in units_ids:
                     raise ValueError(f"وحدة القياس رقم {uid} غير موجودة.")
             return
@@ -673,13 +677,18 @@ class OperationsService:
             # Retain original line-order validation and error semantics.
             item_ids = sorted({int(ln["item_id"]) for ln in lines})
             unit_ids = sorted({int(ln["unit_id"]) for ln in lines})
-            items, units = {}, set()
+            items, units, links = {}, set(), set()
             try:
                 for start in range(0, len(item_ids), 500):
                     ids = item_ids[start:start + 500]
                     marks = ",".join("?" for _ in ids)
-                    cur.execute(f"SELECT ItemId, ItemName, IsActive FROM dbo.Items WHERE ItemId IN ({marks});", tuple(ids))
-                    items.update({int(row[0]): (row[1], bool(row[2])) for row in cur.fetchall()})
+                    cur.execute(f"""SELECT I.ItemId, I.ItemName, I.IsActive, U.UnitId
+                        FROM dbo.Items I LEFT JOIN dbo.ItemUnits U ON U.ItemId=I.ItemId AND U.IsActive=1
+                        WHERE I.ItemId IN ({marks});""", tuple(ids))
+                    for row in cur.fetchall():
+                        items[int(row[0])] = (row[1], bool(row[2]))
+                        if row[3] is not None:
+                            links.add((int(row[0]),int(row[3])))
                 for start in range(0, len(unit_ids), 500):
                     ids = unit_ids[start:start + 500]
                     marks = ",".join("?" for _ in ids)
@@ -697,6 +706,8 @@ class OperationsService:
                     raise ValueError(f"الصنف ({irow[0]}) موقوف ولا يمكن استخدامه في حركات جديدة.")
                 if uid not in units:
                     raise ValueError(f"وحدة القياس رقم {uid} غير موجودة.")
+                if (iid, uid) not in links:
+                    raise ValueError("الوحدة غير مرتبطة بالصنف برابط نشط.")
 
     @financial_operation
     def save_transaction(self, payload: Dict[str, Any], actor_id: int, conn: Any = None) -> Dict[str, Any]:

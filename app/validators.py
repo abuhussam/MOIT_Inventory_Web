@@ -99,3 +99,10 @@ def nvarchar(value, limit):
     if len(text.encode("utf-16-le")) > limit * 2:
         raise ValueError(f"النص أطول من سعة الحقل ({limit} وحدة). يرجى اختصاره.")
     return text
+
+
+def document_caption(prefix: str, description: str) -> str:
+    """Prefer the full source description over a generated header on overflow."""
+    text = nvarchar(description, 400)
+    label = prefix + text
+    return label if len(label.encode("utf-16-le")) <= 800 else text

@@ -467,7 +467,7 @@ class PurchasingService:
         return out
 
     # ---------------- PURCHASE INVOICES ----------------
-    def _resolve_conversion_factor(self, item_id: int, unit_id: int, units=None) -> float:
+    def _resolve_conversion_factor(self, item_id: int, unit_id: int, units=None, *, posting=False) -> float:
         if units is None:
             units = self.master.list_item_units(item_id)
         for unit in units:
@@ -475,6 +475,10 @@ class PurchasingService:
                 factor = float(quant(unit["conversion_factor"], 6))
                 if factor > 0:
                     return factor
+        # SQL inventory writes require an explicit active ItemUnits row.
+        # Never reinterpret a disabled link as a factor of one.
+        if any(u["unit_id"] == unit_id for u in units) or (posting and not self.is_demo):
+            raise ValueError("الوحدة غير مرتبطة بالصنف برابط نشط. راجع وحدات الصنف قبل الترحيل.")
         # Legacy catalogs can store the base unit solely in Items.UnitId.
         if self.is_demo:
             base = next((i["unit_id"] for i in self.store.items if i["item_id"] == item_id), None)
@@ -579,7 +583,7 @@ class PurchasingService:
             price_f = invoice_unit_price(ln.get("unit_price_foreign"))
             if iid <= 0 or uid <= 0:
                 raise ValueError(f"السطر {idx}: يجب تحديد الصنف والوحدة.")
-            cf = self._resolve_conversion_factor(iid, uid, units_by_item.get(iid))
+            cf = self._resolve_conversion_factor(iid, uid, units_by_item.get(iid), posting=True)
             base_qty = stock_quantity(decimal_value(qty) * decimal_value(cf))
             line_tot_f = product(qty, price_f)
             subtotal_f = add_amount(subtotal_f, line_tot_f)

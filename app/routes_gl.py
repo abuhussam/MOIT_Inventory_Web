@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
+from .validators import document_caption
 from .gl_store import GeneralLedgerService
 from .posting_transaction import financial_operation, PostingConflict
 from pydantic import Field
@@ -78,7 +79,7 @@ class ManualJournalPosting:
             req = self.approvals.submit_request(
                 module_code="GENERAL_LEDGER", entity_type="GL_JOURNAL",
                 entity_id=int(journal["journal_id"]), document_no=str(journal.get("journal_no") or ""),
-                amount_base=amount, summary_ar=f"قيد يومية يدوي بانتظار الاعتماد: {body.description}",
+                amount_base=amount, summary_ar=document_caption("قيد يومية يدوي بانتظار الاعتماد: ", body.description),
                 maker_user_id=actor_id,
             )
             result.update(pending_approval=True, approval_request=req)

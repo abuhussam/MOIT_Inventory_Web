@@ -78,7 +78,8 @@ class FinancialInput(BaseModel):
         if value is not None and field.endswith(("_id", "_ids")):
             kind = _numeric_kind(cls, field)
             values = value if kind == "ids" else (value,) if kind is int else ()
-            if any(not -2147483648 <= n <= 2147483647 for n in values):
+            bound = 2**63 if field in {"count_id", "lot_id", "snapshot_id"} else 2**31
+            if any(not -bound <= n < bound for n in values):
                 raise ValueError("المعرّف خارج سعة الحقل.")
         return value
 

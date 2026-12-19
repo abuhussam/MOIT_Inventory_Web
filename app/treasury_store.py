@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 from .accounting_store import AccountingCoreService
 from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .gl_store import GeneralLedgerService
-from .validators import nvarchar, validate_date_range, validate_finite_number, validate_iso_date
+from .validators import document_caption, nvarchar, validate_date_range, validate_finite_number, validate_iso_date
 
 VOUCHER_TYPE_AR = {"RECEIPT": "سند قبض", "PAYMENT": "سند صرف"}
 METHOD_AR = {"CASH": "نقدي (صندوق)", "BANK": "تحويل بنكي", "CHEQUE": "شيك مؤجل"}
@@ -864,6 +864,14 @@ class TreasuryService:
                     "line_notes": f"خسائر فروق عملة محققة عند التسوية (IAS 21.28) — {desc}",
                 })
 
+        # The voucher and journal headers preserve the complete source text.
+        # A derived journal line has only 300 units, so refer to its header
+        # rather than truncating the description or creating an unpostable draft.
+        for line in lines:
+            note = line["line_notes"]
+            if len(note.encode("utf-16-le")) > 600 and desc and note.endswith(desc):
+                line["line_notes"] = note[:-len(desc)] + "راجع البيان الكامل في رأس القيد"
+        journal_description = document_caption(f"{VOUCHER_TYPE_AR[vtype]} ({METHOD_AR[method]}): ", desc)
         prefix = "RV" if vtype == "RECEIPT" else "PV"
         now_iso = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -933,7 +941,7 @@ class TreasuryService:
                 entity_id=new_id,
                 document_no=vno,
                 amount_base=amt_b,
-                summary_ar=f"{VOUCHER_TYPE_AR[vtype]} ({METHOD_AR[method]}) بانتظار الاعتماد: {desc}",
+                summary_ar=document_caption(f"{VOUCHER_TYPE_AR[vtype]} ({METHOD_AR[method]}) بانتظار الاعتماد: ", desc),
                 maker_user_id=actor_id,
                 payload={"version": 1, "voucher_data": clean_payload, "evaluated_amount_base": amt_b, "evaluated_rate": round(rate, 6)},
             )
@@ -943,7 +951,7 @@ class TreasuryService:
         if self.is_demo:
             jv = self.gl.create_journal(
                 journal_date=vdate,
-                description=f"{VOUCHER_TYPE_AR[vtype]} ({METHOD_AR[method]}): {desc}",
+                description=journal_description,
                 lines=lines,
                 actor_id=actor_id,
                 branch_id=br_id,
@@ -1014,7 +1022,7 @@ class TreasuryService:
             try:
                 jv = self.gl.create_journal(
                     journal_date=vdate,
-                    description=f"{VOUCHER_TYPE_AR[vtype]} ({METHOD_AR[method]}): {desc}",
+                    description=journal_description,
                     lines=lines,
                     actor_id=actor_id,
                     branch_id=br_id,
