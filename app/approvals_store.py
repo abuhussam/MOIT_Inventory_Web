@@ -13,7 +13,8 @@ import json
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
-from .amounts import decimal_value, quant
+from .amounts import decimal_value, quant, legacy_exact_number
+from .validators import nvarchar
 from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .posting_transaction import financial_operation
 
@@ -48,7 +49,7 @@ class ApprovalsAndGuideService:
         if not bool(pvals.get("mod_maker_checker", False)):
             return False
         thresh = quant(decimal_value(pvals.get("maker_checker_threshold", "0.0000")), 4)
-        amt = quant(decimal_value(amount_base or 0), 4)
+        amt = quant(decimal_value(amount_base), 4)
         return amt >= thresh
 
     def list_requests(self, status: Optional[str] = None) -> Dict[str, Any]:
@@ -118,7 +119,12 @@ class ApprovalsAndGuideService:
         maker_user_id: int,
         payload: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        amt = quant(decimal_value(amount_base or 0), 4)
+        amt = quant(decimal_value(amount_base), 4)
+        public_amount = legacy_exact_number(amt)
+        module_code = nvarchar(module_code, 40)
+        entity_type = nvarchar(entity_type, 40)
+        document_no = nvarchar(document_no, 60)
+        summary_ar = nvarchar(summary_ar, 400)
         now_iso = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         payload_json = json.dumps(payload or {}, ensure_ascii=False)
 
@@ -127,10 +133,10 @@ class ApprovalsAndGuideService:
             new_id = max((int(x["request_id"]) for x in s.approval_requests), default=0) + 1  # type: ignore
             req_no = f"APR-{now_iso[:4]}-{new_id:06d}"
             rec = {
-                "request_id": new_id, "request_no": req_no, "module_code": module_code[:40],
-                "entity_type": entity_type[:40], "entity_id": entity_id,
-                "document_no": str(document_no or "")[:60], "amount_base": float(amt),
-                "summary_ar": str(summary_ar or "")[:400], "payload_json": payload_json,
+                "request_id": new_id, "request_no": req_no, "module_code": module_code,
+                "entity_type": entity_type, "entity_id": entity_id,
+                "document_no": document_no, "amount_base": public_amount,
+                "summary_ar": summary_ar, "payload_json": payload_json,
                 "status": "PENDING", "maker_user_id": int(maker_user_id), "maker_at": now_iso,
                 "checker_user_id": None, "checker_at": None, "decision_note": "",
                 "executed_result_json": "{}",
@@ -153,8 +159,8 @@ class ApprovalsAndGuideService:
                 OUTPUT INSERTED.RequestId
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, N'PENDING', ?);
                 """,
-                (req_no, module_code[:40], entity_type[:40], entity_id, str(document_no or "")[:60],
-                 float(amt), str(summary_ar or "")[:400], payload_json, int(maker_user_id)),
+                (req_no, module_code, entity_type, entity_id, document_no,
+                 amt, summary_ar, payload_json, int(maker_user_id)),
             )
             new_id = int(cur.fetchone()[0])
             conn.commit()
@@ -196,6 +202,7 @@ class ApprovalsAndGuideService:
         if int(req["maker_user_id"]) == int(checker_user_id):
             raise PermissionError("لا يجوز لمنشئ الطلب اعتماد طلبه بنفسه (ضابط فصل المهام Maker-Checker).")
 
+        note_clean = nvarchar(decision_note, 400)
         exec_res: Dict[str, Any] = {}
         if req["entity_type"] == "GL_JOURNAL" and req.get("entity_id"):
             exec_res = self._post_draft_journal(int(req["entity_id"]), checker_user_id)
@@ -203,7 +210,18 @@ class ApprovalsAndGuideService:
             if self.treasury is None:
                 raise ValueError("خدمة الخزينة غير مربوطة بمحرك الاعتماد.")
             p_raw = req.get("payload_json") or "{}"
+            if not self.is_demo:
+                # Keep the private posting snapshot out of the queue listing.
+                with self.store._connect() as conn:
+                    cur = conn.cursor()
+                    cur.execute("SELECT PayloadJson FROM dbo.ApprovalRequests WITH (UPDLOCK,HOLDLOCK) WHERE RequestId=? AND Status=N'PENDING'", (request_id,))
+                    snapshot = cur.fetchone()
+                    if not snapshot:
+                        raise ValueError("تغيرت حالة طلب الاعتماد.")
+                    p_raw = snapshot[0]
             p_obj = json.loads(p_raw) if isinstance(p_raw, str) else (p_raw or {})
+            if not p_obj.get("voucher_data"):
+                raise ValueError("بيانات سند الاعتماد غير مكتملة.")
             exec_res = self.treasury.post_pending_voucher(
                 voucher_id=int(req["entity_id"]),
                 checker_user_id=checker_user_id,
@@ -212,7 +230,6 @@ class ApprovalsAndGuideService:
             )
 
         now_iso = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        note_clean = str(decision_note or "").strip()[:400]
         res_json = json.dumps(exec_res, ensure_ascii=False)
 
         if self.is_demo:
@@ -254,7 +271,7 @@ class ApprovalsAndGuideService:
             raise ValueError("لا يمكن رفض طلب تم البت فيه مسبقًا.")
         if int(req["maker_user_id"]) == int(checker_user_id):
             raise PermissionError("لا يجوز لمنشئ الطلب البت في طلبه بنفسه (ضابط فصل المهام Maker-Checker).")
-        note_clean = str(decision_note or "").strip()[:400]
+        note_clean = nvarchar(decision_note, 400)
         if not note_clean:
             raise ValueError("يجب إدخال سبب واضح عند رفض طلب الاعتماد.")
 
@@ -280,6 +297,8 @@ class ApprovalsAndGuideService:
                     """,
                     (int(checker_user_id), note_clean, int(request_id)),
                 )
+                if cur.rowcount == 0:
+                    raise ValueError("سبق البت في طلب الاعتماد.")
                 conn.commit()
 
         if req["entity_type"] == "TREASURY_VOUCHER" and req.get("entity_id") and self.treasury is not None:

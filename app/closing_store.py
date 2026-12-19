@@ -13,6 +13,7 @@ Enforces strict IFRS / GAAP accounting controls in both SQL Server & Demo Mode:
 """
 from __future__ import annotations
 from .amounts import product, quant
+from .validators import nvarchar
 from .posting_transaction import financial_operation
 
 import datetime as dt
@@ -262,7 +263,7 @@ class FiscalClosingService:
             status_val="POSTED",
         )
         jv_id = int(jv["journal_id"])
-        clean_notes = str(notes or "").strip()[:300]
+        clean_notes = nvarchar(notes, 300)
         now_iso = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         # IAS 21.23 Auto-Reversal on Day 1 of next period (mirrors every debit/credit line 100%)
@@ -468,7 +469,7 @@ class FiscalClosingService:
             status_val="POSTED",
         )
         jv_id = int(jv["journal_id"])
-        clean_notes = str(notes or "").strip()[:300]
+        clean_notes = nvarchar(notes, 300)
         now_iso = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         # Lock ALL 12 periods & close Fiscal Year

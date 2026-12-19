@@ -159,6 +159,24 @@ def run(server):
         require(cur.execute("SELECT Marker FROM dbo.PhaseOneLabMarker").fetchone()[0] == 33, "interrupted upgrade changed marker")
         require(cur.execute("SELECT OBJECT_ID(N'dbo.PostingWindowSettings')").fetchone()[0] is None, "interrupted upgrade left DDL")
     print("PASS interrupted migration ledger, DDL and marker rollback",flush=True)
+    def interrupt_treasury(cur, path, *args, **kwargs):
+        count = _execute_file(cur, path, *args, **kwargs)
+        if path.name == "041_TreasuryApprovalState.sql":
+            raise RuntimeError("interrupted SQL041")
+        return count
+    with patch("app.db_bootstrap._execute_file", side_effect=interrupt_treasury):
+        try:
+            ensure_database_initialized(old, auto_migrate=True)
+        except RuntimeError as exc:
+            require(str(exc)=="interrupted SQL041", "unexpected SQL041 failure: "+str(exc))
+        else:
+            raise RuntimeError("SQL041 interruption did not fire")
+    with connection(old, old.sql.database) as db:
+        cur=db.cursor()
+        require(cur.execute("SELECT Marker FROM dbo.PhaseOneLabMarker").fetchone()[0]==33,"SQL041 marker lost")
+        require(cur.execute("SELECT OBJECT_ID(N'dbo.CK_TV_ApprovalState')").fetchone()[0] is None,"SQL041 DDL not rolled back")
+        require({r[0] for r in cur.execute("SELECT ScriptName FROM dbo.SchemaMigrations").fetchall()}==set(MIGRATIONS[:9]),"SQL041 ledger changed")
+    print("PASS interruption after SQL041 preserves pre-upgrade state",flush=True)
     upgraded = ensure_database_initialized(old, auto_migrate=True)
     require(upgraded["legacy_unverified"] == sorted(MIGRATIONS[:9]), "historical digests must remain unverified")
     require(upgraded["verified_migrations"] == sorted(MIGRATIONS[9:]), "only executed migrations receive digests")

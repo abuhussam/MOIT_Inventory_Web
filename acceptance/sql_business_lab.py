@@ -80,39 +80,93 @@ class BusinessCycle:
             cur.close()
         return result
 
-    def precommit_probe(self, method, url, kwargs):
-        import hashlib
+    def precommit_probe(self, method, url, kwargs, client=None):
+        """Isolated SQL only. Reject any residual write at each client DML boundary."""
+        import hashlib, re
         from unittest.mock import patch
         from app.db import _AutoCloseConn
-        from app.posting_transaction import active
+        from app.posting_transaction import active, BorrowedConnection
         before = self.business_digest()
         commit = _AutoCloseConn.commit
-        aborted = []
+        cursor = BorrowedConnection.cursor
+        def seal(data):
+            return hashlib.sha256(repr(sorted(data.items())).encode()).hexdigest()
+        pattern = re.compile(r"\b(INSERT(?:\s+INTO)?|UPDATE|MERGE|DELETE(?:\s+FROM)?|EXEC(?:UTE)?)\s+([.\w\[\]]+)",re.I)
+        class Trace:
+            def __init__(self, real, owner):
+                self.real, self.owner = real, owner
+            def __getattr__(self, key):
+                return getattr(self.real, key)
+            def __iter__(self):
+                return iter(self.real)
+            def __enter__(self):
+                self.real.__enter__()
+                return self
+            def __exit__(self, *args):
+                return self.real.__exit__(*args)
+            def execute(self, sql, *args):
+                self.real.execute(sql, *args)
+                self.trace(sql)
+                return self
+            def executemany(self, sql, *args):
+                result = self.real.executemany(sql, *args)
+                self.trace(sql)
+                return result
+            def trace(self, sql):
+                match = pattern.search(sql)
+                if match:
+                    writes.append(match.group(0))
+                    if len(writes) == point:
+                        injected.append(True)
+                        self.owner.failed = True
+                        self.real.close()
+                        raise RuntimeError("isolated SQL lab: interrupted write")
+
         def stop(conn):
             unit = active(self.store)
             if getattr(unit, "connection", None) is conn:
                 aborted.append(True)
                 raise RuntimeError("lab failure before outer commit")
             return commit(conn)
-        with patch.object(_AutoCloseConn, "commit", stop):
-            try:
-                response = self.client.request(method,url,**kwargs)
-            except Exception:
-                if not aborted:
-                    raise
-                response = None
-        if not aborted:
-            return response  # already executed, e.g. replay without a write
-        after = self.business_digest()
-        changed = sorted(k for k in before.keys()|after.keys() if before.get(k)!=after.get(k))
-        def seal(data):
-            return hashlib.sha256(repr(sorted(data.items())).encode()).hexdigest()
-        http = response.status_code if response is not None else "exception"
-        self.ev.data.setdefault("sql_precommit",[]).append(dict(
-            method=method, url=url, http=http, tables=len(before),
-            before=seal(before), after=seal(after), changed=changed))
-        if changed or (response is not None and response.is_success):
-            raise AssertionError(f"SQL partial commit {method} {url} {changed} {http}")
+        point = 0
+        while True:
+            writes, injected, aborted = [], [], []
+            with patch.object(_AutoCloseConn, "commit", stop), patch.object(
+                    BorrowedConnection,"cursor",lambda unit:Trace(cursor(unit),unit)):
+                try:
+                    response = (client or self.client).request(method,url,**kwargs)
+                except Exception:
+                    if not aborted and not injected:
+                        raise
+                    response = None
+            if point == 0 and not aborted:
+                return response
+            after = self.business_digest()
+            changed = sorted(k for k in before.keys()|after.keys() if before.get(k)!=after.get(k))
+            http = response.status_code if response is not None else "exception"
+            row = dict(method=method,url=url,http=http,tables=len(before),
+                       before=seal(before),after=seal(after),changed=changed)
+            if point:
+                if not injected or writes != baseline[:point]:
+                    raise AssertionError(f"unreached SQL boundary {url} {point} {writes} {baseline}")
+                self.ev.data.setdefault("sql_interrupted_writes",[]).append(
+                    dict(row, ordinal=point,statement=writes[-1]))
+            else:
+                self.ev.data.setdefault("sql_precommit",[]).append(dict(row,writes=writes))
+                baseline = writes
+            if changed or (response is not None and response.is_success):
+                raise AssertionError(f"SQL partial commit {method} {url} {changed} {http}")
+            # Identical path and statement sequence are exercised once. All
+            # distinct variants retain their own traces and precommit check.
+            if not point:
+                key = (method,re.sub(r"/[0-9]+(?=/|$)", "/{id}",url),tuple(baseline))
+                seen = self.__dict__.setdefault("_exercised_sequences", set())
+                if key in seen:
+                    break
+                seen.add(key)
+            point += 1
+            if point > len(baseline):
+                break
         return None
 
     def call(self, method, url, status=200, client=None, **kwargs):
@@ -1318,6 +1372,53 @@ class BusinessCycle:
             self.call('POST','/api/auth/login',client=checker,json={'username':'uat_checker','password':pw})
             self.call('POST',f'/api/approvals/{rid}/approve',client=checker,json={'decision_note':'independent approved'})
         self.check('independent approval',[(cash,1000),(cap,-1000)])
+        # A receipt above the threshold may only move once. Preserve the
+        # submitted identity even if the approval order differs from creation.
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        def pending(name):
+            data=dict(request_id=str(uuid4()),voucher_type="RECEIPT",payment_method="CASH",
+                      cash_box_id=self.box["cash_box_id"],voucher_date=self.today,branch_id=self.branch,
+                      counter_account_id=cap,currency_id=self.base,exchange_rate=1,
+                      amount_foreign=1100,description=name, party_name="تجربة 00001")
+            submitted=self.post('/api/treasury/vouchers',**data)
+            voucher=submitted["voucher"]
+            self.ev.equal(name+" waiting",voucher["status"],"PENDING_APPROVAL")
+            self.ev.equal(name+" no premature journal",voucher["journal_id"],None)
+            self.ev.equal(name+" submission replay exact id",self.post('/api/treasury/vouchers',**data)["voucher"]["voucher_id"],voucher["voucher_id"])
+            return voucher,submitted["approval_request"]["request_id"],data
+        first,rid1,original=pending("تحقق اعتماد الخزينة أ")
+        second,rid2,_=pending("تحقق اعتماد الخزينة ب")
+        self.check("two pending treasury vouchers no GL")
+        for entity in ("GL_JOURNAL","TREASURY_VOUCHER"):
+            self.call("POST","/api/approvals/submit",status=403,json=dict(entity_type=entity,summary_ar="manual"))
+        self.call("POST",f"/api/approvals/{rid1}/approve",status=403,json={})
+        with TestClient(self.app) as checker:
+            self.call('POST','/api/auth/login',client=checker,json={'username':'uat_checker','password':pw})
+            self.call('POST',f'/api/approvals/{rid2}/reject',client=checker,status=400,json={'decision_note':'ر'*399+'🚚'})
+            self.call('POST',f'/api/approvals/{rid2}/reject',client=checker,json={'decision_note':'مرفق ناقص'})
+            rejected=self.get('/api/treasury/vouchers/'+str(second["voucher_id"]))
+            self.ev.equal("rejected voucher preserved",[rejected[k] for k in ("status","voucher_no","journal_id")],["REJECTED",second["voucher_no"],None])
+            self.check("treasury reject no GL")
+            endpoint=f"/api/approvals/{rid1}/approve"
+            # Exercise private posting path under rollback before the actual race.
+            if self.sql and self.ev.path.name.endswith("-2.json"):
+                if self.precommit_probe("POST",endpoint,{"json":{"decision_note":"اعتماد"}},checker) is not None:
+                    raise AssertionError("approval did not reach the precommit guard")
+            barrier=Barrier(2)
+            def approve(_):
+                barrier.wait(timeout=15)
+                return checker.post(endpoint,json={"decision_note":"مراجعة مستقلة"}).status_code
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                self.ev.equal("exactly one treasury approval",sorted(pool.map(approve,range(2))),[200,400])
+        vid=first["voucher_id"]
+        current=self.get('/api/treasury/vouchers/'+str(vid))
+        self.ev.equal("treasury voucher unchanged identity",[current[k] for k in ("status","voucher_id","voucher_no","party_name")],["POSTED",vid,first["voucher_no"],"تجربة 00001"])
+        self.ev.equal("treasury single journal",bool(current["journal_id"]),True)
+        self.ev.equal("treasury replay after checker",self.post('/api/treasury/vouchers',**original)["voucher"]["voucher_id"],vid)
+        self.check("approved treasury receipt once",[(cash,1100),(cap,-1100)])
+        self.post(f"/api/treasury/vouchers/{vid}/cancel",cancel_date=self.today,reason="عكس اختبار الاعتماد")
+        self.check("approved treasury reversal",[(cash,-1100),(cap,1100)])
         self.policies(mod_maker_checker=False)
         # Currency revaluation using a foreign monetary account balance; independent expected gain.
         fx=next(x for x in self.get('/api/accounting/currencies')['items'] if not x['is_base'])

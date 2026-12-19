@@ -1081,6 +1081,53 @@ def run(server, evidence=None, *, comparison=False):
         Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
 
 
+    # Use an independent leaf store to avoid changing the existing sparse
+    # benchmark. Real receipt and sale documents, deterministic ties.
+    with TestClient(app) as dense:
+        require(dense.post('/api/auth/login',json={'username':'admin','password':password}).status_code==200,'dense login')
+        def send(path, data):
+            r=dense.post(path,json=data)
+            require(r.status_code==200,'dense '+path+' '+r.text[:170])
+            return r.json()
+        group=send('/api/master/stores',{'store_name':'Dense portfolio lab'})['item']['store_id']
+        with state.store._connect() as db:
+            products=[int(r[0]) for r in db.cursor().execute(
+                "SELECT TOP (206) ItemId FROM dbo.Items WHERE ItemCode LIKE ? ORDER BY ItemId",(prefix+"%",)).fetchall()]
+        require(len(products)==206,"dense test items")
+        def doc(kind, lines):
+            data=dict(request_id=str(uuid4()),store_id=group,invoice_date=today,payment_type="CREDIT",lines=lines)
+            if kind=='purchasing':
+                data.update(supplier_id=supplier)
+            else:
+                data.update(customer_id=customer,branch_id=branch,cost_center_id=ccid)
+            send('/api/'+kind+'/invoices',data)
+        def itemline(p,price):
+            return dict(item_id=p,unit_id=uid,quantity=1,unit_price_foreign=price)
+        for n in range(0,len(products),50):
+            doc('purchasing',[dict(itemline(i,10),quantity=5) for i in products[n:n+50]])
+        active_products=products[:103]
+        expected_profit={p:1+(n%13) for n,p in enumerate(active_products)}
+        for n in range(0,len(active_products),50):
+            doc('sales',[itemline(i,10+expected_profit[i]) for i in active_products[n:n+50]])
+        orders={'profit':sorted(active_products,key=lambda p:(-expected_profit[p],p)),
+                'fast':sorted(active_products),'idle':sorted(products[103:])}
+        dense_evidence={}
+        for mode,ids in orders.items():
+            for limit in (1,50,100):
+                res=dense.get('/api/kpi/inventory-insight/portfolio',params=dict(store_id=group,date_from=today,date_to=today,mode=mode,limit=limit))
+                require(res.status_code==200,'dense portfolio HTTP '+mode)
+                payload=res.json()
+                require(payload['truncated'] is True and [v['item_id'] for v in payload['items']]==ids[:limit],'dense portfolio ranking '+mode)
+                for v in payload['items']:
+                    require(v['sale_lines']==int(mode!='idle') and Decimal(v['gross_profit'])==expected_profit.get(v['item_id'],0),'dense gross profit '+mode)
+                dense_evidence[mode+str(limit)]={'count':len(payload['items']),'first':ids[0],'last':ids[limit-1],'truncated':True}
+        print("PASS dense portfolio independent top N",json.dumps(dense_evidence),flush=True)
+
+    if evidence:
+        saved=json.loads(Path(evidence).read_text(encoding='utf-8'))
+        saved["dense_portfolio"]=dense_evidence
+        Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--server",required=True,help="Isolated SQL Server instance using Windows authentication")

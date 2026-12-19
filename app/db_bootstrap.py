@@ -76,6 +76,7 @@ MIGRATIONS = (
     "038_InventoryLiveLots.sql",
     "039_InventoryLotReclassification.sql",
     "040_InventoryValuationEvidence.sql",
+    "041_TreasuryApprovalState.sql",
 )
 
 
@@ -189,7 +190,11 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
                 IF OBJECT_ID(N'dbo.InventoryLotReclassifications',N'U') IS NULL
                     THROW 51039,N'مخطط إعادة تصنيف التشغيلات غير مكتمل.',1;
                 IF OBJECT_ID(N'dbo.InventoryValuationSnapshots',N'U') IS NULL OR OBJECT_ID(N'dbo.InventoryValuationItems',N'U') IS NULL OR OBJECT_ID(N'dbo.InventoryValuationStores',N'U') IS NULL
-                    THROW 51040,N'مخطط أدلة تقييم المخزون غير مكتمل.',1;""")
+                    THROW 51040,N'مخطط أدلة تقييم المخزون غير مكتمل.',1;
+                IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE parent_object_id=OBJECT_ID(N'dbo.TreasuryVouchers')
+                  AND name=N'CK_TV_ApprovalState' AND is_disabled=0 AND is_not_trusted=0)
+                  OR NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.TreasuryVouchers') AND name=N'JournalId' AND is_nullable=1)
+                  THROW 51041,N'قيد اعتماد سندات الخزينة مفقود أو غير موثوق.',1;""")
             while cur.nextset():
                 pass
             return {"status": "already_initialized", "database": database,
@@ -236,7 +241,11 @@ def ensure_database_initialized(settings=None, sql_dir=None, pyodbc_mod=None,
                 IF OBJECT_ID(N'dbo.InventoryLotReclassifications',N'U') IS NULL
                     THROW 51039,N'مخطط إعادة تصنيف التشغيلات غير مكتمل.',1;
                 IF OBJECT_ID(N'dbo.InventoryValuationSnapshots',N'U') IS NULL OR OBJECT_ID(N'dbo.InventoryValuationItems',N'U') IS NULL OR OBJECT_ID(N'dbo.InventoryValuationStores',N'U') IS NULL
-                    THROW 51040,N'مخطط أدلة تقييم المخزون غير مكتمل.',1;""")
+                    THROW 51040,N'مخطط أدلة تقييم المخزون غير مكتمل.',1;
+                IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE parent_object_id=OBJECT_ID(N'dbo.TreasuryVouchers')
+                  AND name=N'CK_TV_ApprovalState' AND is_disabled=0 AND is_not_trusted=0)
+                  OR NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.TreasuryVouchers') AND name=N'JournalId' AND is_nullable=1)
+                  THROW 51041,N'قيد اعتماد سندات الخزينة مفقود أو غير موثوق.',1;""")
             while cur.nextset():
                 pass
             conn.commit()

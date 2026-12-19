@@ -44,6 +44,16 @@ class FinancialInput(BaseModel):
     def check_numeric_type(cls, value, info):
         if value is None:
             return value
+        if isinstance(value, str):
+            # SQL Server sizes NVARCHAR in UTF-16 code units, not code points.
+            if "\x00" in value:
+                raise ValueError("النص يحتوي على محرف غير صالح.")
+            if not value.isascii():
+                units = len(value.encode("utf-16-le")) // 2
+                for rule in cls.model_fields[info.field_name].metadata:
+                    limit = getattr(rule, "max_length", None)
+                    if limit is not None and units > limit:
+                        raise ValueError("النص يتجاوز سعة الحقل.")
         kind = _numeric_kind(cls, info.field_name)
         if kind is float:
             # Finite Python floats have already passed conversion, including
@@ -60,6 +70,17 @@ class FinancialInput(BaseModel):
                 raise ValueError("معرّف غير صالح.")
         return value
 
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def check_sql_identifier(cls, value, info):
+        field = info.field_name
+        if value is not None and field.endswith(("_id", "_ids")):
+            kind = _numeric_kind(cls, field)
+            values = value if kind == "ids" else (value,) if kind is int else ()
+            if any(not -2147483648 <= n <= 2147483647 for n in values):
+                raise ValueError("المعرّف خارج سعة الحقل.")
+        return value
 
 
 def _parse_decimal(value):

@@ -208,7 +208,7 @@ class GeneralLedgerService:
                 "credit_foreign": legacy_exact_number(cr_f),
                 "debit_base": legacy_exact_number(dr_b),
                 "credit_base": legacy_exact_number(cr_b),
-                "line_notes": str(ln.get("line_notes") or "").strip()[:300],
+                "line_notes": nvarchar(ln.get("line_notes"), 300),
             })
 
         diff = round(abs(tot_dr - tot_cr), 4)

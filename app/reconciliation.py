@@ -94,7 +94,9 @@ CHECKS["voucher_journal_link"] = """
     SELECT COUNT_BIG(*) FROM dbo.TreasuryVouchers V
     LEFT JOIN dbo.JournalHeaders J ON V.JournalId=J.JournalId
     LEFT JOIN dbo.JournalHeaders R ON V.ReversalJournalId=R.JournalId
-    WHERE J.JournalId IS NULL OR (V.Status=N'POSTED' AND J.Status<>N'POSTED')
+    WHERE (V.Status IN (N'POSTED',N'CANCELLED') AND J.JournalId IS NULL)
+       OR (V.Status IN (N'PENDING_APPROVAL',N'REJECTED') AND (V.JournalId IS NOT NULL OR V.ReversalJournalId IS NOT NULL))
+       OR (V.Status=N'POSTED' AND J.Status<>N'POSTED')
        OR (V.Status=N'CANCELLED' AND (R.JournalId IS NULL OR R.Status<>N'POSTED'))
 """
 # Treasury documents have persisted branch, rate and amount snapshots.

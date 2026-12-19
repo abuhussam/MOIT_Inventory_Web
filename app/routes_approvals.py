@@ -54,6 +54,9 @@ def build_approvals_router(
         session=Depends(get_current_session),
     ):
         enforce_permission(session.permissions, "ApprovalsCenter", "add")
+        # Executable requests must be created by the document service itself.
+        if body.entity_type.strip().upper() in {"GL_JOURNAL", "TREASURY_VOUCHER"}:
+            raise HTTPException(status_code=403, detail="يجب تقديم هذا الطلب من شاشة المستند الأصلية.")
         try:
             item = approvals_svc.submit_request(
                 module_code=body.module_code,

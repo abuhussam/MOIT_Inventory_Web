@@ -628,7 +628,7 @@ class TreasuryService:
 
     # ---------------- TREASURY VOUCHERS (RECEIPT & PAYMENT) ----------------
     @financial_operation
-    def create_voucher(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
+    def create_voucher(self, data: Dict[str, Any], actor_id: int, *, _pending=None) -> Dict[str, Any]:
         vtype = str(data.get("voucher_type") or "").strip().upper()
         if vtype not in ("RECEIPT", "PAYMENT"):
             raise ValueError("نوع السند يجب أن يكون RECEIPT (قبض) أو PAYMENT (صرف).")
@@ -868,8 +868,18 @@ class TreasuryService:
         now_iso = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         # v19.0.1 Fix 1: Enforce Optional Maker-Checker inside Treasury business path (zero GL/cash/party/allocation effect while PENDING_APPROVAL)
-        if not data.get("_approved_by_checker") and self.approvals is not None and self.approvals.requires_approval(amt_b):
-            clean_payload = {k: v for k, v in data.items() if not str(k).startswith("_")}
+        if _pending is not None:
+            expected = dict(voucher_type=vtype, payment_method=method, voucher_date=vdate,
+                            branch_id=br_id, cash_box_id=cash_box_id, bank_account_id=bank_acc_id,
+                            counter_account_id=counter_acc_id, cost_center_id=cc_id, currency_id=cur_id,
+                            exchange_rate=round(rate, 6), amount_foreign=round(amt_f, 4), amount_base=amt_b,
+                            party_name=party, description=desc)
+            if any(_pending[3].get(k) != value for k, value in expected.items()):
+                raise ValueError("بيانات السند لا تطابق طلب الاعتماد.")
+        if _pending is None and self.approvals is not None and self.approvals.requires_approval(amt_b):
+            # The original request id owns the submission receipt. Approval is a
+            # separate conditional transition, not a second submit with the same id.
+            clean_payload = {k: v for k, v in data.items() if not str(k).startswith("_") and k != "request_id"}
             clean_payload["exchange_rate"] = round(rate, 6)
             clean_payload["amount_foreign"] = round(amt_f, 4)
             if self.is_demo:
@@ -942,8 +952,11 @@ class TreasuryService:
             )
             jv_id = int(jv["journal_id"])
             s: DemoDataStore = self.store  # type: ignore
-            new_id = max((int(v["voucher_id"]) for v in s.treasury_vouchers), default=0) + 1  # type: ignore
-            vno = f"{prefix}-{vdate[:4]}-{new_id:06d}"
+            if _pending is not None:
+                new_id, vno, checker, current = _pending
+            else:
+                new_id = max((int(v["voucher_id"]) for v in s.treasury_vouchers), default=0) + 1  # type: ignore
+                vno = f"{prefix}-{vdate[:4]}-{new_id:06d}"
             vrow = {
                 "voucher_id": new_id, "voucher_no": vno, "voucher_type": vtype, "payment_method": method,
                 "voucher_date": vdate, "branch_id": br_id, "cash_box_id": cash_box_id, "bank_account_id": bank_acc_id,
@@ -952,7 +965,12 @@ class TreasuryService:
                 "party_name": party, "description": desc, "status": "POSTED",
                 "journal_id": jv_id, "reversal_journal_id": None, "created_by": actor_id, "created_at": now_iso,
             }
-            s.treasury_vouchers.append(vrow)  # type: ignore
+            if _pending is None:
+                s.treasury_vouchers.append(vrow)  # type: ignore
+            else:
+                vrow.update(created_at=current["created_at"], approved_by=checker)
+                current.clear()
+                current.update(vrow)
             chq_id = None
             if method == "CHEQUE":
                 chq_id = max((int(c["cheque_id"]) for c in s.cheques), default=0) + 1  # type: ignore
@@ -1007,25 +1025,35 @@ class TreasuryService:
                 jv_id = int(jv["journal_id"])
                 cur = conn.cursor()
 
-                cur.execute("SELECT ISNULL(MAX(VoucherId), 0) + 1 FROM dbo.TreasuryVouchers WITH (UPDLOCK, HOLDLOCK);")
-                seq = int(cur.fetchone()[0])
-                vno = f"{prefix}-{vdate[:4]}-{seq:06d}"
-                cur.execute(
-                    """
-                    INSERT INTO dbo.TreasuryVouchers
-                        (VoucherNo, VoucherType, PaymentMethod, VoucherDate, BranchId, CashBoxId, BankAccountId,
-                         CounterAccountId, CostCenterId, CurrencyId, ExchangeRate, AmountForeign, AmountBase,
-                         PartyName, Description, Status, JournalId, CreatedBy)
-                    OUTPUT INSERTED.VoucherId
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, N'POSTED', ?, ?);
-                    """,
-                    (
-                        vno, vtype, method, vdate, br_id, cash_box_id, bank_acc_id,
-                        counter_acc_id, cc_id, cur_id, round(rate, 6), round(amt_f, 4), amt_b,
-                        party, desc, jv_id, actor_id,
-                    ),
-                )
-                new_id = int(cur.fetchone()[0])
+                if _pending is not None:
+                    new_id, vno, checker, current = _pending
+                    cur.execute("""UPDATE dbo.TreasuryVouchers
+                        SET Status=N'POSTED', JournalId=?
+                        OUTPUT inserted.VoucherId
+                        WHERE VoucherId=? AND Status=N'PENDING_APPROVAL' AND JournalId IS NULL AND CreatedBy=?""",
+                        (jv_id, new_id, actor_id))
+                    if cur.fetchone() is None:
+                        raise ValueError("تغيّرت حالة سند الخزينة قبل اكتمال الترحيل.")
+                else:
+                    cur.execute("SELECT ISNULL(MAX(VoucherId), 0) + 1 FROM dbo.TreasuryVouchers WITH (UPDLOCK, HOLDLOCK);")
+                    seq = int(cur.fetchone()[0])
+                    vno = f"{prefix}-{vdate[:4]}-{seq:06d}"
+                    cur.execute(
+                        """
+                        INSERT INTO dbo.TreasuryVouchers
+                            (VoucherNo, VoucherType, PaymentMethod, VoucherDate, BranchId, CashBoxId, BankAccountId,
+                             CounterAccountId, CostCenterId, CurrencyId, ExchangeRate, AmountForeign, AmountBase,
+                             PartyName, Description, Status, JournalId, CreatedBy)
+                        OUTPUT INSERTED.VoucherId
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, N'POSTED', ?, ?);
+                        """,
+                        (
+                            vno, vtype, method, vdate, br_id, cash_box_id, bank_acc_id,
+                            counter_acc_id, cc_id, cur_id, round(rate, 6), round(amt_f, 4), amt_b,
+                            party, desc, jv_id, actor_id,
+                        ),
+                    )
+                    new_id = int(cur.fetchone()[0])
                 chq_id = None
                 if method == "CHEQUE":
                     cur.execute(
@@ -1180,7 +1208,7 @@ class TreasuryService:
                     "currency_id": int(r[10]), "exchange_rate": legacy_exact_number(r[11],6),
                     "amount_foreign": legacy_exact_number(r[12]), "amount_base": legacy_exact_number(r[13]),
                     "party_name": str(r[14] or ""), "description": str(r[15]),
-                    "status": str(r[16]), "journal_id": int(r[17]),
+                    "status": str(r[16]), "journal_id": int(r[17]) if r[17] is not None else None,
                     "reversal_journal_id": int(r[18]) if r[18] is not None else None,
                 }
                 items.append(self._enrich_voucher(raw, bmap, boxes, banks, accts, curs))
@@ -1228,7 +1256,7 @@ class TreasuryService:
                 "currency_id": int(r[10]), "exchange_rate": legacy_exact_number(r[11],6),
                 "amount_foreign": legacy_exact_number(r[12]), "amount_base": legacy_exact_number(r[13]),
                 "party_name": str(r[14] or ""), "description": str(r[15]),
-                "status": str(r[16]), "journal_id": int(r[17]),
+                "status": str(r[16]), "journal_id": int(r[17]) if r[17] is not None else None,
                 "reversal_journal_id": int(r[18]) if r[18] is not None else None,
             }
             res = self._enrich_voucher(raw, bmap, boxes, banks, accts, curs)
@@ -1548,54 +1576,32 @@ class TreasuryService:
         expected_version: int = 1,
     ) -> Dict[str, Any]:
         """Atomically promote a PENDING_APPROVAL voucher to POSTED with its GL journal, cheques, allocations & audit."""
+        # The enclosing financial transaction owns both the request and the
+        # voucher lock. Keep the existing identity for allocations, audit and cheques.
         if self.is_demo:
-            s: DemoDataStore = self.store  # type: ignore
-            vrow = next((v for v in s.treasury_vouchers if int(v["voucher_id"]) == int(voucher_id)), None)  # type: ignore
-            if not vrow:
-                raise LookupError(f"سند الخزينة رقم #{voucher_id} غير موجود.")
-            if vrow.get("status") != "PENDING_APPROVAL":
-                raise ValueError("سند الخزينة ليس في حالة انتظار الاعتماد (قد يكون معتمدًا أو مرفوضًا مسبقًا).")
-            if int(vrow.get("version") or 1) != int(expected_version):
-                raise ValueError("تغيرت نسخة السند بعد التقديم؛ يلزم إعادة تقديم الطلب للاعتماد.")
-            orig_vno = vrow["voucher_no"]
-            orig_maker = int(vrow["created_by"])
-            # Remove the pending placeholder row and re-execute create_voucher cleanly with _approved_by_checker=True
-            s.treasury_vouchers = [v for v in s.treasury_vouchers if int(v["voucher_id"]) != int(voucher_id)]  # type: ignore
-            payload = dict(voucher_data)
-            payload["_approved_by_checker"] = True
-            posted = self.create_voucher(payload, actor_id=orig_maker)
-            # Preserve the original voucher_id & voucher_no for full traceability
-            for v in s.treasury_vouchers:  # type: ignore
-                if int(v["voucher_id"]) == int(posted["voucher_id"]):
-                    v["voucher_id"] = int(voucher_id)
-                    v["voucher_no"] = orig_vno
-                    v["approved_by"] = int(checker_user_id)
-                    break
-            for a in getattr(s, "invoice_settlement_allocations", []):
-                if int(a.get("voucher_id") or 0) == int(posted["voucher_id"]):
-                    a["voucher_id"] = int(voucher_id)
-            for c in getattr(s, "cheques", []):
-                if int(c.get("voucher_id") or 0) == int(posted["voucher_id"]):
-                    c["voucher_id"] = int(voucher_id)
-            posted["voucher_id"] = int(voucher_id)
-            posted["voucher_no"] = orig_vno
-            posted["approved_by"] = int(checker_user_id)
-            return posted
-
-        sql_store: SqlServerDataStore = self.store  # type: ignore
-        with sql_store._connect() as conn:
-            cur = conn.cursor()
-            cur.execute("SELECT Status, CreatedBy FROM dbo.TreasuryVouchers WITH (UPDLOCK, HOLDLOCK) WHERE VoucherId=?;", (int(voucher_id),))
-            r = cur.fetchone()
-            if not r:
-                raise LookupError(f"سند الخزينة رقم #{voucher_id} غير موجود.")
-            if str(r[0]) != "PENDING_APPROVAL":
-                raise ValueError("سند الخزينة ليس في حالة انتظار الاعتماد.")
-            orig_maker = int(r[1])
-            cur.execute("DELETE FROM dbo.TreasuryVouchers WHERE VoucherId=? AND Status=N'PENDING_APPROVAL';", (int(voucher_id),))
+            current = next((v for v in self.store.treasury_vouchers if v["voucher_id"] == voucher_id), None)
+            if current is None:
+                raise LookupError("سند الخزينة غير موجود.")
+            maker = current["created_by"]
+        else:
+            with self.store._connect() as conn:
+                cur = conn.cursor()
+                cur.execute("SELECT CreatedBy FROM dbo.TreasuryVouchers WITH (UPDLOCK,HOLDLOCK) WHERE VoucherId=?", (voucher_id,))
+                record = cur.fetchone()
+                if not record:
+                    raise LookupError("سند الخزينة غير موجود.")
+                maker = int(record[0])
+                current = self.get_voucher(voucher_id)
+        if maker == checker_user_id:
+            raise PermissionError("لا يجوز اعتماد السند بواسطة منشئه.")
+        if current["status"] != "PENDING_APPROVAL" or current.get("journal_id") is not None:
+            raise ValueError("سند الخزينة ليس في حالة انتظار الاعتماد.")
+        if current.get("version", 1) != expected_version:
+            raise ValueError("تغيرت نسخة سند الخزينة.")
         payload = dict(voucher_data)
-        payload["_approved_by_checker"] = True
-        return self.create_voucher(payload, actor_id=orig_maker)
+        payload.pop("request_id", None)
+        pending = (voucher_id, current["voucher_no"], checker_user_id, current)
+        return self.create_voucher(payload, actor_id=maker, _pending=pending)
 
     def reject_pending_voucher(self, voucher_id: int) -> None:
         if self.is_demo:
@@ -1603,9 +1609,11 @@ class TreasuryService:
             for v in s.treasury_vouchers:  # type: ignore
                 if int(v["voucher_id"]) == int(voucher_id) and v.get("status") == "PENDING_APPROVAL":
                     v["status"] = "REJECTED"
-                    break
-            return
+                    return
+            raise ValueError("سند الخزينة ليس في حالة انتظار الاعتماد.")
         with self.store._connect() as conn:  # type: ignore
             cur = conn.cursor()
             cur.execute("UPDATE dbo.TreasuryVouchers SET Status=N'REJECTED' WHERE VoucherId=? AND Status=N'PENDING_APPROVAL';", (int(voucher_id),))
+            if cur.rowcount == 0:
+                raise ValueError("سند الخزينة ليس في حالة انتظار الاعتماد.")
             conn.commit()

@@ -197,3 +197,47 @@ class AdditionalBoundaries(unittest.TestCase):
         self.assertTrue(imports)
         for name in imports:
             self.assertTrue(hasattr(db,name),name)
+
+class ApprovalIntegrity(unittest.TestCase):
+    def setUp(self):
+        from app.approvals_store import ApprovalsAndGuideService
+        from app.db import DemoDataStore
+        self.store = DemoDataStore()
+        self.service = ApprovalsAndGuideService(self.store, None)
+        self.data = dict(module_code="MANUAL", entity_type="CUSTOM", entity_id=None,
+                         document_no="000045", amount_base="23.0001", summary_ar="اختبار", maker_user_id=1)
+
+    def test_approval_utf16_reject_instead_of_cut(self):
+        for name, size in [('document_no',60), ('module_code',40), ('entity_type',40), ('summary_ar',400)]:
+            with self.subTest(field=name):
+                with self.assertRaises(ValueError):
+                    self.service.submit_request(**{**self.data,name:'م'*(size-1)+'🚚'})
+        self.assertFalse(self.store.approval_requests)
+
+    def test_unknown_and_unrepresentable_approval_amount(self):
+        for value in (None, '', False, '99999999999999.9999'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.service.submit_request(**{**self.data, 'amount_base':value})
+        self.assertFalse(self.store.approval_requests)
+
+    def test_approval_decision_reject_before_state_change(self):
+        rec=self.service.submit_request(**{**self.data,'summary_ar':'ش'*398+'🚚'})
+        self.assertEqual(rec['document_no'],'000045')
+        rid=rec['request_id']
+        for op in [self.service.approve_request,self.service.reject_request]:
+            with self.assertRaises(ValueError):
+                op(rid,2,'ر'*399+'🚚')
+            self.assertEqual(self.service.get_request(rid)['status'],'PENDING')
+        note='م'*398+'🚚'
+        self.service.reject_request(rid,2,note)
+        self.assertEqual(self.service.get_request(rid)['decision_note'],note)
+
+    def test_sql_int_and_unicode_bounds(self):
+        from app.routes_master import ItemPayload, UnitPayload
+        from pydantic import ValidationError
+        for v in [True,2147483648,-2147483649,"2147483648"]:
+            with self.subTest(value=v),self.assertRaises(ValidationError):
+                ItemPayload(item_name='م',unit_id=v,category_id=1)
+        with self.assertRaises(ValidationError):
+            UnitPayload(unit_name='ك'*99+'🚚')
+        self.assertEqual(UnitPayload(unit_name='ك'*98+'🚚').unit_name,'ك'*98+'🚚')
