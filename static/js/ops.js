@@ -1128,6 +1128,14 @@
       const ses = res.item;
       const editable = ['IN_PROGRESS','DRAFT','IN_REVIEW','REVIEW'].includes(ses.status);
 
+      // Keep drafts local to this session. Only acknowledged writes affect progress.
+      const edits = new Map(), saving = new Set();
+      let acting = false;
+      const pending = () => {
+        if (!acting && !edits.size && !saving.size) return false;
+        window.showToast?.('احفظ تعديلات الجرد وانتظر اكتمال الحفظ أولاً.', 'error');
+        return true;
+      };
       openOpsModal(`جلسة الجرد ${escapeHtml(ses.inventory_no)} — ${escapeHtml(ses.store_path)}`, `
         <div class="toolbar">
           <div class="toolbar-group">
@@ -1157,7 +1165,38 @@
         </div>
         <div class="table-wrap" id="invLinesWrap"></div>
         <div id="invLinesPager"></div>
-        ${editable&&item.can_edit?'<div id="invLotPanel" role="status">جاري فحص التشغيلات المفعلة...</div>':''}`);
+        ${editable&&item.can_edit?'<div id="invLotPanel" role="status">جاري فحص التشغيلات المفعلة...</div>':''}`, true, () => {
+        if (acting || saving.size) return !pending();
+        return !edits.size || window.openGlassConfirmModal('إغلاق الجرد وتجاهل الكميات غير المحفوظة؟');
+      });
+
+      const panel = document.getElementById('invLinesWrap');
+      const byId = new Map((ses.lines || []).map(line => [Number(line.inventory_line_id), line]));
+      async function saveCount(lid, val) {
+        if (acting || saving.has(lid) || !panel.isConnected) return false;
+        const line = byId.get(lid);
+        saving.add(lid);
+        panel.querySelectorAll(`[data-lid="${lid}"]`).forEach(el => { el.disabled = true; });
+        try {
+          await apiFetch(`/api/ops/annual-inventory/lines/${lid}`, {
+            method: 'PUT', body: JSON.stringify({ counted_quantity: val, notes: line.notes ?? '' })
+          });
+          line.counted_quantity = val;
+          line.variance = Number((val - line.system_quantity).toFixed(3));
+          edits.delete(lid);
+          if (!panel.isConnected) return true;
+          const prog = document.getElementById('invProgressPill');
+          if (prog) prog.textContent = `تم جرد ${ses.lines.filter(l => l.counted_quantity != null).length} من ${ses.lines.length}`;
+          window.showToast?.('تم حفظ كمية الجرد بنجاح');
+          return true;
+        } catch (err) {
+          window.showToast?.(String(err.message || 'تعذر حفظ كمية الجرد.'), 'error');
+          return false;
+        } finally {
+          saving.delete(lid);
+          renderInvLines();
+        }
+      }
 
       let invPage = 1;
       let invSize = window.PagerPro ? window.PagerPro.getSavedSize('moit_ps_inv', 30) : 30;
@@ -1165,6 +1204,7 @@
       let invFilter = 'ALL';
 
       function renderInvLines() {
+        if (!panel.isConnected) return;
         const allLines = ses.lines || [];
         const q = invSearch.trim().toLowerCase();
         const filtered = allLines.filter((l) => {
@@ -1196,15 +1236,23 @@
                 </td>
                 <td>
                   <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                    <input type="number" step="0.01" min="0" class="input mono cnt-in" data-lid="${l.inventory_line_id}" value="${l.counted_quantity ?? ''}" style="width:105px;" ${editable && item.can_edit ? '' : 'disabled'}>
+                    <input type="number" step="0.001" min="0" class="input mono cnt-in" data-lid="${l.inventory_line_id}" value="${escapeHtml(String(edits.get(Number(l.inventory_line_id)) ?? l.counted_quantity ?? ''))}" style="width:105px;" ${editable && item.can_edit ? '' : 'disabled'}>
                     ${(editable && item.can_edit && (l.units || []).length > 1) ? `<button type="button" class="btn btn-sm calc-unit-ln" data-lid="${l.inventory_line_id}" title="حاسبة العد بالوحدات المركّبة">🧮 عدّ بالوحدات</button>` : ''}
                   </div>
                 </td>
-                <td class="mono">${l.counted_quantity === null || l.counted_quantity === undefined ? '—' : ((l.counted_quantity - l.system_quantity) > 0 ? '+' + (l.counted_quantity - l.system_quantity).toFixed(2) : (l.counted_quantity - l.system_quantity).toFixed(2))}</td>
+                <td class="mono">${l.counted_quantity === null || l.counted_quantity === undefined ? '—' : ((l.counted_quantity - l.system_quantity) > 0 ? '+' + (l.counted_quantity - l.system_quantity).toFixed(3) : (l.counted_quantity - l.system_quantity).toFixed(3))}</td>
                 <td>${editable && item.can_edit ? `<button class="btn btn-sm btn-primary save-ln" data-lid="${l.inventory_line_id}">حفظ</button>` : '—'}</td>
               </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--muted);">لا توجد أصناف مطابقة للفلتر</td></tr>'}
           </tbody></table>`;
 
+        wrap.querySelectorAll('[data-lid]').forEach(el => {
+          if (saving.has(Number(el.dataset.lid))) el.disabled = true;
+        });
+        wrap.querySelectorAll('.cnt-in').forEach(input => input.addEventListener('input', () => {
+          const lid = Number(input.dataset.lid);
+          if (!input.validity.badInput && input.value === String(byId.get(lid).counted_quantity ?? '')) edits.delete(lid);
+          else edits.set(lid, input.value);
+        }));
         wrap.querySelectorAll('.save-ln').forEach((b) => b.addEventListener('click', async () => {
           const lid = Number(b.dataset.lid);
           const inp = wrap.querySelector(`.cnt-in[data-lid="${lid}"]`);
@@ -1213,22 +1261,13 @@
             if (window.showToast) window.showToast('يرجى إدخال كمية فعلية صحيحة (0 أو أكبر).', 'error');
             return;
           }
-          await apiFetch(`/api/ops/annual-inventory/lines/${lid}`, { method: 'PUT', body: JSON.stringify({ counted_quantity: val, notes: '' }) });
-          const targetLine = (ses.lines || []).find((x) => x.inventory_line_id === lid);
-          if (targetLine) {
-            targetLine.counted_quantity = val;
-            targetLine.variance = Number((val - targetLine.system_quantity).toFixed(3));
-          }
-          if (window.showToast) window.showToast('تم حفظ كمية الجرد بنجاح');
-          const prog = document.getElementById('invProgressPill');
-          if (prog) prog.textContent = `تم جرد ${(ses.lines || []).filter((l) => l.counted_quantity !== null && l.counted_quantity !== undefined).length} من ${(ses.lines || []).length}`;
-          renderInvLines();
+          await saveCount(lid, val);
         }));
 
         wrap.querySelectorAll('.calc-unit-ln').forEach((btn) => btn.addEventListener('click', () => {
           const lid = Number(btn.dataset.lid);
           const targetLine = (ses.lines || []).find((x) => x.inventory_line_id === lid);
-          if (!targetLine) return;
+          if (!targetLine || pending()) return;
           const sortedUnits = [...(targetLine.units || [])].sort((a, b) => Number(b.conversion_factor || 1) - Number(a.conversion_factor || 1));
           const baseUnit = sortedUnits[sortedUnits.length - 1] || { unit_name: targetLine.unit_name || '' };
           const bd = document.createElement('div');
@@ -1248,7 +1287,7 @@
                       <div style="font-weight:700;font-size:13px;color:#F0FDFA;">${escapeHtml(u.unit_name)}</div>
                       <div style="font-size:11px;color:#94A3B8;">معامل التحويل: × ${u.conversion_factor}</div>
                     </div>
-                    <input type="number" min="0" step="${Number(u.conversion_factor) === 1 ? '0.01' : '1'}" value="0" class="input mono uc-inp" data-cf="${u.conversion_factor}" data-idx="${idx}" style="width:110px;text-align:center;">
+                    <input type="number" min="0" step="${Number(u.conversion_factor) === 1 ? '0.001' : '1'}" value="0" class="input mono uc-inp" data-cf="${u.conversion_factor}" data-idx="${idx}" style="width:110px;text-align:center;">
                   </div>`).join('')}
               </div>
               <div style="background:rgba(6,78,59,0.35);border:1px solid rgba(16,185,129,0.45);border-radius:12px;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
@@ -1261,32 +1300,43 @@
               </div>
             </div>`;
           document.body.appendChild(bd);
+          // Multiply DECIMAL(18,3) counts and DECIMAL(18,6) factors exactly.
+          const scaled = (text, places) => {
+            const [whole, fraction = ''] = text.split('.');
+            return BigInt(whole + fraction.padEnd(places, '0'));
+          };
           const computeTotal = () => {
-            let sum = 0;
-            bd.querySelectorAll('.uc-inp').forEach((el) => {
-              const v = parseFloat(el.value || '0');
-              const cf = parseFloat(el.dataset.cf || '1');
-              if (!Number.isNaN(v) && v > 0) sum += v * cf;
-            });
-            sum = Number(sum.toFixed(3));
-            bd.querySelector('.uc-total').textContent = `${sum} ${baseUnit.unit_name || ''}`;
-            return sum;
+            const output = bd.querySelector('.uc-total');
+            output.textContent = 'تحقق من الكميات ودقة التحويل';
+            let sum = 0n;
+            for (const el of bd.querySelectorAll('.uc-inp')) {
+              const count = window.ErpInputPro.parseFinancialDecimal(el.value, 3, 0);
+              const factor = window.ErpInputPro.parseFinancialDecimal(el.dataset.cf, 6, 0);
+              if (count === null || !factor) return null;
+              sum += scaled(el.value, 3) * scaled(el.dataset.cf, 6);
+            }
+            // A fractional thousandth cannot be submitted as an exact stock count.
+            if (sum % 1000000n !== 0n) return null;
+            const digits = String(sum / 1000000n).padStart(4, '0');
+            const val = window.ErpInputPro.parseFinancialDecimal(
+              digits.slice(0, -3) + '.' + digits.slice(-3), 3, 0);
+            if (val !== null) output.textContent = `${val} ${baseUnit.unit_name || ''}`;
+            return val;
           };
           bd.querySelectorAll('.uc-inp').forEach((el) => el.addEventListener('input', computeTotal));
           bd.querySelectorAll('.uc-close').forEach((el) => el.addEventListener('click', () => bd.remove()));
           bd.addEventListener('click', (e) => { if (e.target === bd) bd.remove(); });
           bd.querySelector('.uc-apply').addEventListener('click', async () => {
+            if (pending()) return;
             const totalBase = computeTotal();
-            const inp = wrap.querySelector(`.cnt-in[data-lid="${lid}"]`);
-            if (inp) inp.value = totalBase;
-            await apiFetch(`/api/ops/annual-inventory/lines/${lid}`, { method: 'PUT', body: JSON.stringify({ counted_quantity: totalBase, notes: '' }) });
-            targetLine.counted_quantity = totalBase;
-            targetLine.variance = Number((totalBase - targetLine.system_quantity).toFixed(3));
-            bd.remove();
-            if (window.showToast) window.showToast(`تم احتساب وحفظ الجرد بنجاح (${totalBase} ${baseUnit.unit_name || ''})`, 'success');
-            const prog = document.getElementById('invProgressPill');
-            if (prog) prog.textContent = `تم جرد ${(ses.lines || []).filter((l) => l.counted_quantity !== null && l.counted_quantity !== undefined).length} من ${(ses.lines || []).length}`;
-            renderInvLines();
+            if (totalBase === null) {
+              window.showToast?.('أدخل كميات صحيحة دون فراغ أو قيمة سالبة وبدقة لا تتجاوز ثلاث منازل.', 'error');
+              return;
+            }
+            const apply = bd.querySelector('.uc-apply');
+            apply.disabled = true;
+            if (await saveCount(lid, totalBase)) bd.remove();
+            else apply.disabled = false;
           });
         }));
 
@@ -1310,6 +1360,7 @@
           renderInvLines();
         };
         scanInvBtn.addEventListener('click', () => {
+          if (pending()) return;
           window.CameraScanner.openScannerModal({
             title: `📷 الجرد السريع بالكاميرا — ${escapeHtml(ses.inventory_no || '')}`,
             continuous: true,
@@ -1398,7 +1449,7 @@
       const bindAction = (btnId, act, msg) => {
         const el = document.getElementById(btnId);
         if (el) el.addEventListener('click', async () => {
-          if(el.disabled)return;
+          if(el.disabled || pending())return;
           const body={notes:'تنفيذ من واجهة الويب'};
           if(act==='approve'){
             if(!lotReady)return;
@@ -1413,14 +1464,16 @@
               }
             }
           }
-          if (!(await window.openGlassConfirmModal(msg))||!el.isConnected) return;
+          if (!(await window.openGlassConfirmModal(msg))||!el.isConnected||pending()) return;
+          acting=true;
+          panel.inert=true;
           el.disabled=true;
           try{
             await apiFetch(`/api/ops/annual-inventory/${invId}/${act}`, { method: 'POST', body: JSON.stringify(body) });
-            openSession(invId);
+            await openSession(invId);
             load();
           }catch(err){window.showToast?.(String(err.message||'تعذر تنفيذ الإجراء.'));}
-          finally{if(el.isConnected)el.disabled=false;}
+          finally{acting=false;panel.inert=false;if(el.isConnected)el.disabled=false;}
         });
       };
       bindAction('invReviewBtn', 'review', 'إرسال جلسة الجرد للمراجعة؟');

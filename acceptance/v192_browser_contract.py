@@ -581,5 +581,58 @@ with sync_playwright() as p:
         assert values == [True, False, True, False, True, True, False, False, True], values
         report.close()
         results.append({'browser':name,'case':'VAT print snapshot and stale response','status':'PASS'})
+        inv = browser.new_page()
+        inv.set_content('<main></main>')
+        for module in ('erp-ui-pro.js', 'ops.js'):
+            inv.add_script_tag(content=source(module))
+        inv.evaluate("""async () => {
+          const units = [1,4].map(conversion_factor => ({conversion_factor}));
+          const lines = [1,2].map(inventory_line_id => ({
+            inventory_line_id, system_quantity:2, counted_quantity:null, notes:'001', units
+          }));
+          window.writes = [];
+          window.confirmations = 0;
+          window.openGlassConfirmModal = () => { confirmations++; return false; };
+          const apiFetch = async (url,opts) => {
+            if (opts?.method === 'PUT') {
+              writes.push(JSON.parse(opts.body));
+              if (writes.length === 1) throw new Error('offline');
+              return {};
+            }
+            if (url.endsWith('lot-template')) return {items:[]};
+            if (url.endsWith('/1')) return {item:{lines, summary:{}, status:'IN_PROGRESS'}};
+            return {items:[{inventory_id:1}]};
+          };
+          await OpsUI.render({screen_name:'AnnualInventory',can_edit:true},
+              document.querySelector('main'), {apiFetch,escapeHtml:String});
+        }""")
+        inv.locator('.open-inv').click()
+        first, second = inv.locator('.cnt-in').first, inv.locator('.cnt-in').last
+        first.fill('0')
+        second.fill('2.125')
+        inv.select_option('#invLineFilter', 'COUNTED')
+        inv.select_option('#invLineFilter', 'ALL')
+        assert first.input_value() == '0' and second.input_value() == '2.125'
+        save = inv.locator('.save-ln')
+        save.first.click()
+        assert first.input_value() == '0' and first.is_enabled()
+        save.first.click()
+        assert second.input_value() == '2.125'
+        inv.locator('#invReviewBtn').click()
+        assert inv.evaluate('confirmations') == 0
+        save.last.click()
+        inv.locator('.calc-unit-ln').first.click()
+        base_unit = inv.locator('.uc-inp[data-cf="1"]')
+        for bad in ('-1', '', '0.0001'):
+            base_unit.fill(bad)
+            inv.locator('.uc-apply').click()
+            assert inv.evaluate('writes.length') == 3
+        base_unit.fill('1.125')
+        inv.locator('.uc-inp[data-cf="4"]').fill('2')
+        inv.locator('.uc-apply').click()
+        assert inv.evaluate('writes') == [
+            dict(counted_quantity=v, notes='001') for v in (0, 0, 2.125, 9.125)]
+        inv.close()
+        results.append({'browser':name,'case':'Inventory drafts, retry and exact compound count','status':'PASS'})
         browser.close()
 print(json.dumps(results, ensure_ascii=False, indent=2))
