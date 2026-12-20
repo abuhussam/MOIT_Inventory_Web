@@ -23,7 +23,7 @@ from openpyxl.utils import get_column_letter
 
 from .accounting_store import AccountingCoreService
 from .db import DataStore, DemoDataStore, SqlServerDataStore
-from .validators import nvarchar, validate_date_range, validate_finite_number, validate_iso_date
+from .validators import validate_document_references, nvarchar, validate_date_range, validate_finite_number, validate_iso_date
 
 _EXCEL_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
@@ -261,7 +261,9 @@ class GeneralLedgerService:
                 raise ValueError("الفرع موقوف.")
             centers = {c["cost_center_id"] for c in self.acct.list_cost_centers(include_inactive=True) if c.get("is_active",True)}
             currencies = {c["currency_id"] for c in self.acct.list_currencies() if c.get("is_active",True)}
+            validate_document_references({"branch_id":branch_id})
             for i,line in enumerate(lines,1):
+                validate_document_references(line)
                 if line.get("cost_center_id") and int(line["cost_center_id"]) not in centers:
                     raise ValueError(f"السطر {i}: مركز التكلفة غير موجود أو موقوف.")
                 if line.get("currency_id") and int(line["currency_id"]) not in currencies:

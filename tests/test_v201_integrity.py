@@ -121,6 +121,24 @@ class Documents(unittest.TestCase):
                 self.f.gl.create_journal("2026-01-10",description,[dict(lines[0],**kw),lines[1]],1)
         self.assertEqual(before,self.case.snapshot())
 
+    def test_explicit_zero_is_not_an_omitted_reference(self):
+        from app.routes_gl import JournalLinePayload
+        from app.routes_treasury import VoucherCreatePayload
+        from app.routes_sales import SalesInvoicePayload
+        from app.routes_purchasing import PurchaseInvoicePayload
+        from pydantic import ValidationError
+        before = self.case.snapshot()
+        for name in ("currency_id", "branch_id"):
+            for value in (False, 0, "0", -1):
+                with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                    self.case.buy({**self.case.data, name: value})
+                self.assertEqual(self.case.snapshot(), before)
+        for cls in (JournalLinePayload, VoucherCreatePayload, SalesInvoicePayload, PurchaseInvoicePayload):
+            for key in {"currency_id", "branch_id", "cost_center_id"} & cls.model_fields.keys():
+                with self.subTest(model=cls.__name__, field=key), self.assertRaises(ValidationError) as cm:
+                    cls.model_validate({key: 0})
+                self.assertIn((key,), [e["loc"] for e in cm.exception.errors()])
+
     def test_independent_purchase(self):
         data=deepcopy(self.case.data)
         data["lines"][0].update(quantity=1.125,unit_price_foreign=80.04)

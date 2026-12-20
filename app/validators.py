@@ -106,3 +106,15 @@ def document_caption(prefix: str, description: str) -> str:
     text = nvarchar(description, 400)
     label = prefix + text
     return label if len(label.encode("utf-16-le")) <= 800 else text
+
+
+def validate_document_references(data):
+    """Only omitted/None links may use the document's existing defaults."""
+    for name in ("branch_id", "currency_id", "cost_center_id"):
+        value = data.get(name)
+        if value is None:
+            continue
+        if isinstance(value, str) and value.isdecimal():
+            value = int(value)
+        if type(value) is not int or not 1 <= value <= 2147483647:
+            raise ValueError("معرف الفرع أو العملة أو مركز التكلفة غير صالح.")

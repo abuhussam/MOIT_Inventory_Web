@@ -26,7 +26,7 @@ from .gl_store import GeneralLedgerService
 from .master_store import MasterDataService
 from .ops_store import OperationsService
 from .treasury_store import TreasuryService
-from .validators import nvarchar, validate_finite_number, validate_iso_date
+from .validators import validate_document_references, nvarchar, validate_finite_number, validate_iso_date
 from .vat_engine import compute_invoice_vat, compute_lines_vat
 
 PAY_TYPE_AR = {"CREDIT": "آجل (ذمم موردين)", "CASH": "نقدي (صندوق)", "BANK": "تحويل بنكي"}
@@ -494,6 +494,7 @@ class PurchasingService:
 
     @financial_operation
     def create_purchase_invoice(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
+        validate_document_references(data)
         inv_date = validate_iso_date(data.get("invoice_date"), "تاريخ الفاتورة")
         due_date = validate_iso_date(data.get("due_date"), "تاريخ الاستحقاق") if data.get("due_date") else inv_date
         sup_id = int(data.get("supplier_id") or 0)

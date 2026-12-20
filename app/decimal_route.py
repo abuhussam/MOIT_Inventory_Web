@@ -79,6 +79,8 @@ class FinancialInput(BaseModel):
             kind = _numeric_kind(cls, field)
             values = value if kind == "ids" else (value,) if kind is int else ()
             bound = 2**63 if field in {"count_id", "lot_id", "snapshot_id"} else 2**31
+            if field in {"branch_id", "currency_id", "cost_center_id"} and any(n <= 0 for n in values):
+                raise ValueError("معرف الفرع أو العملة أو مركز التكلفة يجب أن يكون موجباً.")
             if any(not -bound <= n < bound for n in values):
                 raise ValueError("المعرّف خارج سعة الحقل.")
         return value

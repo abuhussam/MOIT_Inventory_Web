@@ -1381,6 +1381,12 @@ class BusinessCycle:
                       cash_box_id=self.box["cash_box_id"],voucher_date=self.today,branch_id=self.branch,
                       counter_account_id=cap,currency_id=self.base,exchange_rate=1,
                       amount_foreign=1100,description=name, party_name="تجربة 00001")
+            for field in ("branch_id","currency_id","cost_center_id"):
+                self.call('POST','/api/treasury/vouchers',status=422,
+                          json={**data, field:0, "request_id":str(uuid4())})
+            for field in ("branch_id","counter_account_id","cost_center_id"):
+                self.call('POST','/api/treasury/vouchers',status=400,
+                          json={**data, field:2147483601, "request_id":str(uuid4())})
             submitted=self.post('/api/treasury/vouchers',**data)
             voucher=submitted["voucher"]
             self.ev.equal(name+" waiting",voucher["status"],"PENDING_APPROVAL")

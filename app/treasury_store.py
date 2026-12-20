@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 from .accounting_store import AccountingCoreService
 from .db import DataStore, DemoDataStore, SqlServerDataStore
 from .gl_store import GeneralLedgerService
-from .validators import document_caption, nvarchar, validate_date_range, validate_finite_number, validate_iso_date
+from .validators import validate_document_references, document_caption, nvarchar, validate_date_range, validate_finite_number, validate_iso_date
 
 VOUCHER_TYPE_AR = {"RECEIPT": "سند قبض", "PAYMENT": "سند صرف"}
 METHOD_AR = {"CASH": "نقدي (صندوق)", "BANK": "تحويل بنكي", "CHEQUE": "شيك مؤجل"}
@@ -629,6 +629,7 @@ class TreasuryService:
     # ---------------- TREASURY VOUCHERS (RECEIPT & PAYMENT) ----------------
     @financial_operation
     def create_voucher(self, data: Dict[str, Any], actor_id: int, *, _pending=None) -> Dict[str, Any]:
+        validate_document_references(data)
         vtype = str(data.get("voucher_type") or "").strip().upper()
         if vtype not in ("RECEIPT", "PAYMENT"):
             raise ValueError("نوع السند يجب أن يكون RECEIPT (قبض) أو PAYMENT (صرف).")
@@ -654,7 +655,7 @@ class TreasuryService:
             raise ValueError("لم يتم تعيين عملة أساسية للنظام.")
         cur_id = int(data.get("currency_id") or base_cur["currency_id"])
         cur_obj = curs.get(cur_id)
-        if not cur_obj:
+        if not cur_obj or not cur_obj.get("is_active", True):
             raise ValueError("العملة المحددة غير موجودة.")
         if cur_obj["is_base"]:
             rate = 1.0
@@ -671,7 +672,14 @@ class TreasuryService:
 
         # Resolve Branch & Treasury Account
         branches = self.acct.list_branches()
+        if not branches:
+            raise ValueError("لا يوجد فرع معرّف.")
         br_id = int(data.get("branch_id") or next((b["branch_id"] for b in branches if b.get("is_main")), branches[0]["branch_id"]))
+        if not any(b["branch_id"] == br_id and b.get("is_active", True) for b in branches):
+            raise ValueError("الفرع غير موجود أو موقوف.")
+        if cc_id is not None and not any(c["cost_center_id"] == cc_id for c in
+                                         self.acct.list_cost_centers(include_inactive=False)):
+            raise ValueError("مركز التكلفة غير موجود أو موقوف.")
         settings = self.gl.get_settings()
 
         cash_box_id: Optional[int] = None
@@ -885,6 +893,9 @@ class TreasuryService:
             if any(_pending[3].get(k) != value for k, value in expected.items()):
                 raise ValueError("بيانات السند لا تطابق طلب الاعتماد.")
         if _pending is None and self.approvals is not None and self.approvals.requires_approval(amt_b):
+            # A draft must not queue an invalid or inactive posting account.
+            # The checker validates again, against the current master data.
+            self.gl._prepare_and_validate_lines(vdate, lines)
             # The original request id owns the submission receipt. Approval is a
             # separate conditional transition, not a second submit with the same id.
             clean_payload = {k: v for k, v in data.items() if not str(k).startswith("_") and k != "request_id"}

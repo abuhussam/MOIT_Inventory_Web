@@ -30,7 +30,7 @@ from .master_store import MasterDataService
 from .ops_store import OperationsService
 from .purchasing_store import PurchasingService
 from .treasury_store import TreasuryService
-from .validators import nvarchar, validate_finite_number, validate_iso_date
+from .validators import validate_document_references, nvarchar, validate_finite_number, validate_iso_date
 from .vat_engine import compute_invoice_vat, compute_lines_vat
 
 SALE_PAY_AR = {"CASH": "نقدي (صندوق)", "BANK": "تحويل بنكي", "CREDIT": "آجل (ذمم عملاء)", "MIXED": "دفع مختلط"}
@@ -570,6 +570,7 @@ class SalesService:
     # ---------------- SALES INVOICES & POS ----------------
     @financial_operation
     def create_sales_invoice(self, data: Dict[str, Any], actor_id: int) -> Dict[str, Any]:
+        validate_document_references(data)
         from .pos_drafts import guard_invoice_request
         guard_invoice_request(self.store,data.get("request_id"),actor_id)
         inv_date = validate_iso_date(data.get("invoice_date"), "تاريخ الفاتورة")
@@ -600,6 +601,8 @@ class SalesService:
         # Cost Center (auto-resolve if SALES_REVENUE or COGS requires cost center)
         ccs = self.acct.list_cost_centers(include_inactive=False)
         cc_id = int(data["cost_center_id"]) if data.get("cost_center_id") not in (None, "", 0) else (int(ccs[0]["cost_center_id"]) if ccs else None)
+        if cc_id is not None and not any(c["cost_center_id"] == cc_id for c in ccs):
+            raise ValueError("مركز التكلفة غير موجود أو موقوف.")
 
         # Currency & FX rate
         curs = {c["currency_id"]: c for c in self.acct.list_currencies()}
