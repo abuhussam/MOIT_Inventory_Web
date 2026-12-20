@@ -689,5 +689,21 @@ with sync_playwright() as p:
         assert groups.evaluate('writes') == 0
         groups.close()
         results.append({'browser':name,'case':'Cancel group edit keeps or discards without writing','status':'PASS'})
+        assets = browser.new_page()
+        assets.set_content('<main></main>')
+        assets.add_script_tag(content=source('assets.js'))
+        for add in (False, True, False):
+            assets.evaluate("""async can_add => {
+              await FixedAssetsUI.render({screen_name:'FixedAssets',can_add},
+                document.querySelector('main'),{escapeHtml:String,apiFetch:async () => ({items:[]})});
+            }""", add)
+            assert assets.locator('#faContentBody table').count() == 1
+            for key in ('faToggleAddBtn', 'faSaveAssetBtn', 'faPeriodYm', 'faRunDeprBtn'):
+                assert assets.locator('#'+key).count() == int(add)
+            if add:
+                assets.click('#faToggleAddBtn')
+                assert assets.locator('#faSaveAssetBtn').is_visible()
+        assets.close()
+        results.append({'browser':name,'case':'Fixed assets and depreciation follow the add grant','status':'PASS'})
         browser.close()
 print(json.dumps(results, ensure_ascii=False, indent=2))

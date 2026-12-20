@@ -32,17 +32,17 @@
             <h3 style="margin:0 0 4px 0;font-size:18px;">سجل الأصول الثابتة والإهلاك الشهري (IAS 16)</h3>
             <div style="font-size:12.5px;color:var(--muted);">إدارة الأصول الثابتة، تشغيل الإهلاك الشهري بالقسط الثابت (مع منع التكرار)، واستبعاد الأصول بقيود متوازنة</div>
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;">
+          ${item.can_add ? `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;">
             <div>
               <label style="display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;">فترة الإهلاك (YYYY-MM)</label>
               <input id="faPeriodYm" type="month" class="input" value="${defYm}" style="min-width:140px;">
             </div>
             <button id="faRunDeprBtn" class="btn btn-primary" type="button">تشغيل إهلاك الشهر</button>
             <button id="faToggleAddBtn" class="btn btn-secondary" type="button">+ إضافة أصل ثابت</button>
-          </div>
+          </div>` : ''}
         </div>
 
-        <div id="faAddFormBox" style="display:none;padding:14px;border-radius:10px;background:var(--surface-soft, rgba(148,163,184,0.06));margin-bottom:16px;">
+        ${item.can_add ? `<div id="faAddFormBox" style="display:none;padding:14px;border-radius:10px;background:var(--surface-soft, rgba(148,163,184,0.06));margin-bottom:16px;">
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:10px;">
             <div><label style="font-size:11.5px;color:var(--muted);">اسم الأصل</label><input id="faName" class="input" type="text" placeholder="مثال: ثلاجة عرض مركزية"></div>
             <div><label style="font-size:11.5px;color:var(--muted);">الفئة</label><input id="faCat" class="input" type="text" value="معدات وأجهزة"></div>
@@ -52,7 +52,7 @@
             <div><label style="font-size:11.5px;color:var(--muted);">العمر الإنتاجي (أشهر)</label><input id="faLife" class="input" type="number" min="1" max="1200" value="60"></div>
           </div>
           <button id="faSaveAssetBtn" class="btn btn-primary" type="button">حفظ الأصل في السجل</button>
-        </div>
+        </div>` : ''}
 
         <div id="faContentBody"><div style="padding:20px;text-align:center;color:var(--muted);">جاري تحميل سجل الأصول الثابتة...</div></div>
       </div>
@@ -117,6 +117,7 @@
         body.innerHTML = `<div style="padding:16px;color:var(--danger, #ef4444);">تعذّر تحميل سجل الأصول: ${escapeHtml(err.message || String(err))}</div>`;
       }
     }
+    if (!item.can_add) return loadData();
 
     document.getElementById('faToggleAddBtn').addEventListener('click', () => {
       const box = document.getElementById('faAddFormBox');

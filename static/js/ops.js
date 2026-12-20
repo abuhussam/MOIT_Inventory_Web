@@ -222,7 +222,7 @@
                       <td class="mono">${r.lines_count}</td>
                       <td><span class="pill ${r.is_cancelled ? 'pill-out' : 'pill-ok'}">${r.is_cancelled ? 'ملغى' : 'معتمد'}</span></td>
                       <td class="action-btns">
-                        <button class="btn btn-sm view-tx" data-id="${r.trans_id}">عرض / طباعة</button>
+                        <button class="btn btn-sm view-tx" data-id="${r.trans_id}">${item.can_print ? 'عرض / طباعة' : 'عرض'}</button>
                         ${item.can_add ? `<button class="btn btn-sm btn-teal dup-tx" data-id="${r.trans_id}" title="تكرار السند بتاريخ اليوم">تكرار</button>` : ''}
                         ${(!r.is_cancelled && item.can_edit) ? `<button class="btn btn-sm edit-tx" data-id="${r.trans_id}">تعديل</button>` : ''}
                         ${(!r.is_cancelled && item.can_delete) ? `<button class="btn btn-sm btn-danger cancel-tx" data-id="${r.trans_id}">إلغاء</button>` : ''}

@@ -1135,7 +1135,7 @@
                     <td><span class="pill ${u.is_active ? 'pill-ok' : 'pill-out'}">${u.is_active ? 'نشط' : 'موقوف'}</span></td>
                     <td class="action-btns">
                       ${item.can_edit ? `<button class="btn btn-sm edit-u" data-id="${u.user_id}">تعديل</button>` : ''}
-                      ${item.can_edit ? `<button class="btn btn-sm btn-primary perm-u" data-id="${u.user_id}">مصفوفة الصلاحيات (21)</button>` : ''}
+                      ${item.can_edit ? `<button class="btn btn-sm btn-primary perm-u" data-id="${u.user_id}">مصفوفة الصلاحيات</button>` : ''}
                     </td>
                   </tr>`).join('')}
               </tbody>
@@ -1172,7 +1172,7 @@
       const openPermMatrix = async (u) => {
         const res = await apiFetch(`/api/master/users/${u.user_id}/permissions`);
         const matrix = res.items || [];
-        openDynamicModal(`مصفوفة الصلاحيات (21 شاشة) — ${escapeHtml(u.full_name)}`, `
+        openDynamicModal(`مصفوفة الصلاحيات (${matrix.length} شاشة) — ${escapeHtml(u.full_name)}`, `
           <form>
             <div class="toolbar" style="margin-bottom:12px;">
               <div class="toolbar-group">
