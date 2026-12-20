@@ -539,6 +539,17 @@ with sync_playwright() as p:
         report = browser.new_page()
         report.set_content('<header>OUTSIDE</header><main></main>')
         report.add_script_tag(content=source('erp-ui-pro.js'))
+        amounts = report.evaluate("""() => {
+          const calc = ErpInputPro.invoicePreview;
+          const rows = Array.from({length:41}, (_,i) => ({
+            qty: (i+1.125).toFixed(3), price: ((i+1)*1.0001).toFixed(4)}));
+          const half = {qty:'٠٫٥', price:'٠٫٠٠٠١'};
+          const fx = calc([{qty:'1',price:'1.0001'}],'0.0002','0.0002','1.5',['1.0001']);
+          return [calc(rows).net,calc([half,half]).net,fx.net,fx.capital,
+                  calc([half],'0','0','').net,calc([{qty:'1',price:''}]).net];
+        }""")
+        assert amounts == ['23,931.0181','0.0002','1.5002','2.5003','غير متوفر','غير متوفر'], amounts
+        results.append({'browser':name,'case':'Invoice and POS line rounding before sum','status':'PASS'})
         report.add_script_tag(content=source('vat.js'))
         values = report.evaluate("""async () => {
           const root = document.querySelector('main'), pending = [];

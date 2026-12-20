@@ -152,6 +152,32 @@
     const value = Number(normalized);
     return Number.isFinite(value) && value >= min && canon(String(value)) === exact ? value : null;
   }
+  // Same order as product()/add_amount() on the server: round each
+  // non-negative extension HALF_UP before adding it. Display only.
+  function invoicePreview(rows, discount = '0', tax = '0', rate = '1', charges = []) {
+    const scaled = (raw, digits) => {
+      const amount = parseFinancialDecimal(raw, digits);
+      if (amount === null) return null;
+      const [whole, fraction = ''] = String(amount).split('.');
+      return BigInt(whole + fraction.padEnd(digits, '0'));
+    };
+    const show = n => n === null ? 'غير متوفر' :
+      (n / 10000n).toLocaleString('en-US') + '.' + String(n % 10000n).padStart(4, '0');
+    const add = (a, b) => a === null || b === null ? null : a + b;
+    const amounts = rows.map(row => {
+      if (row === null) return 0n; // blank item selector, also skipped on submit
+      const quantity = scaled(row.qty, 3), price = scaled(row.price, 4);
+      return quantity === null || quantity === 0n || price === null ? null :
+        (quantity * price + 500n) / 1000n;
+    });
+    const subtotal = amounts.reduce(add, 0n);
+    const disc = scaled(discount, 4), extra = scaled(tax, 4), fx = scaled(rate, 6);
+    const landed = charges.reduce((sum, raw) => add(sum, scaled(raw, 4)), 0n);
+    const net = subtotal === null || disc === null || extra === null || disc > subtotal || !fx ?
+      null : ((subtotal - disc + extra) * fx + 500000n) / 1000000n;
+    return {lines: amounts.map(show), net: show(net), landed: show(landed), capital: show(add(net, landed))};
+  }
+
   function requireFinancialDecimal(el, precision, min, label) {
     const value = parseFinancialDecimal(el.value, precision, min);
     if (value === null) {
@@ -1283,6 +1309,7 @@
   window.ErpInputPro = {
     normalizeDigits,
     parseFinancialDecimal,
+    invoicePreview,
     requireFinancialDecimal,
     parseInvoicePaste,
     attachInvoicePaste,

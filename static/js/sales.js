@@ -576,14 +576,14 @@
         bd.querySelector('#siBnkW').style.display = pSel.value === 'BANK' ? 'block' : 'none';
       });
       const recalc = () => {
-        let sub = 0;
-        bd.querySelectorAll('#siLinesBody tr').forEach((tr) => {
-          const lt = Number(tr.querySelector('.si-qty').value || 0) * Number(tr.querySelector('.si-pr').value || 0);
-          tr.querySelector('.si-lt').textContent = fmtNum(lt);
-          sub += lt;
-        });
-        const disc = Number(bd.querySelector('#siDisc').value || 0);
-        bd.querySelector('#siNetTot').textContent = fmtNum(Math.max(0, sub - disc + Number(bd.querySelector('[name=tax_foreign]').value)));
+        const rows = Array.from(bd.querySelectorAll('#siLinesBody tr'));
+        const data = rows.map(tr => tr.querySelector('.si-it').value ? {
+          qty: tr.querySelector('.si-qty').value, price: tr.querySelector('.si-pr').value
+        } : null);
+        const totals = window.ErpInputPro.invoicePreview(data,
+          bd.querySelector('#siDisc').value, bd.querySelector('[name=tax_foreign]').value);
+        rows.forEach((tr, i) => { tr.querySelector('.si-lt').textContent = totals.lines[i]; });
+        bd.querySelector('#siNetTot').textContent = totals.net;
       };
       bd.querySelector('[name=tax_foreign]').addEventListener('input', recalc);
       bd.querySelector('#siDisc').addEventListener('input', recalc);
@@ -1154,7 +1154,7 @@
       renderVersion++;
 
       const filtered = itemsList;
-      const subtotal = cart.reduce((acc, c) => acc + c.qty * c.price, 0);
+      const subtotal = window.ErpInputPro.invoicePreview(cart);
 
       container.innerHTML = `
         ${pilotPanel()}
@@ -1191,7 +1191,7 @@
                       <td>${escapeHtml(c.item_name)}<div style="font-size:12px;color:var(--muted);">${escapeHtml(c.unit_name || String(c.unit_id))}</div></td>
                       <td><input type="number" required min="0.001" step="0.001" class="input mono pos-c-qty" data-idx="${idx}" value="${c.qty}" style="width:65px;padding:4px 6px;"></td>
                       <td><input type="number" required min="0" step="0.0001" class="input mono pos-c-pr" data-idx="${idx}" value="${c.price}" style="width:82px;padding:4px 6px;"></td>
-                      <td class="mono pos-line-total">${fmtNum(c.qty * c.price)}</td>
+                      <td class="mono pos-line-total">${subtotal.lines[idx]}</td>
                       <td><button type="button" class="btn btn-sm btn-danger pos-c-rm" data-idx="${idx}">✕</button></td>
                     </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:18px;">اضغط على أي صنف لإضافته للسلة</td></tr>'}
                 </tbody>
@@ -1199,7 +1199,7 @@
             </div>
             <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border-radius:12px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);margin-bottom:12px;">
               <strong>الإجمالي المطلوب:</strong>
-              <strong id="posSubtotal" class="mono" style="font-size:20px;color:var(--emerald);">${fmtNum(subtotal)}</strong>
+              <strong id="posSubtotal" class="mono" style="font-size:20px;color:var(--emerald);">${subtotal.net}</strong>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               ${item.can_add ? '<button type="button" id="posPayCash" class="btn btn-primary" style="flex:1;">💵 بيع نقدي فوري</button><button type="button" id="posPayBank" class="btn" style="flex:1;">🏦 بيع بنكي</button>' : ''}
@@ -1313,9 +1313,9 @@
           if (validateCart()) {
             numericInputs().forEach(field => {
               const row = cart[Number(field.dataset.idx)];
-              field.closest('tr').querySelector('.pos-line-total').textContent = fmtNum(row.qty * row.price);
+              field.closest('tr').querySelector('.pos-line-total').textContent = window.ErpInputPro.invoicePreview([row]).lines[0];
             });
-            container.querySelector('#posSubtotal').textContent = fmtNum(cart.reduce((sum,row)=>sum+row.qty*row.price,0));
+            container.querySelector('#posSubtotal').textContent = window.ErpInputPro.invoicePreview(cart).net;
           }
         });
       });

@@ -590,25 +590,24 @@
       const curSel = bd.querySelector('#piCurSel');
       const rateInp = bd.querySelector('#piRateInp');
       const recalc = () => {
-        const rate = rateInp.value ? Number(rateInp.value) : NaN;
-        let subF = 0;
-        bd.querySelectorAll('#piLinesBody tr').forEach((tr) => {
-          const lt = Number(tr.querySelector('.pi-qty').value || 0) * Number(tr.querySelector('.pi-pr').value || 0);
-          tr.querySelector('.pi-lt').textContent = fmtNum(lt);
-          subF += lt;
-        });
-        let lcB = 0;
-        bd.querySelectorAll('#piLcBody tr').forEach((tr) => { lcB += Number(tr.querySelector('.lc-amt').value || 0); });
-        const netB = (subF - Number(bd.querySelector('[name=discount_foreign]').value) + Number(bd.querySelector('[name=tax_foreign]').value)) * rate;
-        bd.querySelector('#piNetBase').textContent = fmtNum(netB);
-        bd.querySelector('#piLcTot').textContent = fmtNum(lcB);
-        bd.querySelector('#piCapTot').textContent = fmtNum(netB + lcB);
+        const rows = Array.from(bd.querySelectorAll('#piLinesBody tr'));
+        const data = rows.map(tr => tr.querySelector('.pi-it').value ? {
+          qty: tr.querySelector('.pi-qty').value, price: tr.querySelector('.pi-pr').value
+        } : null);
+        const totals = window.ErpInputPro.invoicePreview(data,
+          bd.querySelector('[name=discount_foreign]').value, bd.querySelector('[name=tax_foreign]').value,
+          rateInp.value, Array.from(bd.querySelectorAll('#piLcBody .lc-amt'), el => el.value));
+        rows.forEach((tr, i) => { tr.querySelector('.pi-lt').textContent = totals.lines[i]; });
+        bd.querySelector('#piNetBase').textContent = totals.net;
+        bd.querySelector('#piLcTot').textContent = totals.landed;
+        bd.querySelector('#piCapTot').textContent = totals.capital;
       };
       let rateVersion = 0;
       const refreshRate = async () => {
         const version = ++rateVersion;
         const day = bd.querySelector('[name=invoice_date]').value;
         rateInp.value = '';
+        recalc();
         try {
           const data = await apiFetch(`/api/accounting/effective-rate?currency_id=${curSel.value}&on_date=${day}`);
           if (version === rateVersion) rateInp.value = data.exchange_rate;
@@ -639,6 +638,7 @@
           const bu = opt ? opt.getAttribute('data-unit') : '';
           // Never retain the previous item's unit when the association is missing.
           unSel.value = bu || '';
+          recalc();
         });
         tr.querySelector('.pi-qty').addEventListener('input', recalc);
         tr.querySelector('.pi-pr').addEventListener('input', recalc);
