@@ -25,3 +25,24 @@ class ReportExportPermissionsTests(unittest.TestCase):
                 store.permissions[2]["TransactionReportsAdvanced"]={"can_view":True}
                 self.assertEqual(client.get(read,params={"oil_only":"true"}).status_code,200)
                 self.assertEqual(client.get(export,params={"oil_only":"true"}).status_code,200)
+
+    def test_journal_detail_respects_current_print_permission_across_screens(self):
+        from types import SimpleNamespace
+        from fastapi import FastAPI
+        from app.routes_gl import build_gl_router
+        original = {"journal_id": 3}
+        gl = SimpleNamespace(store=None, get_journal_detail=lambda journal_id: original)
+        permissions = {"AccountLedger": {"can_view": True, "can_print": True},
+                       "GeneralJournal": {"can_view": True, "can_print": False}}
+        session = SimpleNamespace(permissions=permissions)
+        app = FastAPI()
+        app.include_router(build_gl_router(gl, lambda: session))
+        with TestClient(app) as client:
+            for allowed in (False, True, False):
+                permissions["GeneralJournal"]["can_print"] = allowed
+                res = client.get("/api/gl/journals/3")
+                self.assertEqual(res.status_code, 200)
+                self.assertIs(res.json()["can_print"], allowed)
+                self.assertNotIn("can_print", original)
+            permissions["GeneralJournal"]["can_view"] = False
+            self.assertEqual(client.get("/api/gl/journals/3").status_code, 403)

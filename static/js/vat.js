@@ -44,7 +44,7 @@
               <input id="vatDateTo" type="date" class="input" value="${defaultTo}" style="min-width:140px;">
             </div>
             <button id="vatRefreshBtn" class="btn btn-primary" type="button">تحديث الإقرار</button>
-            <button id="vatPrintBtn" class="btn btn-secondary" type="button">طباعة الإقرار</button>
+            ${item.can_print === true ? '<button id="vatPrintBtn" class="btn btn-secondary" type="button">طباعة الإقرار</button>' : ''}
           </div>
         </div>
         <div id="vatReturnBody"><div style="padding:24px;text-align:center;color:var(--muted);">جاري تحميل بيانات الإقرار الضريبي...</div></div>
@@ -189,7 +189,7 @@
     }
 
     document.getElementById('vatRefreshBtn').addEventListener('click', loadData);
-    document.getElementById('vatPrintBtn').addEventListener('click', () => {
+    document.getElementById('vatPrintBtn')?.addEventListener('click', () => {
       if (window.ErpPrintPro && typeof window.ErpPrintPro.printElement === 'function') {
         window.ErpPrintPro.printElement(document.getElementById('vatReturnRoot'), 'إقرار ضريبة القيمة المضافة');
       } else {

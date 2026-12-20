@@ -59,7 +59,7 @@
                 <td>${statusBadge(r.status)}</td>
                 <td class="mono">${escapeHtml(r.maker_at || '')}</td>
                 <td>
-                  ${r.status === 'PENDING'
+                  ${r.status === 'PENDING' && item.can_edit === true
                     ? `<div style="display:flex;gap:6px;flex-wrap:wrap;">
                          <button class="btn btn-primary btn-sm apr-approve-btn" data-id="${r.request_id}" type="button">اعتماد وترحيل</button>
                          <button class="btn btn-secondary btn-sm apr-reject-btn" data-id="${r.request_id}" type="button">رفض</button>
@@ -188,12 +188,12 @@
             <h3 style="margin:0 0 4px 0;font-size:18px;">دليل تشغيل المحاسب المبسط (${escapeHtml(g.version || 'v19.0')})</h3>
             <div style="font-size:12.5px;color:var(--muted);">مرجع عملي خطوة بخطوة مخصص تلقائيًا لإعدادات منشأتك: <strong>${escapeHtml(g.organization_name || '')}</strong> (القالب: ${escapeHtml(g.active_preset || '')})</div>
           </div>
-          <button id="guidePrintBtn" class="btn btn-primary" type="button">طباعة الدليل</button>
+          ${item.can_print === true ? '<button id="guidePrintBtn" class="btn btn-primary" type="button">طباعة الدليل</button>' : ''}
         </div>
         ${sectionsHtml}
       `;
 
-      document.getElementById('guidePrintBtn').addEventListener('click', () => {
+      document.getElementById('guidePrintBtn')?.addEventListener('click', () => {
         if (window.ErpPrintPro && typeof window.ErpPrintPro.printElement === 'function') {
           window.ErpPrintPro.printElement(document.getElementById('accountantGuideRoot'), 'دليل تشغيل المحاسب المبسط');
         } else {

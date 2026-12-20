@@ -11,7 +11,7 @@ from .gl_store import GeneralLedgerService
 from .posting_transaction import financial_operation, PostingConflict
 from pydantic import Field
 from .decimal_route import DecimalJSONRoute, FinancialInput
-from .permissions import enforce_permission
+from .permissions import enforce_permission, has_permission
 from .security import build_content_disposition
 
 
@@ -114,7 +114,10 @@ def build_gl_router(
     def api_get_journal(journal_id: int, session=Depends(get_current_session)):
         enforce_permission(session.permissions, "GeneralJournal", "view")
         try:
-            return gl_svc.get_journal_detail(journal_id)
+            # The same dialog also opens from the account ledger. Evaluate
+            # the journal permission on this read, never the caller's screen.
+            return {**gl_svc.get_journal_detail(journal_id),
+                    "can_print": has_permission(session.permissions, "GeneralJournal", "print")}
         except Exception as exc:
             raise _map_err(exc)
 

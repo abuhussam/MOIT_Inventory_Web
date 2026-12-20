@@ -126,7 +126,7 @@
         </form>
       </div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
-        <button type="button" id="glPrintJvBtn" class="btn btn-primary">🖨️ طباعة A4 (QR)</button>
+        ${j.can_print === true ? '<button type="button" id="glPrintJvBtn" class="btn btn-primary">🖨️ طباعة A4 (QR)</button>' : ''}
         ${(canReverse && j.status === 'POSTED') ? '<button type="button" id="glShowRevBtn" class="btn btn-danger">↩️ عكس القيد (قيد عكسي)</button>' : ''}
         <button type="button" class="btn gl-m-close">إغلاق</button>
       </div>`;
