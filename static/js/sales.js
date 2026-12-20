@@ -133,7 +133,7 @@
                   <div class="field"><label>الحالة</label><select name="is_active" class="input"><option value="1" ${g.is_active !== false ? 'selected' : ''}>نشطة</option><option value="0" ${g.is_active === false ? 'selected' : ''}>موقوفة</option></select></div>
                 </div>
                 <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px;">
-                  <button type="button" class="btn sal-m-close">إلغاء</button>
+                  <button type="button" class="btn sls-m-close">إلغاء</button>
                   <button type="submit" class="btn btn-primary">حفظ التعديلات</button>
                 </div>
               </form>`, async (form, close) => {

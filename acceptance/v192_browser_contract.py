@@ -660,5 +660,34 @@ with sync_playwright() as p:
         scanner.wait_for_function('stopped===1',timeout=4000)
         scanner.close()
         results.append({'browser':name,'case':'One undo per scan and late media cleanup','status':'PASS'})
+        groups = browser.new_page()
+        groups.set_content('<main></main>')
+        for module in ('erp-ui-pro.js', 'sales.js'):
+            groups.add_script_tag(content=source(module))
+        groups.evaluate("""async () => {
+          window.writes = 0;
+          const apiFetch = async (url, opts) => {
+            if (opts?.method && opts.method !== 'GET') writes++;
+            return {items:url === '/api/groups/customers' ?
+              [{group_id:1,group_code:'G1',group_name:'Original'}] : []};
+          };
+          await SalesUI.render({screen_name:'Customers',can_edit:true},
+            document.querySelector('main'),{apiFetch,escapeHtml:String});
+        }""")
+        groups.click('[data-subtab="groups"]')
+        groups.click('.edit-cus-grp-btn')
+        groups.fill('input[name="group_name"]', 'Unsaved')
+        cancel = groups.locator('form:has(input[name="group_name"]) button[type="button"]')
+        cancel.click()
+        groups.locator('.erp-confirm-go').wait_for(timeout=3500)
+        groups.locator('.erp-glass-backdrop').last.locator('button.erp-m-close').last.click()
+        groups.wait_for_selector('.erp-confirm-go', state='detached',timeout=3500)
+        assert groups.input_value('input[name="group_name"]') == 'Unsaved'
+        cancel.click()
+        groups.click('.erp-confirm-go')
+        groups.wait_for_selector('input[name="group_name"]',state='detached',timeout=3500)
+        assert groups.evaluate('writes') == 0
+        groups.close()
+        results.append({'browser':name,'case':'Cancel group edit keeps or discards without writing','status':'PASS'})
         browser.close()
 print(json.dumps(results, ensure_ascii=False, indent=2))
