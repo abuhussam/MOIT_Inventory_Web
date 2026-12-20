@@ -273,3 +273,36 @@ class ApprovalIntegrity(unittest.TestCase):
         with self.assertRaises(ValidationError):
             UnitPayload(unit_name='ك'*99+'🚚')
         self.assertEqual(UnitPayload(unit_name='ك'*98+'🚚').unit_name,'ك'*98+'🚚')
+
+
+class PurchaseBatchIntegrity(unittest.TestCase):
+    def test_bounded_columns_order_and_failure_propagation(self):
+        from app.purchasing_store import PurchasingService
+        fields = ("line_no item_id unit_id quantity conversion_factor base_quantity unit_price_foreign "
+                  "line_total_foreign line_total_base allocated_landed_cost_base effective_unit_cost_base "
+                  "vat_treatment vat_rate vat_mode line_discount_foreign line_taxable_foreign "
+                  "line_vat_foreign line_taxable_base line_vat_base is_vat_recoverable").split()
+        rows = [dict.fromkeys(fields) for _ in range(101)]
+        for i, row in enumerate(rows):
+            row.update({field: i * 100 + j for j, field in enumerate(fields)})
+            row['vat_mode'] = 'EXCLUSIVE'
+            row['vat_treatment'] = 'STANDARD'
+            row['unit_price_foreign'] = D("1.0001") + i
+        for size in (1, 19, 20, 21, 40, 41, 100, 101):
+            cur = Mock()
+            PurchasingService._insert_purchase_lines(cur, 9, rows[:size])
+            self.assertEqual(cur.execute.call_count, (size + 19) // 20)
+            actual = []
+            for call in cur.execute.call_args_list:
+                sql, params = call.args
+                self.assertEqual(sql.count('?'), len(params))
+                self.assertNotIn('EXCLUSIVE', sql)
+                self.assertLessEqual(len(params), 420)
+                actual.extend(params)
+            expected = [v for row in rows[:size] for v in (9, *(row[k] for k in fields))]
+            self.assertEqual(expected, actual)
+        cur = Mock()
+        cur.execute.side_effect = [None, RuntimeError('batch interrupted')]
+        with self.assertRaisesRegex(RuntimeError, 'batch interrupted'):
+            PurchasingService._insert_purchase_lines(cur, 9, rows)
+        self.assertEqual(cur.execute.call_count, 2)

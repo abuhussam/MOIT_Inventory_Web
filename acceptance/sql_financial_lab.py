@@ -342,6 +342,57 @@ def run(server, evidence=None, *, comparison=False):
             saved=json.loads(Path(evidence).read_text(encoding='utf-8'))
             saved["invoice_sizes"]=timings
             saved["odbc_diagnostics"]=profiles
+            # Candidate-only correctness check after timing. The pinned reference
+            # uses this runner too, but has no bounded line writer.
+            if hasattr(svc, "_insert_purchase_lines"):
+                from app.posting_transaction import BorrowedConnection
+                from acceptance.sql_business_lab import BusinessCycle
+                from types import SimpleNamespace
+                def digest():
+                    return BusinessCycle.business_digest(SimpleNamespace(store=state.store))
+                checks = []
+                before_batch = digest()
+                original = BorrowedConnection.cursor
+                class BatchInterrupted(Exception):
+                    pass
+                class BatchCursor:
+                    def __init__(self, cursor):
+                        self.cursor = cursor
+                    def __getattr__(self, name):
+                        return getattr(self.cursor, name)
+                    def execute(self, sql, *args, **kwargs):
+                        result = self.cursor.execute(sql, *args, **kwargs)
+                        if "INSERT INTO dbo.PurchaseInvoiceLines" in sql:
+                            sizes_seen.append(sql.count("?") // 21)
+                            if len(sizes_seen) == stop:
+                                self.cursor.close()
+                                raise BatchInterrupted()
+                        return self if result is self.cursor else result
+                sample = dict(purchase, request_id=str(uuid4()), lines=[
+                    dict(item_id=key, unit_id=uid, quantity=i+1, unit_price_foreign=101+i)
+                    for i,key in enumerate(items[:41])])
+                for stop in (2, 3):
+                    sizes_seen = []
+                    try:
+                        with patch.object(BorrowedConnection, 'cursor',
+                                          lambda db: BatchCursor(original(db))):
+                            svc.create_purchase_invoice(sample, 1)
+                    except BatchInterrupted:
+                        pass
+                    else:
+                        raise AssertionError("missing purchase batch interruption")
+                    require(sizes_seen == [20, 20, 1][:stop], "line grouping")
+                    require(before_batch == digest(), "partial batch committed")
+                    checks.append(dict(after=stop, rows=sizes_seen, tables=len(before_batch), unchanged=True))
+                replay = svc.create_purchase_invoice(sample, 1)
+                actual = sorted(replay['lines'], key=lambda row: row['line_no'])
+                require(len(actual)==41 and all(
+                    row['item_id']==items[i] and row['unit_id']==uid and row['quantity']==i+1
+                    and row['unit_price_foreign']==101+i and row['line_total_foreign']==(101+i)*(i+1)
+                    for i,row in enumerate(actual)), "purchase batch line readback")
+                require(replay['net_total_base']==sum((101+i)*(i+1) for i in range(41)), "batch total")
+                saved["purchase_batch_recovery"] = dict(checks=checks, rows_verified=len(actual), status="PASS")
+
             Path(evidence).write_text(json.dumps(saved,indent=2),encoding='utf-8')
         return
 

@@ -36,6 +36,30 @@ PI_STATUS_AR = {"POSTED": "مرحّلة", "CANCELLED": "ملغاة بقيد عك
 class PurchasingService:
     """Enterprise Suppliers, Purchasing, Landed Cost & WAC Service."""
 
+    @staticmethod
+    def _insert_purchase_lines(cur, new_id, prepared_lines):
+        # Keep all parameters on the document cursor. Batches have at most
+        # 420 binds, below the SQL Server parameter and row constructor limits.
+        insert = """INSERT INTO dbo.PurchaseInvoiceLines
+                        (InvoiceId, [LineNo], ItemId, UnitId, Quantity, ConversionFactor, BaseQuantity,
+                         UnitPriceForeign, LineTotalForeign, LineTotalBase, AllocatedLandedCostBase, EffectiveUnitCostBase,
+                         VatTreatment, VatRate, VatMode, LineDiscountForeign, LineTaxableForeign, LineVatForeign, LineTaxableBase, LineVatBase, IsVatRecoverable, VatSnapshotRecorded) VALUES """
+        values = "(" + ", ".join(["?"] * 21) + ", 1)"
+        for start in range(0, len(prepared_lines), 20):
+            batch = prepared_lines[start:start + 20]
+            params = []
+            for pl in batch:
+                params.extend((
+                    new_id, pl["line_no"], pl["item_id"], pl["unit_id"], pl["quantity"],
+                    pl["conversion_factor"], pl["base_quantity"], pl["unit_price_foreign"],
+                    pl["line_total_foreign"], pl["line_total_base"], pl["allocated_landed_cost_base"],
+                    pl["effective_unit_cost_base"],
+                    pl["vat_treatment"], pl["vat_rate"], pl["vat_mode"], pl["line_discount_foreign"],
+                    pl["line_taxable_foreign"], pl["line_vat_foreign"], pl["line_taxable_base"], pl["line_vat_base"],
+                    pl["is_vat_recoverable"],
+                ))
+            cur.execute(insert + ", ".join([values] * len(batch)) + ";", tuple(params))
+
     def __init__(
         self,
         store: DataStore,
@@ -788,25 +812,7 @@ class PurchasingService:
                 ),
             )
             new_id = int(cur.fetchone()[0])
-            for pl in prepared_lines:
-                cur.execute(
-                    """
-                    INSERT INTO dbo.PurchaseInvoiceLines
-                        (InvoiceId, [LineNo], ItemId, UnitId, Quantity, ConversionFactor, BaseQuantity,
-                         UnitPriceForeign, LineTotalForeign, LineTotalBase, AllocatedLandedCostBase, EffectiveUnitCostBase,
-                         VatTreatment, VatRate, VatMode, LineDiscountForeign, LineTaxableForeign, LineVatForeign, LineTaxableBase, LineVatBase, IsVatRecoverable, VatSnapshotRecorded)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1);
-                    """,
-                    (
-                        new_id, pl["line_no"], pl["item_id"], pl["unit_id"], pl["quantity"],
-                        pl["conversion_factor"], pl["base_quantity"], pl["unit_price_foreign"],
-                        pl["line_total_foreign"], pl["line_total_base"], pl["allocated_landed_cost_base"],
-                        pl["effective_unit_cost_base"],
-                        pl["vat_treatment"], pl["vat_rate"], pl["vat_mode"], pl["line_discount_foreign"],
-                        pl["line_taxable_foreign"], pl["line_vat_foreign"], pl["line_taxable_base"], pl["line_vat_base"],
-                        pl["is_vat_recoverable"],
-                    ),
-                )
+            self._insert_purchase_lines(cur, new_id, prepared_lines)
             for lc in prepared_lcs:
                 cur.execute(
                     """
