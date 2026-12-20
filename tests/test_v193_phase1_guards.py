@@ -10,7 +10,8 @@ from app.ops_store import OperationsService
 
 
 class FakeCursor:
-    def __init__(self, inactive=(), missing=()):
+    def __init__(self, inactive=(), missing=(), links=None):
+        self.links = links
         self.calls = []
         self.inactive = set(inactive)
         self.missing = set(missing)
@@ -18,8 +19,17 @@ class FakeCursor:
 
     def execute(self, sql, params):
         self.calls.append((sql, params))
-        self.rows = ([(i, str(i), i not in self.inactive) for i in params if i not in self.missing]
-                     if 'dbo.Items' in sql else [(i,) for i in params if i not in self.missing])
+        if 'dbo.Items' in sql:
+            # LEFT JOIN preserves the item even if it has no active unit.
+            assert 'LEFT JOIN dbo.ItemUnits' in sql and 'U.IsActive=1' in sql
+            self.rows = []
+            for i in params:
+                if i in self.missing:
+                    continue
+                units = {1, i} if self.links is None else self.links.get(i, ())
+                self.rows.extend((i, str(i), i not in self.inactive, u) for u in units or [None])
+        else:
+            self.rows = [(i,) for i in params if i not in self.missing]
         return self
 
     def fetchall(self):
@@ -87,3 +97,11 @@ class Phase1Guards(unittest.TestCase):
     def test_missing_unit(self):
         with self.assertRaisesRegex(ValueError,'وحدة القياس'):
             self.check_lines([dict(item_id=1,unit_id=3)],FakeCursor(missing=[3]))
+
+    def test_existing_unit_must_belong_to_each_item(self):
+        for links in ({1: [1], 2: [2]}, {1: [1]}):
+            cursor = FakeCursor(links=links)
+            with self.subTest(links=links), self.assertRaisesRegex(ValueError, 'رابط نشط'):
+                self.check_lines([dict(item_id=i, unit_id=1) for i in (1, 2)], cursor)
+            self.assertTrue(cursor.closed)
+            self.assertEqual(len(cursor.calls), 2)
