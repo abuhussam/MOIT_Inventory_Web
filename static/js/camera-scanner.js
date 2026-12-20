@@ -42,7 +42,10 @@
     const onUndo = typeof opts.onUndo === 'function' ? opts.onUndo : null;
 
     let bd = document.getElementById('cameraScannerBackdrop');
-    if (bd) bd.remove();
+    if (bd) {
+      bd.querySelector('#csCloseBtn')?.click();
+      if (bd.isConnected) bd.remove();
+    }
     bd = document.createElement('div');
     bd.id = 'cameraScannerBackdrop';
     bd.className = 'modal-backdrop open';
@@ -89,6 +92,7 @@
     document.body.appendChild(bd);
 
     let stream = null;
+    let generation = 0;
     let scanTimer = null;
     let detector = null;
     let facingMode = 'environment';
@@ -125,6 +129,13 @@
     }
 
     function stopStream() {
+      generation++;
+      torchOn = false;
+      torchBtn.classList.remove('btn-primary');
+      torchBtn.disabled = false;
+      torchBtn.style.display = flipBtn.style.display = 'none';
+      videoEl.style.display = reticleEl.style.display = 'none';
+      statusEl.style.display = 'block';
       if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
       if (stream) {
         try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
@@ -134,7 +145,10 @@
     }
 
     function onVisChange() {
-      if (document.hidden) stopStream();
+      if (document.hidden) {
+        stopStream();
+        statusEl.textContent = 'توقفت الكاميرا. أعد فتح نافذة المسح لتشغيلها.';
+      }
     }
     function onEsc(ev) {
       if (ev.key === 'Escape') { ev.stopPropagation(); close(); }
@@ -165,13 +179,18 @@
       });
       histBox.querySelectorAll('.cs-undo').forEach((btn) => btn.addEventListener('click', async () => {
         const item = history[Number(btn.dataset.idx)];
-        if (!item || item.undone) return;
+        if (!item || item.undone || item.undoPending) return;
+        // Keep the lock on the history entry even if a new scan redraws the list.
+        item.undoPending = true;
+        btn.disabled = true;
         try {
           await onUndo(item.code);
           item.undone = true;
           playBeep(true);
           renderHistory();
         } catch (err) {
+          item.undoPending = false;
+          btn.disabled = false;
           playBeep(false);
           if (window.showToast) window.showToast(err.message || 'تعذّر التراجع عن المسحة.', 'error');
         }
@@ -223,17 +242,26 @@
 
     async function startCamera() {
       stopStream();
+      const token = generation;
+      const active = () => token === generation && bd.isConnected;
+      if (document.hidden) return;
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         statusEl.innerHTML = '⚠️ الكاميرا تتطلب اتصال <strong>HTTPS</strong> آمن (شغّل <code>start_server_https.bat</code>) — يمكنك استخدام قارئ الباركود USB/Bluetooth أو الإدخال اليدوي بالأسفل فوراً.';
         return;
       }
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
+        const incoming = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: facingMode }, width: { ideal: 1280 }, height: { ideal: 720 } },
           audio: false,
         });
+        if (!active()) {
+          incoming.getTracks().forEach(t => t.stop());
+          return;
+        }
+        stream = incoming;
         videoEl.srcObject = stream;
         await videoEl.play();
+        if (!active()) return;
         videoEl.style.display = 'block';
         reticleEl.style.display = 'block';
         statusEl.style.display = 'none';
@@ -248,6 +276,7 @@
           }
         }
 
+        if (!active()) return;
         if ('BarcodeDetector' in window) {
           detector = new window.BarcodeDetector({
             formats: ['qr_code', 'code_128', 'ean_13', 'ean_8', 'code_39', 'upc_a'],
@@ -257,7 +286,7 @@
             if (busy || videoEl.readyState < 2) return;
             try {
               const found = await detector.detect(videoEl);
-              if (found && found.length && found[0].rawValue) {
+              if (active() && found && found.length && found[0].rawValue) {
                 await handleScannedCode(found[0].rawValue);
               }
             } catch (_) {}
@@ -272,6 +301,8 @@
           statusEl.innerHTML = 'الكاميرا تعمل — افتح على <strong>Chrome Android</strong> للتعرف التلقائي أو استخدم قارئ USB/الإدخال اليدوي.';
         }
       } catch (err) {
+        if (!active()) return;
+        stopStream();
         statusEl.style.display = 'block';
         statusEl.innerHTML = '⚠️ تعذّر فتح الكاميرا (تحقق من صلاحية الكاميرا ومن تشغيل <code>start_server_https.bat</code>).<br>يمكنك الاستمرار فوراً بقارئ الباركود USB أو كتابة الكود بالأسفل.';
       }
@@ -281,11 +312,19 @@
       if (!stream) return;
       const track = stream.getVideoTracks()[0];
       if (!track) return;
-      torchOn = !torchOn;
+      const next = !torchOn;
+      const token = generation;
+      torchBtn.disabled = true;
       try {
-        await track.applyConstraints({ advanced: [{ torch: torchOn }] });
+        await track.applyConstraints({ advanced: [{ torch: next }] });
+        if (token !== generation) return;
+        torchOn = next;
         torchBtn.classList.toggle('btn-primary', torchOn);
-      } catch (_) {}
+      } catch (_) {
+        if (token === generation) window.showToast?.('تعذّر تغيير حالة الفلاش.', 'error');
+      } finally {
+        if (token === generation) torchBtn.disabled = false;
+      }
     });
 
     flipBtn.addEventListener('click', () => {

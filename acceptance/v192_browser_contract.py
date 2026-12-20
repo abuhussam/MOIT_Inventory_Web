@@ -634,5 +634,31 @@ with sync_playwright() as p:
             dict(counted_quantity=v, notes='001') for v in (0, 0, 2.125, 9.125)]
         inv.close()
         results.append({'browser':name,'case':'Inventory drafts, retry and exact compound count','status':'PASS'})
+        scanner = browser.new_page()
+        scanner.set_content('<main></main>')
+        scanner.add_script_tag(content=source('camera-scanner.js'))
+        scanner.evaluate("""() => {
+          window.calls = 0; window.stopped = 0;
+          Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{
+            getUserMedia:()=>new Promise(resolve=>{
+              window.resolveVideo = () => resolve({getTracks:()=>[{stop:()=>stopped++}]});
+            })
+          }});
+          CameraScanner.openScannerModal({continuous:true,
+            onCode:async code=>({label:code, recordHistory:true}),
+            onUndo:async()=>{calls++;await new Promise(resolve=>window.finish=resolve)}
+          });
+        }""")
+        scanner.fill('#csManualInput','001')
+        scanner.click('#csManualForm button')
+        scanner.locator('.cs-undo').dblclick()
+        assert scanner.evaluate('calls') == 1
+        scanner.evaluate('finish()')
+        scanner.wait_for_selector('.cs-undo', state='detached')
+        scanner.click('#csCloseBtn')
+        scanner.evaluate('resolveVideo()')
+        scanner.wait_for_function('stopped===1',timeout=4000)
+        scanner.close()
+        results.append({'browser':name,'case':'One undo per scan and late media cleanup','status':'PASS'})
         browser.close()
 print(json.dumps(results, ensure_ascii=False, indent=2))

@@ -43,7 +43,7 @@
     return { close, backdrop };
   }
 
-  function printTransactionA4(tx, escapeHtml) {
+  function printTransactionA4(tx, escapeHtml, apiFetch) {
     const win = window.open('', '_blank', 'width=900,height=700');
     if (!win) { if (window.showToast) window.showToast('يرجى السماح بالنوافذ المنبثقة للطباعة.', 'error'); return; }
     const rows = (tx.lines || []).map((l, i) => `
@@ -93,6 +93,14 @@
       </div>
     </body></html>`);
     win.document.close();
+    // The print view has its own document. Open the existing drawer in the ERP.
+    win.document.querySelectorAll('.item360-link').forEach((el) => {
+      el.addEventListener('click', () => {
+        if (!window.ItemDrawer360) return;
+        window.focus();
+        window.ItemDrawer360.open(Number(el.dataset.iid), apiFetch);
+      });
+    });
   }
 
   async function renderTransactions(item, container, ctx) {
@@ -1021,11 +1029,8 @@
           }
         });
       }
-      document.querySelectorAll('.item360-link').forEach((el) => el.addEventListener('click', () => {
-        if (window.ItemDrawer360) window.ItemDrawer360.open(Number(el.dataset.iid), apiFetch);
-      }));
       const pBtn = document.getElementById('printTxBtn');
-      if (pBtn) pBtn.addEventListener('click', () => printTransactionA4(tx, escapeHtml));
+      if (pBtn) pBtn.addEventListener('click', () => printTransactionA4(tx, escapeHtml, apiFetch));
       const fIn = document.getElementById('attFile');
       if (fIn) fIn.addEventListener('change', async (e) => {
         const file = e.target.files[0];
