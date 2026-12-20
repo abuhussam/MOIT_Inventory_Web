@@ -528,11 +528,13 @@
     }
 
     async function load() {
+      const currentSearch = window.PagerPro?.searchCurrent?.(container, 'vchSearch');
       const qs = new URLSearchParams({
         voucher_type: vtype, payment_method: method, status_filter: statusFilter, search, page: String(page), page_size: String(pageSize),
       });
       const data = await apiFetch(`/api/treasury/vouchers?${qs.toString()}`);
       const rows = data.items || [];
+      if (currentSearch && !currentSearch()) return;
       const _snap = window.captureInputFocus ? window.captureInputFocus() : null;
 
       container.innerHTML = `
@@ -588,7 +590,7 @@
 
       const sEl = document.getElementById('vchSearch');
       const runS = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; page = 1; load(); }, 280) : ((v) => { search = v; page = 1; load(); });
-      sEl.addEventListener('input', (e) => runS(e.target.value));
+      window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(sEl, runS) : sEl.addEventListener('input', (e) => runS(e.target.value));
       document.getElementById('vchTypeFlt').addEventListener('change', (e) => { vtype = e.target.value; page = 1; load(); });
       document.getElementById('vchMethodFlt').addEventListener('change', (e) => { method = e.target.value; page = 1; load(); });
       document.getElementById('vchStFlt').addEventListener('change', (e) => { statusFilter = e.target.value; page = 1; load(); });
@@ -630,6 +632,7 @@
     let search = '';
 
     async function load() {
+      const currentSearch = window.PagerPro?.searchCurrent?.(container, 'chqSearch');
       const qs = new URLSearchParams({ cheque_type: ctype, status_filter: statusFilter, search });
       const [chqRes, banksRes] = await Promise.all([
         apiFetch(`/api/treasury/cheques?${qs.toString()}`),
@@ -637,6 +640,7 @@
       ]);
       const rows = chqRes.items || [];
       const banks = banksRes.items || [];
+      if (currentSearch && !currentSearch()) return;
       const _snap = window.captureInputFocus ? window.captureInputFocus() : null;
 
       const bankOpts = banks.map((b) => `<option value="${b.bank_account_id}">${escapeHtml(b.bank_code)} — ${escapeHtml(b.bank_name)}</option>`).join('');
@@ -688,7 +692,7 @@
 
       const sEl = document.getElementById('chqSearch');
       const runS = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; load(); }, 280) : ((v) => { search = v; load(); });
-      sEl.addEventListener('input', (e) => runS(e.target.value));
+      window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(sEl, runS) : sEl.addEventListener('input', (e) => runS(e.target.value));
       document.getElementById('chqTypeFlt').addEventListener('change', (e) => { ctype = e.target.value; load(); });
       document.getElementById('chqStFlt').addEventListener('change', (e) => { statusFilter = e.target.value; load(); });
       if (_snap && window.restoreInputFocus) window.restoreInputFocus(_snap);

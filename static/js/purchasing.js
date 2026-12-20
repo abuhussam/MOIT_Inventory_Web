@@ -53,10 +53,12 @@
     }
 
     async function load() {
+      const currentSearch = window.PagerPro?.searchCurrent?.(container, 'supSearch');
       const revision = ++listRevision;
       await fetchGroupsAndAccounts();
       if (revision !== listRevision) return;
       const accMap = new Map(cachedAccounts.map((a) => [Number(a.account_id), a]));
+      if (currentSearch && !currentSearch()) return;
       const _snap = window.captureInputFocus ? window.captureInputFocus() : null;
 
       const subTabsHtml = `
@@ -243,7 +245,7 @@
 
       const sEl = document.getElementById('supSearch');
       const runS = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; listPage = 1; load(); }, 280) : ((v) => { search = v; listPage = 1; load(); });
-      sEl.addEventListener('input', (e) => runS(e.target.value));
+      window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(sEl, runS) : sEl.addEventListener('input', (e) => runS(e.target.value));
       const gEl = document.getElementById('supGroupFilter');
       if (gEl) gEl.addEventListener('change', (e) => { groupFilter = e.target.value; listPage = 1; load(); });
       if (_snap && window.restoreInputFocus) window.restoreInputFocus(_snap);
@@ -696,7 +698,8 @@
     }
 
     async function load() {
-      const _snap = window.captureInputFocus ? window.captureInputFocus() : null;
+      const currentSearch = window.PagerPro?.searchCurrent?.(container, 'piSearch');
+      let _snap = null;
       if (activeTab === 'wac') {
         const wacRes = await apiFetch(`/api/purchasing/item-costs?search=${encodeURIComponent(search)}`);
         const costs = wacRes.items || [];
@@ -733,6 +736,8 @@
         const qs = new URLSearchParams({ status_filter: statusFilter, search, page: String(page), page_size: String(pageSize) });
         const data = await apiFetch(`/api/purchasing/invoices?${qs.toString()}`);
         const rows = data.items || [];
+        if (currentSearch && !currentSearch()) return;
+        _snap = window.captureInputFocus?.();
         container.innerHTML = `
           <div class="panel section-card">
             <div class="toolbar">
@@ -789,7 +794,7 @@
       document.getElementById('piTabWac').addEventListener('click', () => { activeTab = 'wac'; load(); });
       const sEl = document.getElementById('piSearch');
       const runS = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; page = 1; load(); }, 280) : ((v) => { search = v; page = 1; load(); });
-      sEl.addEventListener('input', (e) => runS(e.target.value));
+      window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(sEl, runS) : sEl.addEventListener('input', (e) => runS(e.target.value));
       const stEl = document.getElementById('piStFlt');
       if (stEl) stEl.addEventListener('change', (e) => { statusFilter = e.target.value; page = 1; load(); });
       if (_snap && window.restoreInputFocus) window.restoreInputFocus(_snap);

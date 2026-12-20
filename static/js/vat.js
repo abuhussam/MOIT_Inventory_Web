@@ -51,16 +51,33 @@
       </div>
     `;
 
-    let lastData = null;
+    const printButton = container.querySelector('#vatPrintBtn');
+    const fromInput = container.querySelector('#vatDateFrom');
+    const toInput = container.querySelector('#vatDateTo');
+    let version = 0;
+    let loaded = null;
+    function syncPrint() {
+      if (printButton) printButton.disabled = !loaded ||
+        loaded.from !== fromInput.value || loaded.to !== toInput.value;
+    }
+    for (const field of [fromInput, toInput]) {
+      field.addEventListener('input', syncPrint);
+      field.addEventListener('change', syncPrint);
+    }
 
     async function loadData() {
-      const dFrom = document.getElementById('vatDateFrom').value || defaultFrom;
-      const dTo = document.getElementById('vatDateTo').value || defaultTo;
+      const requestVersion = ++version;
+      loaded = null;
+      syncPrint();
+      const dFrom = fromInput.value || defaultFrom;
+      const dTo = toInput.value || defaultTo;
+      fromInput.value = dFrom;
+      toInput.value = dTo;
       const bodyEl = document.getElementById('vatReturnBody');
       bodyEl.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted);">جاري تحميل بيانات الإقرار الضريبي...</div>`;
       try {
         const data = await apiFetch(`/api/vat/return?date_from=${encodeURIComponent(dFrom)}&date_to=${encodeURIComponent(dTo)}`);
-        lastData = data;
+        if (requestVersion !== version || !bodyEl.isConnected) return;
         const org = data.organization || {};
         const ss = data.sales_summary || {};
         const ps = data.purchases_summary || {};
@@ -183,17 +200,22 @@
             </table>
           </div>
         `;
+        loaded = {from: dFrom, to: dTo};
+        syncPrint();
       } catch (err) {
+        if (requestVersion !== version || !bodyEl.isConnected) return;
         bodyEl.innerHTML = `<div style="padding:18px;color:var(--danger, #ef4444);">تعذّر تحميل الإقرار الضريبي: ${escapeHtml(err.message || String(err))}</div>`;
       }
     }
 
     document.getElementById('vatRefreshBtn').addEventListener('click', loadData);
     document.getElementById('vatPrintBtn')?.addEventListener('click', () => {
+      syncPrint();
+      if (!printButton || printButton.disabled) return;
       if (window.ErpPrintPro && typeof window.ErpPrintPro.printElement === 'function') {
         window.ErpPrintPro.printElement(document.getElementById('vatReturnRoot'), 'إقرار ضريبة القيمة المضافة');
       } else {
-        window.print();
+        window.showToast?.('تعذرت تهيئة الطباعة. أعد تحميل الصفحة.');
       }
     });
 

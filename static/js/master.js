@@ -83,6 +83,7 @@
     }
 
     async function load() {
+      const currentSearch = window.PagerPro?.searchCurrent?.(container, 'mSearch');
       const [data] = await Promise.all([
         apiFetch(`/api/master/stores?search=${encodeURIComponent(search)}`),
         fetchGroupMeta(),
@@ -91,6 +92,7 @@
       const accMap = new Map(accounts.map((a) => [Number(a.account_id), a]));
       const storeToGrp = new Map();
       storeGroups.forEach((g) => (g.assigned_store_ids || []).forEach((sid) => storeToGrp.set(Number(sid), g)));
+      if (currentSearch && !currentSearch()) return;
       const _mSnap = window.captureInputFocus ? window.captureInputFocus() : null;
 
       const subTabsHtml = `
@@ -296,7 +298,7 @@
       container.querySelectorAll('.erp-subtab').forEach((b) => b.addEventListener('click', () => { activeSubTab = b.dataset.subtab; load(); }));
       const mSearchEl = document.getElementById('mSearch');
       const runMSearch = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; load(); }, 300) : ((v) => { search = v; load(); });
-      mSearchEl.addEventListener('input', (e) => runMSearch(e.target.value));
+      window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(mSearchEl, runMSearch) : mSearchEl.addEventListener('input', (e) => runMSearch(e.target.value));
       mSearchEl.addEventListener('change', (e) => { search = e.target.value; load(); });
       if (_mSnap && window.restoreInputFocus) window.restoreInputFocus(_mSnap);
 
@@ -407,6 +409,7 @@
     }
 
     async function load() {
+      const currentSearch = window.PagerPro?.searchCurrent?.(container, 'cSearch');
       const [data] = await Promise.all([
         apiFetch(`/api/master/categories?search=${encodeURIComponent(search)}`),
         fetchItemGroupMeta(),
@@ -415,6 +418,7 @@
       const accMap = new Map(accounts.map((a) => [Number(a.account_id), a]));
       const catToGrp = new Map();
       itemGroups.forEach((g) => (g.assigned_category_ids || []).forEach((cid) => catToGrp.set(Number(cid), g)));
+      if (currentSearch && !currentSearch()) return;
       const _cSnap = window.captureInputFocus ? window.captureInputFocus() : null;
 
       const subTabsHtml = `
@@ -617,7 +621,7 @@
       container.querySelectorAll('.erp-subtab').forEach((b) => b.addEventListener('click', () => { activeSubTab = b.dataset.subtab; load(); }));
       const cSearchEl = document.getElementById('cSearch');
       const runCSearch = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; load(); }, 300) : ((v) => { search = v; load(); });
-      cSearchEl.addEventListener('input', (e) => runCSearch(e.target.value));
+      window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(cSearchEl, runCSearch) : cSearchEl.addEventListener('input', (e) => runCSearch(e.target.value));
       cSearchEl.addEventListener('change', (e) => { search = e.target.value; load(); });
       if (_cSnap && window.restoreInputFocus) window.restoreInputFocus(_cSnap);
 
@@ -777,6 +781,7 @@
     let pageSize = window.PagerPro ? window.PagerPro.getSavedSize('moit_ps_items', 25) : 25;
 
     async function load() {
+      const currentSearch = window.PagerPro?.searchCurrent?.(container, 'iSearch');
       const data = await apiFetch(`/api/master/items?search=${encodeURIComponent(search)}&page=${page}&page_size=${pageSize}`);
       const rows = data.items || [];
       const totalCount = data.total_count ?? rows.length;
@@ -785,6 +790,7 @@
       const cats = data.categories || [];
       const units = data.units || [];
 
+      if (currentSearch && !currentSearch()) return;
       const _iSnap = window.captureInputFocus ? window.captureInputFocus() : null;
       container.innerHTML = `
         <div class="panel section-card">
@@ -818,7 +824,7 @@
 
       const iSearchEl = document.getElementById('iSearch');
       const runISearch = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; page = 1; load(); }, 300) : ((v) => { search = v; page = 1; load(); });
-      iSearchEl.addEventListener('input', (e) => runISearch(e.target.value));
+      window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(iSearchEl, runISearch) : iSearchEl.addEventListener('input', (e) => runISearch(e.target.value));
       iSearchEl.addEventListener('change', (e) => { search = e.target.value; page = 1; load(); });
       if (_iSnap && window.restoreInputFocus) window.restoreInputFocus(_iSnap);
       if (window.PagerPro) {

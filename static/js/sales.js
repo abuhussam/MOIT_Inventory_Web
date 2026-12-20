@@ -55,10 +55,12 @@
     }
 
     async function load() {
+      const currentSearch = window.PagerPro?.searchCurrent?.(container, 'cusSearch');
       const revision = ++listRevision;
       await fetchGroupsAndAccounts();
       if (revision !== listRevision) return;
       const accMap = new Map(cachedAccounts.map((a) => [Number(a.account_id), a]));
+      if (currentSearch && !currentSearch()) return;
       const _snap = window.captureInputFocus ? window.captureInputFocus() : null;
 
       const subTabsHtml = `
@@ -262,7 +264,7 @@
 
       const sEl = document.getElementById('cusSearch');
       const runS = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; listPage = 1; load(); }, 280) : ((v) => { search = v; listPage = 1; load(); });
-      sEl.addEventListener('input', (e) => runS(e.target.value));
+      window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(sEl, runS) : sEl.addEventListener('input', (e) => runS(e.target.value));
       const gEl = document.getElementById('cusGroupFilter');
       if (gEl) gEl.addEventListener('change', (e) => { groupFilter = e.target.value; listPage = 1; load(); });
       if (_snap && window.restoreInputFocus) window.restoreInputFocus(_snap);
@@ -734,7 +736,8 @@
     }
 
     async function load() {
-      const _snap = window.captureInputFocus ? window.captureInputFocus() : null;
+      const currentSearch = window.PagerPro?.searchCurrent?.(container, 'siSearch');
+      let _snap = null;
       if (activeTab === 'prices') {
         const [prRes, itRes, unRes] = await Promise.all([
           apiFetch('/api/sales/prices'),
@@ -806,6 +809,8 @@
         const qs = new URLSearchParams({ status_filter: statusFilter, search, page: String(page), page_size: String(pageSize) });
         const data = await apiFetch(`/api/sales/invoices?${qs.toString()}`);
         const rows = data.items || [];
+        if (currentSearch && !currentSearch()) return;
+        _snap = window.captureInputFocus?.();
         container.innerHTML = `
           <div class="panel section-card">
             <div class="toolbar">
@@ -860,7 +865,7 @@
 
         const sEl = document.getElementById('siSearch');
         const runS = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; page = 1; load(); }, 280) : ((v) => { search = v; page = 1; load(); });
-        sEl.addEventListener('input', (e) => runS(e.target.value));
+        window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(sEl, runS) : sEl.addEventListener('input', (e) => runS(e.target.value));
         document.getElementById('siStFlt').addEventListener('change', (e) => { statusFilter = e.target.value; page = 1; load(); });
         if (_snap && window.restoreInputFocus) window.restoreInputFocus(_snap);
         const addBtn = document.getElementById('addSiBtn');
@@ -1213,8 +1218,13 @@
       }
       if (activeDraft) container.querySelector('#posCus').value=String(activeDraft.payload.customer_id);
       const posSearchEl = container.querySelector('#posSearch');
-      let timer;
-      posSearchEl.addEventListener('input', () => {
+      let timer, composingSearch = false;
+      posSearchEl.addEventListener('compositionstart', () => {
+        composingSearch = true;
+        ++searchSequence;
+        clearTimeout(timer);
+      });
+      const queueSearch = () => {
         filterText = posSearchEl.value;
         const seq = ++searchSequence;
         const view = renderVersion;
@@ -1225,11 +1235,18 @@
             if (seq !== searchSequence || view !== renderVersion || !posSearchEl.isConnected || scanQueue.pending() || pilotBusy || mixedQuote || paying || outcomeUnknown) return;
             if (container.querySelector('.pos-c-qty:invalid, .pos-c-pr:invalid')) return;
             itemsList = rows;
-            const focused = document.activeElement === posSearchEl;
+            const snap = document.activeElement === posSearchEl ? window.captureInputFocus?.() : null;
             renderPos();
-            if (focused) container.querySelector('#posSearch')?.focus();
+            if (snap && isCurrent()) window.restoreInputFocus?.(snap);
           } catch (err) { toast(arErr(err, 'تعذّر البحث.'), 'error'); }
         }, 180);
+      };
+      posSearchEl.addEventListener('input', e => {
+        if (!composingSearch && !e.isComposing) queueSearch();
+      });
+      posSearchEl.addEventListener('compositionend', () => {
+        composingSearch = false;
+        if (posSearchEl.isConnected) queueSearch();
       });
       posSearchEl.addEventListener('keydown', async (e) => {
         if (e.key !== 'Enter' || e.isComposing) return;

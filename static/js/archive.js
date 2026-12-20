@@ -45,6 +45,7 @@
     let pageSize = window.PagerPro ? window.PagerPro.getSavedSize('moit_ps_arc', 25) : 25;
 
     async function load() {
+      const currentSearch = window.PagerPro?.searchCurrent?.(container, 'arcSearch');
       const [fRes, dRes] = await Promise.all([
         apiFetch('/api/archive/folders'),
         apiFetch(`/api/archive/documents?search=${encodeURIComponent(search)}&confidentiality=${encodeURIComponent(confFilter)}${activeFolderId ? '&folder_id=' + activeFolderId : ''}&page=${page}&page_size=${pageSize}`),
@@ -55,6 +56,7 @@
       const totalPages = dRes.total_pages ?? 1;
       page = dRes.page ?? page;
 
+      if (currentSearch && !currentSearch()) return;
       const _fSnap = window.captureInputFocus ? window.captureInputFocus() : null;
       container.innerHTML = `
         <div class="dms-layout">
@@ -228,7 +230,7 @@
 
       const arcSearchEl = document.getElementById('arcSearch');
       const runArcSearch = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; page = 1; load(); }, 300) : ((v) => { search = v; page = 1; load(); });
-      arcSearchEl.addEventListener('input', (e) => runArcSearch(e.target.value));
+      window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(arcSearchEl, runArcSearch) : arcSearchEl.addEventListener('input', (e) => runArcSearch(e.target.value));
       arcSearchEl.addEventListener('change', (e) => { search = e.target.value; page = 1; load(); });
       if (_fSnap && window.restoreInputFocus) window.restoreInputFocus(_fSnap);
       if (window.PagerPro) {

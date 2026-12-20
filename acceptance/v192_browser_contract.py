@@ -504,5 +504,71 @@ with sync_playwright() as p:
         assert page.locator('#wsShortcutsBackdrop').count()==0
         assert page.locator('#wsShortcutsBtn').evaluate('e=>document.activeElement===e')
         results.append({'browser':name,'case':'G4/E3 authorized workspace, typed stock movement, busy dialog isolation and keyboard guide','status':'PASS'})
+        # The list view is replaced after search. A delayed response must not
+        # discard an IME candidate or move a selection to the start of the text.
+        probe = browser.new_page()
+        probe.set_content('<main><input id="probe"></main>')
+        probe.add_script_tag(content=source('pager-pro.js'))
+        observed = probe.evaluate("""async () => {
+          const root = document.querySelector('main'), field = root.firstChild, calls = [];
+          const pause = () => new Promise(resolve => setTimeout(resolve, 60));
+          const input = () => field.dispatchEvent(new Event('input'));
+          const composition = type => field.dispatchEvent(new Event(type));
+          PagerPro.bindSearch(field, PagerPro.debounce(value => calls.push(value), 10));
+          field.value = 'a'; input();
+          const stale = PagerPro.searchCurrent(root, field.id);
+          composition('compositionstart');
+          field.value = 'صن'; input(); await pause();
+          if (stale() || calls.length) throw Error('render during IME');
+          field.value = 'صنف'; composition('compositionend'); input(); await pause();
+          const first = PagerPro.searchCurrent(root, field.id);
+          const latest = PagerPro.searchCurrent(root, field.id);
+          if (first() || !latest()) throw Error('stale response');
+          field.focus(); field.setSelectionRange(1, 3, 'backward');
+          const snap = captureInputFocus();
+          field.value = 'x'; input();
+          root.innerHTML = '<input id="probe" value="صنف">';
+          restoreInputFocus(snap); await pause();
+          const restored = document.activeElement;
+          return [calls, restored.id, restored.selectionStart, restored.selectionEnd,
+                  restored.selectionDirection, latest()];
+        }""")
+        assert observed == [['صنف'], 'probe', 1, 3, 'backward', False], observed
+        probe.close()
+        results.append({'browser':name,'case':'IME, caret, stale and detached search callbacks','status':'PASS'})
+        report = browser.new_page()
+        report.set_content('<header>OUTSIDE</header><main></main>')
+        report.add_script_tag(content=source('erp-ui-pro.js'))
+        report.add_script_tag(content=source('vat.js'))
+        values = report.evaluate("""async () => {
+          const root = document.querySelector('main'), pending = [];
+          const setup = {apiFetch: () => new Promise((ok, fail) => pending.push({ok, fail})),
+                         escapeHtml: s => String(s)};
+          const render = VatReturnUI.render({screen_name:'VatReturn',can_print:true},root,setup);
+          const print = root.querySelector('#vatPrintBtn');
+          const from = root.querySelector('#vatDateFrom');
+          const go = root.querySelector('#vatRefreshBtn');
+          const out = [print.disabled];
+          pending.shift().ok({}); await render;
+          out.push(print.disabled);
+          const change = value => {from.value=value;from.dispatchEvent(new Event('input'));};
+          change('2020-01-01'); out.push(print.disabled); go.click();
+          change('2020-02-01'); go.click();
+          pending.pop().ok({organization:{org_display_name:'NEWEST'}});
+          await Promise.resolve();
+          pending.pop().ok({organization:{org_display_name:'STALE'}});
+          await Promise.resolve();
+          out.push(print.disabled); print.click();
+          const doc = document.querySelector('#erpPrintFrame').contentDocument;
+          const text = doc.body.textContent;
+          out.push(text.includes('NEWEST'),text.includes('2020-02-01'),
+                   /OUTSIDE|STALE/.test(text),!!doc.querySelector('button,input'));
+          go.click(); pending.shift().fail(new Error('offline')); await Promise.resolve();
+          out.push(print.disabled);
+          return out;
+        }""")
+        assert values == [True, False, True, False, True, True, False, False, True], values
+        report.close()
+        results.append({'browser':name,'case':'VAT print snapshot and stale response','status':'PASS'})
         browser.close()
 print(json.dumps(results, ensure_ascii=False, indent=2))

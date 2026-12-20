@@ -197,7 +197,7 @@
         if (window.ErpPrintPro && typeof window.ErpPrintPro.printElement === 'function') {
           window.ErpPrintPro.printElement(document.getElementById('accountantGuideRoot'), 'دليل تشغيل المحاسب المبسط');
         } else {
-          window.print();
+          window.showToast?.('تعذرت تهيئة الطباعة. أعد تحميل الصفحة.');
         }
       });
     } catch (err) {

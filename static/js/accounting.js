@@ -94,12 +94,14 @@
     }
 
     async function load() {
+      const currentSearch = window.PagerPro?.searchCurrent?.(container, 'coaSearch');
       const [data, gRes] = await Promise.all([
         apiFetch(`/api/accounting/accounts?search=${encodeURIComponent(search)}&root_type=${encodeURIComponent(rootFilter)}`),
         apiFetch('/api/groups/accounts').catch(() => ({ items: [] })),
       ]);
       const rows = data.items || [];
       acctGroups = gRes.items || [];
+      if (currentSearch && !currentSearch()) return;
       const _snap = window.captureInputFocus ? window.captureInputFocus() : null;
 
       const subTabsHtml = `
@@ -304,7 +306,7 @@
       container.querySelectorAll('.erp-subtab').forEach((b) => b.addEventListener('click', () => { activeSubTab = b.dataset.subtab; load(); }));
       const sEl = document.getElementById('coaSearch');
       const runS = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; load(); }, 280) : ((v) => { search = v; load(); });
-      sEl.addEventListener('input', (e) => runS(e.target.value));
+      window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(sEl, runS) : sEl.addEventListener('input', (e) => runS(e.target.value));
       document.getElementById('coaRootFlt').addEventListener('change', (e) => { rootFilter = e.target.value; load(); });
       document.getElementById('toggleCoaViewBtn').addEventListener('click', () => { viewMode = viewMode === 'tree' ? 'table' : 'tree'; load(); });
       if (_snap && window.restoreInputFocus) window.restoreInputFocus(_snap);

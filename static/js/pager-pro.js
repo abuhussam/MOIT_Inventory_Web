@@ -19,10 +19,14 @@
 
   function debounce(fn, ms = 300) {
     let t = null;
-    return function (...args) {
+    const schedule = function (...args) {
       clearTimeout(t);
-      t = setTimeout(() => fn.apply(this, args), ms);
+      t = setTimeout(() => {
+        if (!schedule.owner || schedule.owner.isConnected) fn.apply(this, args);
+      }, ms);
     };
+    schedule.cancel = () => clearTimeout(t);
+    return schedule;
   }
 
   function buildPageList(page, totalPages) {
@@ -101,12 +105,41 @@
     }
   }
 
-  window.PagerPro = { render, getSavedSize, debounce };
+  const composing = new WeakSet();
+  const latest = new WeakMap();
+
+  // Search results replace their input. Do not detach an active composition
+  // or apply an older response after the user changes the text.
+  function searchCurrent(container, id) {
+    const field = container.querySelector('#' + id);
+    if (!field) return () => true;
+    const value = field.value, token = {};
+    latest.set(field, token);
+    return () => field.isConnected && latest.get(field) === token &&
+      !composing.has(field) && field.value === value;
+  }
+
+  function bindSearch(field, schedule) {
+    schedule.owner = field;
+    field.addEventListener('compositionstart', () => {
+      composing.add(field);
+      schedule.cancel();
+    });
+    field.addEventListener('input', e => {
+      if (!e.isComposing && !composing.has(field)) schedule(field.value);
+    });
+    field.addEventListener('compositionend', () => {
+      composing.delete(field);
+      if (field.isConnected) schedule(field.value);
+    });
+  }
+
+  window.PagerPro = { render, getSavedSize, debounce, bindSearch, searchCurrent };
 
   window.captureInputFocus = function () {
     const ae = document.activeElement;
     if (!ae || !ae.id || (ae.tagName !== 'INPUT' && ae.tagName !== 'TEXTAREA')) return null;
-    return { id: ae.id, start: ae.selectionStart, end: ae.selectionEnd };
+    return { id: ae.id, start: ae.selectionStart, end: ae.selectionEnd, direction: ae.selectionDirection, left: ae.scrollLeft, top: ae.scrollTop };
   };
   window.restoreInputFocus = function (snap) {
     if (!snap || !snap.id) return;
@@ -117,7 +150,9 @@
       const len = (el.value || '').length;
       const s = snap.start == null ? len : Math.min(snap.start, len);
       const e = snap.end == null ? len : Math.min(snap.end, len);
-      el.setSelectionRange(s, e);
+      el.setSelectionRange(s, e, snap.direction || 'none');
+      el.scrollLeft = snap.left || 0;
+      el.scrollTop = snap.top || 0;
     } catch (_) {}
   };
 

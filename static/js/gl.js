@@ -526,6 +526,7 @@
     }
 
     async function load() {
+      const currentSearch = window.PagerPro?.searchCurrent?.(container, 'glSearch');
       const [tmplRes] = await Promise.all([
         apiFetch('/api/groups/recurring-templates').catch(() => ({ items: [] })),
       ]);
@@ -618,6 +619,7 @@
       });
       const data = await apiFetch(`/api/gl/journals?${qs.toString()}`);
       const rows = data.items || [];
+      if (currentSearch && !currentSearch()) return;
       const _snap = window.captureInputFocus ? window.captureInputFocus() : null;
 
       container.innerHTML = `
@@ -678,7 +680,7 @@
       container.querySelectorAll('.erp-subtab').forEach((b) => b.addEventListener('click', () => { activeSubTab = b.dataset.subtab; load(); }));
       const sEl = document.getElementById('glSearch');
       const runS = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; page = 1; load(); }, 280) : ((v) => { search = v; page = 1; load(); });
-      sEl.addEventListener('input', (e) => runS(e.target.value));
+      window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(sEl, runS) : sEl.addEventListener('input', (e) => runS(e.target.value));
       document.getElementById('glDateFrom').addEventListener('change', (e) => { dateFrom = e.target.value; page = 1; load(); });
       document.getElementById('glDateTo').addEventListener('change', (e) => { dateTo = e.target.value; page = 1; load(); });
       document.getElementById('glStatusFlt').addEventListener('change', (e) => { statusFilter = e.target.value; page = 1; load(); });

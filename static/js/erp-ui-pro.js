@@ -1117,6 +1117,30 @@
     return true;
   }
 
+  // Only the two report roots below are printable through this path.
+  function printElement(root, title) {
+    if (!root?.isConnected || !['accountantGuideRoot', 'vatReturnRoot'].includes(root.id)) return false;
+    const report = root.cloneNode(true);
+    report.querySelectorAll('button,script,iframe').forEach(node => node.remove());
+    for (const input of report.querySelectorAll('input[type=date]')) {
+      const date = document.createElement('bdi');
+      date.dir = 'ltr';
+      date.textContent = input.value;
+      input.replaceWith(date);
+    }
+    return printHtmlDocument(`<!doctype html><html lang="ar" dir="rtl"><head>
+      <meta charset="utf-8"><title>${escH(title)}</title><style>
+      @page { size:A4; margin:12mm; }
+      body { margin:0; font:12px/1.5 Arial,sans-serif; color:#111; overflow-wrap:anywhere; }
+      table { border-collapse:collapse; table-layout:fixed; font-size:10px; }
+      td,th { border:1px solid #999; padding:3px; }
+      tr,li { break-inside:avoid; }
+      h3,h4 { break-after:avoid; }
+      .mono { direction:ltr; unicode-bidi:isolate; }
+      div { overflow:visible!important; }
+      </style></head><body>${report.outerHTML}</body></html>`);
+  }
+
   function printJournal(j) {
     const html = buildA4Html({
       docTitle: 'قيد يومية عام (Journal Voucher)',
@@ -1303,6 +1327,7 @@
     buildA4Html,
     buildPos80Html,
     printHtmlDocument,
+    printElement,
     printJournal,
     printVoucher,
     printPurchaseInvoice,

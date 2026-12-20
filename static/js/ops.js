@@ -156,6 +156,7 @@
     let lookups = await apiFetch('/api/ops/lookups');
 
     async function load() {
+      const currentSearch = window.PagerPro?.searchCurrent?.(container, 'txSearch');
       const tParam = ['IN', 'OUT', 'TRANSFER'].includes(activeTab) ? activeTab : filterType;
       const oilParam = activeTab === 'OIL' ? '&oil_only=true' : '';
       const canParam = activeTab === 'CANCELLED' ? '&cancelled_only=true' : '';
@@ -172,6 +173,7 @@
         { k: 'OIL', lbl: '🛢️ تغيير زيوت' },
         { k: 'CANCELLED', lbl: '🚫 السندات الملغاة' },
       ];
+      if (currentSearch && !currentSearch()) return;
       const __fSnap = window.captureInputFocus ? window.captureInputFocus() : null;
       let pending = null, pendingError = false;
       try { pending = readPending(); } catch (_) { pendingError = true; }
@@ -227,7 +229,7 @@
 
       const txSearchEl = document.getElementById('txSearch');
       const runTxSearch = window.PagerPro ? window.PagerPro.debounce((v) => { search = v; page = 1; load(); }, 300) : ((v) => { search = v; page = 1; load(); });
-      txSearchEl.addEventListener('input', (e) => runTxSearch(e.target.value));
+      window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(txSearchEl, runTxSearch) : txSearchEl.addEventListener('input', (e) => runTxSearch(e.target.value));
       txSearchEl.addEventListener('change', (e) => { search = e.target.value; page = 1; load(); });
       if (__fSnap && window.restoreInputFocus) window.restoreInputFocus(__fSnap);
       if (window.PagerPro) {
@@ -346,7 +348,7 @@
       };
       renderList();
       const debouncedIl = window.PagerPro ? window.PagerPro.debounce((v) => { ilQuery = v; ilPage = 1; renderList(); }, 300) : ((v) => { ilQuery = v; ilPage = 1; renderList(); });
-      document.getElementById('ilQuery').addEventListener('input', (e) => debouncedIl(e.target.value));
+      window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(document.getElementById('ilQuery'), debouncedIl) : document.getElementById('ilQuery').addEventListener('input', (e) => debouncedIl(e.target.value));
     }
 
     function openComposer(existing = null, recovery = null, initialType = 'ANY') {
@@ -1299,7 +1301,7 @@
 
       const invSearchEl = document.getElementById('invLineSearch');
       const debInv = window.PagerPro ? window.PagerPro.debounce((v) => { invSearch = v; invPage = 1; renderInvLines(); }, 250) : ((v) => { invSearch = v; invPage = 1; renderInvLines(); });
-      if (invSearchEl) invSearchEl.addEventListener('input', (e) => debInv(e.target.value));
+      if (invSearchEl) window.PagerPro?.bindSearch ? window.PagerPro.bindSearch(invSearchEl, debInv) : invSearchEl.addEventListener('input', (e) => debInv(e.target.value));
       const scanInvBtn = document.getElementById('scanInvCamBtn');
       if (scanInvBtn && window.CameraScanner) {
         const refreshInvProgress = () => {
