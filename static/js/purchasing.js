@@ -428,8 +428,10 @@
       const banks = bnkRes.items || [];
       const postAccts = (accRes.items || []).filter((a) => a.is_posting && a.is_active);
 
-      const compactCatalog = window.createInvoiceCatalog(itemsList, x => x.base_unit_id);
-      const itemOpts = compactCatalog ? '<option value="">— اختر صنفاً —</option>' : ['<option value="">— اختر صنفاً —</option>'].concat(itemsList.map((x) => `<option value="${x.item_id}" data-unit="${x.base_unit_id || ''}">${escapeHtml(x.item_code)} — ${escapeHtml(x.item_name)}</option>`)).join('');
+      // Paged master data exposes UnitId as unit_id. Keep legacy catalog support.
+      const purchaseUnit = x => x.unit_id ?? x.base_unit_id;
+      const compactCatalog = window.createInvoiceCatalog(itemsList, purchaseUnit);
+      const itemOpts = compactCatalog ? '<option value="">— اختر صنفاً —</option>' : ['<option value="">— اختر صنفاً —</option>'].concat(itemsList.map((x) => `<option value="${x.item_id}" data-unit="${purchaseUnit(x) || ''}">${escapeHtml(x.item_code)} — ${escapeHtml(x.item_name)}</option>`)).join('');
       const unitOpts = units.map((u) => `<option value="${u.unit_id}">${escapeHtml(u.unit_name)}</option>`).join('');
       const accOpts = postAccts.map((a) => `<option value="${a.account_id}">${escapeHtml(a.account_code)} — ${escapeHtml(a.account_name)}</option>`).join('');
 
@@ -633,7 +635,8 @@
         itSel.addEventListener('change', () => {
           const opt = itSel.options[itSel.selectedIndex];
           const bu = opt ? opt.getAttribute('data-unit') : '';
-          if (bu) unSel.value = bu;
+          // Never retain the previous item's unit when the association is missing.
+          unSel.value = bu || '';
         });
         tr.querySelector('.pi-qty').addEventListener('input', recalc);
         tr.querySelector('.pi-pr').addEventListener('input', recalc);
@@ -656,7 +659,7 @@
       addItemRow();
       bd.querySelector('#piAddLnBtn').addEventListener('click', addItemRow);
       window.ErpInputPro.attachInvoicePaste({
-        button:bd.querySelector('#piPasteLnBtn'),root:bd,items:itemsList,units,unitOf:x=>x.base_unit_id,
+        button:bd.querySelector('#piPasteLnBtn'),root:bd,items:itemsList,units,unitOf:purchaseUnit,
         canApply:()=>Number(rateInp.value)>0,
         addRows: rows=>{
           for(const row of rows) {

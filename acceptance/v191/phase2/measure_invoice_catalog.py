@@ -51,6 +51,11 @@ with (OUT/"server.log").open("w",encoding="utf-8") as log:
                     assert unit
                     # Only the first item is real; never submit or request prices for synthetic IDs.
                     items=[real]+[dict(real,item_id=1000000+i,item_code=f"V191-{i:05d}",item_name=f"Catalog fixture {i:05d}") for i in range(1,10000)]
+                    if prefix=="pi":
+                        unit_list=page.request.get(BASE+"/api/master/units").json()["items"]
+                        alt=next(u["unit_id"] for u in unit_list if u["unit_id"]!=unit)
+                        items[-1]=dict(items[-1],unit_id=alt)
+                        items[-1].pop("base_unit_id",None)
                     def catalog(route):
                         args=parse_qs(urlparse(route.request.url).query)
                         if args.get("page_size")!=["500"]:
@@ -129,7 +134,20 @@ with (OUT/"server.log").open("w",encoding="utf-8") as log:
                         expect(last_select).to_have_value("1009999")
                         last_search.fill("V191-00001")
                         expect(last_select).to_have_value("1009999")
-                        assert form.locator("."+prefix+"-un").last.input_value()==str(unit)
+                        expect(form.locator(".pi-un").last).to_have_value(str(alt))
+                        form.locator("#piPasteLnBtn").click()
+                        source=page.locator("[data-paste-source]")
+                        source.fill("V191-09999\t3.7501\t56.7543")
+                        page.locator("[data-paste-check]").click()
+                        expect(page.locator("[data-paste-apply]")).to_be_disabled()
+                        source.fill("V191-09999\t3.750\t56.7543")
+                        page.locator("[data-paste-check]").click()
+                        page.locator("[data-paste-apply]").click()
+                        expect(form.locator(".pi-it").last).to_have_value("1009999")
+                        expect(form.locator(".pi-un").last).to_have_value(str(alt))
+                        expect(form.locator(".pi-qty").last).to_have_value("3.75")
+                        expect(form.locator(".pi-pr").last).to_have_value("56.7543")
+                        print("PASS purchase master unit and exact Excel draft with non-first unit",flush=True)
                     assert not errors,errors
                     ctx.close()
                 finally:browser.close()
